@@ -15,8 +15,14 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Filter by kind, rating, color, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, trash/restore and permanent deletion
-- Multi-select with Ctrl/Super-click and batch metadata operations
-- Eagle `.library` import for originals, tags, folders, annotations, ratings, URLs and trash state
+- Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
+- Grid, waterfall and list layouts with persistent view preferences
+- Keyboard navigation, quick preview, clipboard import and drag-and-drop import
+- Batch rename, batch export and removable tag/folder badges
+- Editable smart folders with a compact rule builder
+- Audio waveform and font preview thumbnails; PDF/RAW/design-file preview fallbacks
+- Library switching, local library history and per-library preferences
+- Eagle `.library` import for originals, tags, folder hierarchy, smart folders, annotations, ratings, URLs and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface
 - CLI importer: `cargo run --bin aerie-import -- <paths...>`
 
@@ -56,7 +62,7 @@ curl -X POST http://127.0.0.1:41595/api/v2/item/update \
   -d '{"id":"asset-id","rating":5,"tags":["moodboard"],"folders":["project"]}'
 ```
 
-Implemented route groups include app/library info, item get/query/count/add/update/thumbnail, folder/tag aggregation, smart-folder listing and import-from-path/URL. The exact API is still evolving toward broader compatibility.
+Implemented route groups include app/library info/history/switch, item get/query/count/add/update/thumbnail, folder/tag aggregation, smart-folder listing/creation/items/rules and import-from-path/URL. The exact API is still evolving toward broader compatibility.
 
 ## Library format
 

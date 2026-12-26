@@ -1,4 +1,4 @@
-use aerie::model::{Asset, KindFilter, SidebarSelection, SortMode};
+use aerie::model::{Asset, KindFilter, SidebarSelection, SmartFolder, SmartRule, SortMode};
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -7,10 +7,62 @@ use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum LayoutMode {
+    Grid,
+    Waterfall,
+    List,
+}
+
+actions!(
+    aerie,
+    [
+        NextAsset,
+        PreviousAsset,
+        TogglePreview,
+        ClosePreview,
+        TrashSelection,
+        SelectAllAssets,
+        FocusSearch,
+        PasteImport
+    ]
+);
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Preferences {
+    sort_mode: Option<SortMode>,
+    kind_filter: Option<KindFilter>,
+    minimum_rating: Option<u8>,
+    card_width: Option<f32>,
+    layout_mode: Option<LayoutMode>,
+}
+
+impl LayoutMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Waterfall => "Waterfall",
+            Self::List => "List",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Grid => Self::Waterfall,
+            Self::Waterfall => Self::List,
+            Self::List => Self::Grid,
+        }
+    }
+}
 
 struct Aerie {
     library: Option<Library>,
+    focus_handle: FocusHandle,
+    library_root: Arc<RwLock<PathBuf>>,
     assets: Vec<Asset>,
+    smart_folders: Vec<SmartFolder>,
     selection: SidebarSelection,
     selected_asset: Option<String>,
     selected_assets: HashSet<String>,
@@ -18,25 +70,43 @@ struct Aerie {
     kind_filter: KindFilter,
     minimum_rating: u8,
     card_width: f32,
+    layout_mode: LayoutMode,
     query: String,
     selected_color: Option<String>,
     preview_open: bool,
+    smart_builder_open: bool,
+    url_import_open: bool,
     status: String,
     search_input: Entity<InputState>,
     tag_input: Entity<InputState>,
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
+    smart_name_input: Entity<InputState>,
+    smart_rule_input: Entity<InputState>,
+    url_input: Entity<InputState>,
+    rename_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         let search_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("Search references, tags, formats…"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
         let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add folder"));
         let notes_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Annotation or note"));
+        let smart_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Smart folder name"));
+        let smart_rule_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("rating >= 5; ext = jpg; tag contains print")
+        });
+        let url_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
+        let rename_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -45,14 +115,15 @@ impl Aerie {
             }
         });
 
-        let (library, assets, status) = match Library::open_default() {
+        let initial_root = Library::default_root();
+        let library_root = Arc::new(RwLock::new(initial_root.clone()));
+        let (library, assets, status) = match Library::open(initial_root) {
             Ok(library) => {
                 let assets = library.assets().unwrap_or_default();
-                let root = library.root.clone();
-                let api_status = api::start(root.clone())
+                let api_status = api::start(library_root.clone())
                     .map(|port| format!(" · API :{port}"))
                     .unwrap_or_else(|| " · API unavailable".to_string());
-                let root = root.display().to_string();
+                let root = library.root.display().to_string();
                 (
                     Some(library),
                     assets,
@@ -61,6 +132,15 @@ impl Aerie {
             }
             Err(error) => (None, Vec::new(), format!("Library error: {error:#}")),
         };
+
+        let smart_folders = library
+            .as_ref()
+            .and_then(|library| library.smart_folders().ok())
+            .unwrap_or_default();
+        let preferences = library
+            .as_ref()
+            .map(|library| load_preferences(&library.root))
+            .unwrap_or_default();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -83,22 +163,32 @@ impl Aerie {
 
         Self {
             library,
+            library_root,
+            focus_handle,
             assets,
+            smart_folders,
             selection: SidebarSelection::All,
             selected_asset: None,
             selected_assets: HashSet::new(),
-            sort_mode: SortMode::Newest,
-            kind_filter: KindFilter::All,
-            minimum_rating: 0,
-            card_width: 176.0,
+            sort_mode: preferences.sort_mode.unwrap_or(SortMode::Newest),
+            kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
+            minimum_rating: preferences.minimum_rating.unwrap_or(0),
+            card_width: preferences.card_width.unwrap_or(176.0),
+            layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
             selected_color: None,
             preview_open: false,
+            smart_builder_open: false,
+            url_import_open: false,
             status,
             search_input,
             tag_input,
             folder_input,
             notes_input,
+            smart_name_input,
+            smart_rule_input,
+            url_input,
+            rename_input,
             _subscriptions: vec![search_events],
         }
     }
@@ -162,6 +252,14 @@ impl Aerie {
                 !asset.trashed && asset.folders.iter().any(|f| f == folder)
             }
             SidebarSelection::Tag(tag) => !asset.trashed && asset.tags.iter().any(|t| t == tag),
+            SidebarSelection::SmartFolder(id) => {
+                !asset.trashed
+                    && self
+                        .smart_folders
+                        .iter()
+                        .find(|folder| &folder.id == id)
+                        .is_some_and(|folder| folder.matches(asset, duplicate_hashes))
+            }
         }
     }
 
@@ -229,11 +327,38 @@ impl Aerie {
     }
 
     fn reload_assets(&mut self, cx: &mut Context<Self>) {
+        if let Ok(shared_root) = self.library_root.read() {
+            let needs_switch = self
+                .library
+                .as_ref()
+                .is_none_or(|library| library.root != *shared_root);
+            if needs_switch {
+                match Library::open(shared_root.clone()) {
+                    Ok(library) => {
+                        let preferences = load_preferences(&library.root);
+                        self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
+                        self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
+                        self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
+                        self.card_width = preferences.card_width.unwrap_or(176.0);
+                        self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                        self.library = Some(library);
+                        self.selected_asset = None;
+                        self.selected_assets.clear();
+                    }
+                    Err(error) => {
+                        self.status = format!("Library open failed: {error:#}");
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
         if let Some(library) = &self.library {
             match library.assets() {
                 Ok(assets) => {
                     let count_changed = assets.len() != self.assets.len();
                     self.assets = assets;
+                    self.smart_folders = library.smart_folders().unwrap_or_default();
                     let existing: HashSet<String> =
                         self.assets.iter().map(|asset| asset.id.clone()).collect();
                     self.selected_assets.retain(|id| existing.contains(id));
@@ -328,6 +453,172 @@ impl Aerie {
         .detach();
     }
 
+    fn save_preferences(&self) {
+        if let Some(library) = &self.library {
+            let preferences = Preferences {
+                sort_mode: Some(self.sort_mode),
+                kind_filter: Some(self.kind_filter),
+                minimum_rating: Some(self.minimum_rating),
+                card_width: Some(self.card_width),
+                layout_mode: Some(self.layout_mode),
+            };
+            if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
+                let _ = std::fs::write(library.root.join("preferences.json"), json);
+            }
+        }
+    }
+
+    fn import_clipboard_image(&mut self, image: gpui_kit::Image, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        let extension = image.format.extension().to_string();
+        let name = format!(
+            "clipboard-{}.{}",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S"),
+            extension
+        );
+        self.status = "Importing clipboard image…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let mut library = Library::open(root)?;
+            library.import_bytes(&name, &image.bytes)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| match result {
+                Ok(asset) => {
+                    app.status = format!("Imported clipboard image · {}", asset.name);
+                    app.selected_assets.clear();
+                    app.selected_asset = Some(asset.id.clone());
+                    app.reload_assets(cx);
+                }
+                Err(error) => {
+                    app.status = format!("Clipboard image import failed: {error:#}");
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn on_paste_import(&mut self, _: &PasteImport, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            self.status = "Clipboard is empty".into();
+            cx.notify();
+            return;
+        };
+        let mut paths = Vec::new();
+        let mut urls = Vec::new();
+        let mut images = Vec::new();
+        for entry in item.entries {
+            match entry {
+                ClipboardEntry::ExternalPaths(external) => {
+                    paths.extend(external.paths().iter().cloned());
+                }
+                ClipboardEntry::String(text) => {
+                    for line in text
+                        .text
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                    {
+                        if line.starts_with("http://") || line.starts_with("https://") {
+                            urls.push(line.to_string());
+                        } else {
+                            let path = PathBuf::from(line);
+                            if path.exists() {
+                                paths.push(path);
+                            }
+                        }
+                    }
+                }
+                ClipboardEntry::Image(image) => images.push(image),
+            }
+        }
+        if !paths.is_empty() {
+            self.import_paths(paths, cx);
+        } else if let Some(image) = images.into_iter().next() {
+            self.import_clipboard_image(image, cx);
+        } else if let Some(url) = urls.first() {
+            self.start_url_import(url.clone(), cx);
+        } else {
+            self.status = "Clipboard has no files or URLs".into();
+            cx.notify();
+        }
+    }
+
+    fn navigate_assets(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let assets = self.active_assets();
+        if assets.is_empty() {
+            return;
+        }
+        let current = self
+            .selected_asset
+            .as_ref()
+            .and_then(|id| assets.iter().position(|asset| &asset.id == id));
+        let next = match current {
+            Some(index) => (index as isize + delta).clamp(0, assets.len() as isize - 1) as usize,
+            None => 0,
+        };
+        let id = assets[next].id.clone();
+        self.selected_assets.clear();
+        self.selected_asset = Some(id);
+        self.sync_inspector_inputs(window, cx);
+        cx.notify();
+    }
+
+    fn on_next_asset(&mut self, _: &NextAsset, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_assets(1, window, cx);
+    }
+
+    fn on_previous_asset(
+        &mut self,
+        _: &PreviousAsset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate_assets(-1, window, cx);
+    }
+
+    fn on_toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_asset.is_some() {
+            self.preview_open = !self.preview_open;
+            cx.notify();
+        }
+    }
+
+    fn on_close_preview(&mut self, _: &ClosePreview, _: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open {
+            self.preview_open = false;
+        } else {
+            self.selected_assets.clear();
+            self.selected_asset = None;
+        }
+        cx.notify();
+    }
+
+    fn on_trash_selection(&mut self, _: &TrashSelection, _: &mut Window, cx: &mut Context<Self>) {
+        self.trash_or_restore(cx);
+    }
+
+    fn on_select_all(&mut self, _: &SelectAllAssets, _: &mut Window, cx: &mut Context<Self>) {
+        self.selected_assets = self
+            .active_assets()
+            .into_iter()
+            .map(|asset| asset.id)
+            .collect();
+        cx.notify();
+    }
+
+    fn on_focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.search_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
     fn selected_ids(&self) -> Vec<String> {
         if self.selected_assets.is_empty() {
             self.selected_asset.iter().cloned().collect()
@@ -376,10 +667,30 @@ impl Aerie {
         &mut self,
         id: String,
         additive: bool,
+        range: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if additive {
+        if range {
+            if let Some(anchor) = self.selected_asset.clone() {
+                let ordered = self.active_assets();
+                if let (Some(start), Some(end)) = (
+                    ordered.iter().position(|asset| asset.id == anchor),
+                    ordered.iter().position(|asset| asset.id == id),
+                ) {
+                    let (start, end) = if start <= end {
+                        (start, end)
+                    } else {
+                        (end, start)
+                    };
+                    self.selected_assets = ordered[start..=end]
+                        .iter()
+                        .map(|asset| asset.id.clone())
+                        .collect();
+                }
+            }
+            self.selected_asset = Some(id);
+        } else if additive {
             if !self.selected_assets.remove(&id) {
                 self.selected_assets.insert(id.clone());
             }
@@ -400,6 +711,12 @@ impl Aerie {
             .unwrap_or_default();
         self.notes_input
             .update(cx, |input, cx| input.set_value(notes, window, cx));
+        let name = self
+            .selected()
+            .map(|asset| asset.name.clone())
+            .unwrap_or_default();
+        self.rename_input
+            .update(cx, |input, cx| input.set_value(name, window, cx));
         self.tag_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.folder_input
@@ -440,6 +757,116 @@ impl Aerie {
         });
     }
 
+    fn rename_selected(&mut self, cx: &mut Context<Self>) {
+        let pattern = self.rename_input.read(cx).value().trim().to_string();
+        if pattern.is_empty() {
+            return;
+        }
+        let ids = self.selected_ids();
+        let mut changed = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            if let Some(asset_index) = self.assets.iter().position(|asset| &asset.id == id) {
+                let asset = &mut self.assets[asset_index];
+                let mut name = pattern.replace("{n}", &(index + 1).to_string());
+                if ids.len() > 1 && !pattern.contains("{n}") {
+                    let path = std::path::Path::new(&name);
+                    let stem = path
+                        .file_stem()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or(&name);
+                    let extension = path.extension().and_then(|value| value.to_str());
+                    name = match extension {
+                        Some(extension) => format!("{stem}-{}.{extension}", index + 1),
+                        None => format!("{name}-{}", index + 1),
+                    };
+                }
+                if std::path::Path::new(&name).extension().is_none() && !asset.extension.is_empty()
+                {
+                    name = format!("{}.{}", name, asset.extension);
+                }
+                asset.name = name;
+                changed.push(asset.clone());
+            }
+        }
+        if let Some(library) = self.library.as_mut() {
+            let mut failed = 0;
+            for asset in &changed {
+                if library.update_asset(asset).is_err() {
+                    failed += 1;
+                }
+            }
+            self.status = if failed == 0 {
+                format!("Renamed {} assets", changed.len())
+            } else {
+                format!(
+                    "Renamed {} assets · {} failed",
+                    changed.len() - failed,
+                    failed
+                )
+            };
+        }
+        cx.notify();
+    }
+
+    fn remove_tag(&mut self, tag: String, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| {
+            asset.tags.retain(|existing| existing != &tag);
+        });
+    }
+
+    fn remove_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| {
+            asset.folders.retain(|existing| existing != &folder);
+        });
+    }
+
+    fn editable_badges(
+        &self,
+        items: Vec<String>,
+        is_tag: bool,
+        bg: u32,
+        fg: u32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if items.is_empty() {
+            return div()
+                .text_xs()
+                .text_color(rgb(0x969aa3))
+                .child("None yet")
+                .into_any_element();
+        }
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(items.into_iter().enumerate().map(|(index, item)| {
+                let value = item.clone();
+                div()
+                    .id((
+                        "editable-badge",
+                        if is_tag { index } else { index + 10_000 },
+                    ))
+                    .px_2()
+                    .h(px(22.0))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .bg(rgb(bg))
+                    .text_color(rgb(fg))
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(|this| this.bg(rgb(0xf4d8d8)).text_color(rgb(0x9c2f2f)))
+                    .child(format!("{item} ×"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if is_tag {
+                            this.remove_tag(value.clone(), cx);
+                        } else {
+                            this.remove_folder(value.clone(), cx);
+                        }
+                    }))
+            }))
+            .into_any_element()
+    }
+
     fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());
@@ -448,6 +875,108 @@ impl Aerie {
     fn trash_or_restore(&mut self, cx: &mut Context<Self>) {
         let in_trash = self.selection == SidebarSelection::Trash;
         self.mutate_selected(cx, |asset| asset.trashed = !in_trash);
+    }
+
+    fn switch_library(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose or create an Aerie library folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            match Library::open(path.clone()) {
+                                Ok(library) => {
+                                    let assets = library.assets().unwrap_or_default();
+                                    let smart_folders = library.smart_folders().unwrap_or_default();
+                                    let preferences = load_preferences(&library.root);
+                                    if let Ok(mut root) = app.library_root.write() {
+                                        *root = library.root.clone();
+                                    }
+                                    app.status =
+                                        format!("Library switched · {}", library.root.display());
+                                    app.library = Some(library);
+                                    app.assets = assets;
+                                    app.smart_folders = smart_folders;
+                                    app.sort_mode =
+                                        preferences.sort_mode.unwrap_or(SortMode::Newest);
+                                    app.kind_filter =
+                                        preferences.kind_filter.unwrap_or(KindFilter::All);
+                                    app.minimum_rating = preferences.minimum_rating.unwrap_or(0);
+                                    app.card_width = preferences.card_width.unwrap_or(176.0);
+                                    app.layout_mode =
+                                        preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                                    app.selected_asset = None;
+                                    app.selected_assets.clear();
+                                }
+                                Err(error) => {
+                                    app.status = format!("Library switch failed: {error:#}")
+                                }
+                            }
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Library switch cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Library picker error: {error:#}"),
+                    Err(error) => app.status = format!("Library picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn export_selected(&mut self, cx: &mut Context<Self>) {
+        let assets: Vec<Asset> = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| self.assets.iter().find(|asset| asset.id == id).cloned())
+            .collect();
+        if assets.is_empty() {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose export folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(destination) = paths.first() {
+                            let mut exported = 0;
+                            let mut failed = 0;
+                            for asset in &assets {
+                                let target = unique_export_path(destination, &asset.name);
+                                match std::fs::copy(&asset.managed_path, target) {
+                                    Ok(_) => exported += 1,
+                                    Err(_) => failed += 1,
+                                }
+                            }
+                            app.status = if failed == 0 {
+                                format!("Exported {exported} assets")
+                            } else {
+                                format!("Exported {exported} assets · {failed} failed")
+                            };
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Export cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Export picker error: {error:#}"),
+                    Err(error) => app.status = format!("Export picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn remove_forever(&mut self, cx: &mut Context<Self>) {
@@ -474,6 +1003,93 @@ impl Aerie {
             self.selected_asset = None;
             self.selected_assets.clear();
             self.reload_assets(cx);
+        }
+        cx.notify();
+    }
+
+    fn import_url(&mut self, cx: &mut Context<Self>) {
+        let url = self.url_input.read(cx).value().trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        self.start_url_import(url, cx);
+    }
+
+    fn start_url_import(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        self.status = "Downloading URL…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let mut library = Library::open(root)?;
+            library.import_url(&url)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| match result {
+                Ok(report) => {
+                    app.status = if report.failed == 0 {
+                        format!("Imported {} URL assets", report.imported)
+                    } else {
+                        format!(
+                            "Imported {} URL assets · {} failed",
+                            report.imported, report.failed
+                        )
+                    };
+                    app.url_import_open = false;
+                    app.reload_assets(cx);
+                    if let Some(first) = report.assets.first() {
+                        app.selected_assets.clear();
+                        app.selected_asset = Some(first.id.clone());
+                    }
+                }
+                Err(error) => {
+                    app.status = format!("URL import failed: {error:#}");
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn create_smart_folder(&mut self, cx: &mut Context<Self>) {
+        let name = self.smart_name_input.read(cx).value().trim().to_string();
+        let rules_text = self.smart_rule_input.read(cx).value().trim().to_string();
+        if name.is_empty() || rules_text.is_empty() {
+            self.status = "Smart folder needs a name and at least one rule".into();
+            cx.notify();
+            return;
+        }
+        let mut rules = Vec::new();
+        for part in rules_text.split(';') {
+            match parse_smart_rule(part) {
+                Some(rule) => rules.push(rule),
+                None => {
+                    self.status = format!("Could not parse smart rule: {}", part.trim());
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let folder = SmartFolder {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            name,
+            match_any: false,
+            rules,
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.save_smart_folder(&folder) {
+                Ok(()) => {
+                    self.status = format!("Smart folder saved · {}", folder.name);
+                    self.smart_builder_open = false;
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Smart folder failed: {error:#}"),
+            }
         }
         cx.notify();
     }
@@ -544,22 +1160,19 @@ impl Aerie {
             .filter(|asset| !asset.trashed && asset.tags.is_empty())
             .count();
         let trash = self.assets.iter().filter(|asset| asset.trashed).count();
-        let recent = self
-            .assets
-            .iter()
-            .filter(|asset| !asset.trashed && asset.imported_at > Utc::now() - Duration::days(7))
-            .count();
-        let five = self
-            .assets
-            .iter()
-            .filter(|asset| !asset.trashed && asset.rating == 5)
-            .count();
         let duplicate_hashes = self.duplicate_hashes();
-        let duplicates = self
-            .assets
+        let smart_rows: Vec<_> = self
+            .smart_folders
             .iter()
-            .filter(|asset| !asset.trashed && duplicate_hashes.contains(&asset.sha256))
-            .count();
+            .map(|folder| {
+                let count = self
+                    .assets
+                    .iter()
+                    .filter(|asset| !asset.trashed && folder.matches(asset, &duplicate_hashes))
+                    .count();
+                (folder.id.clone(), folder.name.clone(), count)
+            })
+            .collect();
         let folders = self.folder_counts();
         let tags = self.tag_counts();
 
@@ -609,33 +1222,69 @@ impl Aerie {
                         SidebarSelection::Untagged,
                         cx,
                     ))
-                    .child(self.nav_row("nav-trash", "Trash", trash, SidebarSelection::Trash, cx)),
+                    .child(self.nav_row("nav-trash", "Trash", trash, SidebarSelection::Trash, cx))
+                    .child(
+                        Button::new("switch-library")
+                            .ghost()
+                            .xsmall()
+                            .label("Open library…")
+                            .on_click(cx.listener(|this, _, _, cx| this.switch_library(cx))),
+                    ),
             )
             .child(
                 v_flex()
                     .gap(px(2.0))
                     .child(section_label("Smart folders"))
-                    .child(self.nav_row(
-                        "nav-recent",
-                        "Added this week",
-                        recent,
-                        SidebarSelection::Recent,
-                        cx,
+                    .children(smart_rows.into_iter().enumerate().map(
+                        |(index, (id, name, count))| {
+                            self.nav_row_dynamic(
+                                SharedString::from(format!("smart-row-{index}")),
+                                &name,
+                                count,
+                                SidebarSelection::SmartFolder(id),
+                                cx,
+                            )
+                        },
                     ))
-                    .child(self.nav_row(
-                        "nav-five",
-                        "Five stars",
-                        five,
-                        SidebarSelection::FiveStars,
-                        cx,
-                    ))
-                    .child(self.nav_row(
-                        "nav-duplicates",
-                        "Duplicates",
-                        duplicates,
-                        SidebarSelection::Duplicates,
-                        cx,
-                    )),
+                    .child(
+                        Button::new("new-smart-folder")
+                            .outline()
+                            .xsmall()
+                            .label(if self.smart_builder_open {
+                                "Close builder"
+                            } else {
+                                "New smart folder"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.smart_builder_open = !this.smart_builder_open;
+                                cx.notify();
+                            })),
+                    )
+                    .children(if self.smart_builder_open {
+                        vec![
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(0xffffff))
+                                .border_1()
+                                .border_color(rgb(0xe0e2e8))
+                                .child(Input::new(&self.smart_name_input).small())
+                                .child(Input::new(&self.smart_rule_input).small())
+                                .child(
+                                    Button::new("save-smart-folder")
+                                        .primary()
+                                        .xsmall()
+                                        .label("Save smart folder")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.create_smart_folder(cx)
+                                        })),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    }),
             )
             .child(
                 v_flex()
@@ -773,6 +1422,16 @@ impl Aerie {
                             .child(Input::new(&self.search_input).cleanable(true)),
                     )
                     .child(
+                        Button::new("toggle-url-import")
+                            .outline()
+                            .small()
+                            .label("URL")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.url_import_open = !this.url_import_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         Button::new("import-files")
                             .primary()
                             .small()
@@ -799,6 +1458,18 @@ impl Aerie {
                                     SortMode::Size => SortMode::Rating,
                                     SortMode::Rating => SortMode::Newest,
                                 };
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("cycle-layout")
+                            .outline()
+                            .small()
+                            .label(format!("Layout · {}", self.layout_mode.label()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.layout_mode = this.layout_mode.next();
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     ),
@@ -809,6 +1480,22 @@ impl Aerie {
                     .items_center()
                     .gap_2()
                     .child(div().text_xs().text_color(rgb(0x777d89)).child("Palette"))
+                    .children(if self.url_import_open {
+                        vec![
+                            div()
+                                .w(px(260.0))
+                                .child(Input::new(&self.url_input).small())
+                                .into_any_element(),
+                            Button::new("import-url")
+                                .secondary()
+                                .xsmall()
+                                .label("Add URL")
+                                .on_click(cx.listener(|this, _, _, cx| this.import_url(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .children(self.palette_counts().into_iter().enumerate().map(
                         |(index, (color, _))| {
                             let selected = self.selected_color.as_ref() == Some(&color);
@@ -842,6 +1529,7 @@ impl Aerie {
                             .label(self.kind_filter.label())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.kind_filter = this.kind_filter.next();
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     )
@@ -857,6 +1545,7 @@ impl Aerie {
                                     3 => 5,
                                     _ => 0,
                                 };
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     )
@@ -867,12 +1556,14 @@ impl Aerie {
                             .label("−")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.card_width = (this.card_width - 24.0).max(112.0);
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     )
                     .child(Button::new("zoom-in").ghost().xsmall().label("+").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.card_width = (this.card_width + 24.0).min(320.0);
+                            this.save_preferences();
                             cx.notify();
                         }),
                     ))
@@ -905,7 +1596,15 @@ impl Aerie {
             }
         );
         let card_width = px(self.card_width);
-        let art_height = px(self.card_width * 0.727);
+        let art_height = if self.layout_mode == LayoutMode::Waterfall {
+            let ratio = match (asset.width, asset.height) {
+                (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
+                _ => 0.727,
+            };
+            px((self.card_width * ratio).clamp(104.0, 320.0))
+        } else {
+            px(self.card_width * 0.727)
+        };
         let art = artwork(&asset, card_width, art_height, false);
         v_flex()
             .id(("asset", index))
@@ -927,6 +1626,7 @@ impl Aerie {
                 this.select_asset(
                     id.clone(),
                     modifiers.control || modifiers.platform,
+                    modifiers.shift,
                     window,
                     cx,
                 );
@@ -983,19 +1683,154 @@ impl Aerie {
                 )
                 .into_any_element();
         }
-        div()
-            .id("asset-grid")
-            .size_full()
-            .overflow_y_scroll()
-            .p_5()
-            .child(
-                div().flex().flex_wrap().gap_4().children(
-                    assets
+
+        let scroll = div().id("asset-grid").size_full().overflow_y_scroll().p_5();
+        match self.layout_mode {
+            LayoutMode::Grid => scroll
+                .child(
+                    div().flex().flex_wrap().gap_4().children(
+                        assets
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(index, asset)| self.asset_card(asset, index, cx)),
+                    ),
+                )
+                .into_any_element(),
+            LayoutMode::Waterfall => {
+                let column_count = ((850.0 / (self.card_width + 16.0)).floor() as usize).max(2);
+                let mut columns: Vec<Vec<(usize, Asset)>> = vec![Vec::new(); column_count];
+                let mut heights = vec![0.0_f32; column_count];
+                for (index, asset) in assets.iter().cloned().enumerate() {
+                    let ratio = match (asset.width, asset.height) {
+                        (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
+                        _ => 0.727,
+                    };
+                    let estimated = self.card_width * ratio + 92.0;
+                    let column = heights
                         .iter()
-                        .cloned()
                         .enumerate()
-                        .map(|(index, asset)| self.asset_card(asset, index, cx)),
-                ),
+                        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                    heights[column] += estimated;
+                    columns[column].push((index, asset));
+                }
+                scroll
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .items_start()
+                            .children(columns.into_iter().map(|column| {
+                                v_flex()
+                                    .w(px(self.card_width))
+                                    .gap_4()
+                                    .children(
+                                        column.into_iter().map(|(index, asset)| {
+                                            self.asset_card(asset, index, cx)
+                                        }),
+                                    )
+                                    .into_any_element()
+                            })),
+                    )
+                    .into_any_element()
+            }
+            LayoutMode::List => scroll
+                .child(
+                    v_flex().gap_2().children(
+                        assets
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(index, asset)| self.asset_list_row(asset, index, cx)),
+                    ),
+                )
+                .into_any_element(),
+        }
+    }
+
+    fn asset_list_row(&self, asset: Asset, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let id = asset.id.clone();
+        let selected = self.selected_asset.as_ref() == Some(&asset.id)
+            || self.selected_assets.contains(&asset.id);
+        let dimensions = match (asset.width, asset.height) {
+            (Some(width), Some(height)) => format!("{width}×{height}"),
+            _ => "—".into(),
+        };
+        h_flex()
+            .id(("asset-list", index))
+            .w_full()
+            .h(px(64.0))
+            .px_2()
+            .rounded_lg()
+            .items_center()
+            .gap_3()
+            .bg(rgb(0xffffff))
+            .border_1()
+            .border_color(if selected {
+                rgb(0x3975f5)
+            } else {
+                rgb(0xe5e6eb)
+            })
+            .cursor_pointer()
+            .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_sm())
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                this.select_asset(
+                    id.clone(),
+                    modifiers.control || modifiers.platform,
+                    modifiers.shift,
+                    window,
+                    cx,
+                );
+                if event.click_count() >= 2 {
+                    this.preview_open = true;
+                    cx.notify();
+                }
+            }))
+            .child(artwork(&asset, px(48.0), px(48.0), false))
+            .child(
+                v_flex()
+                    .w(px(270.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_ellipsis()
+                            .child(asset.name.clone()),
+                    )
+                    .child(div().text_xs().text_color(rgb(0x858a95)).child(format!(
+                        "{} · {}",
+                        asset.kind(),
+                        dimensions
+                    ))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(rgb(0x6f7480))
+                    .text_ellipsis()
+                    .child(if asset.tags.is_empty() {
+                        "No tags".into()
+                    } else {
+                        asset.tags.join(", ")
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(74.0))
+                    .text_xs()
+                    .text_color(rgb(0x858a95))
+                    .child(format_size(asset.size_bytes)),
+            )
+            .child(
+                div()
+                    .w(px(44.0))
+                    .text_xs()
+                    .text_color(rgb(0x858a95))
+                    .child(format!("{}★", asset.rating)),
             )
             .into_any_element()
     }
@@ -1036,6 +1871,7 @@ impl Aerie {
         };
         let id = asset.id.clone();
         let in_trash = self.selection == SidebarSelection::Trash;
+        let selection_count = self.selected_ids().len();
 
         panel
             .child(preview)
@@ -1051,11 +1887,29 @@ impl Aerie {
                             .child(asset.name.clone()),
                     )
                     .child(div().text_xs().text_color(rgb(0x828792)).child(format!(
-                        "{} · {} · {}",
+                        "{} · {} · {}{}",
                         asset.kind(),
                         asset.extension.to_uppercase(),
-                        format_size(asset.size_bytes)
+                        format_size(asset.size_bytes),
+                        if selection_count > 1 {
+                            format!(" · {selection_count} selected")
+                        } else {
+                            String::new()
+                        }
                     ))),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label("Rename"))
+                    .child(Input::new(&self.rename_input).small())
+                    .child(
+                        Button::new("rename-assets")
+                            .secondary()
+                            .xsmall()
+                            .label("Apply rename")
+                            .on_click(cx.listener(|this, _, _, cx| this.rename_selected(cx))),
+                    ),
             )
             .child(v_flex().gap_2().child(section_label("Rating")).child(
                 h_flex().gap_1().children((1..=5).map(|rating| {
@@ -1073,7 +1927,9 @@ impl Aerie {
                         .cursor_pointer()
                         .child(rating.to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.mutate_selected(cx, |asset| asset.rating = rating);
+                            this.mutate_selected(cx, |asset| {
+                                asset.rating = if asset.rating == rating { 0 } else { rating };
+                            });
                         }))
                 })),
             ))
@@ -1081,7 +1937,7 @@ impl Aerie {
                 v_flex()
                     .gap_2()
                     .child(section_label("Tags"))
-                    .child(wrap_badges(asset.tags.clone(), 0xe8eefc, 0x1d4fbe))
+                    .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
                     .child(Input::new(&self.tag_input).small())
                     .child(
                         Button::new("add-tag")
@@ -1095,7 +1951,13 @@ impl Aerie {
                 v_flex()
                     .gap_2()
                     .child(section_label("Folders"))
-                    .child(wrap_badges(asset.folders.clone(), 0xeaf6ec, 0x27723a))
+                    .child(self.editable_badges(
+                        asset.folders.clone(),
+                        false,
+                        0xeaf6ec,
+                        0x27723a,
+                        cx,
+                    ))
                     .child(Input::new(&self.folder_input).small())
                     .child(
                         Button::new("add-folder")
@@ -1125,6 +1987,11 @@ impl Aerie {
                     .child(meta_row("Dimensions", dimensions))
                     .child(meta_row("Size", format_size(asset.size_bytes)))
                     .child(meta_row("Format", asset.extension.to_uppercase()))
+                    .children(if asset.url.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![meta_row("URL", asset.url.clone()).into_any_element()]
+                    })
                     .child(meta_row(
                         "Imported",
                         asset.imported_at.format("%Y/%m/%d %H:%M").to_string(),
@@ -1137,6 +2004,13 @@ impl Aerie {
             .child(
                 h_flex()
                     .gap_2()
+                    .child(
+                        Button::new("export-file")
+                            .outline()
+                            .xsmall()
+                            .label("Export")
+                            .on_click(cx.listener(|this, _, _, cx| this.export_selected(cx))),
+                    )
                     .child(
                         Button::new("open-file")
                             .outline()
@@ -1185,6 +2059,16 @@ impl Aerie {
                 .bg(rgb(0x17181c))
                 .shadow_lg()
                 .child(img(asset.managed_path.clone()).object_fit(ObjectFit::Contain))
+                .into_any_element()
+        } else if let Some(thumbnail) = asset.thumbnail_path.clone() {
+            div()
+                .max_w(px(760.0))
+                .max_h(px(520.0))
+                .rounded_xl()
+                .overflow_hidden()
+                .bg(rgb(0x17181c))
+                .shadow_lg()
+                .child(img(thumbnail).object_fit(ObjectFit::Contain))
                 .into_any_element()
         } else {
             v_flex()
@@ -1251,6 +2135,19 @@ impl Render for Aerie {
         let inspector = self.inspector(cx);
 
         div()
+            .id("aerie-root")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_next_asset))
+            .on_action(cx.listener(Self::on_previous_asset))
+            .on_action(cx.listener(Self::on_toggle_preview))
+            .on_action(cx.listener(Self::on_close_preview))
+            .on_action(cx.listener(Self::on_trash_selection))
+            .on_action(cx.listener(Self::on_select_all))
+            .on_action(cx.listener(Self::on_focus_search))
+            .on_action(cx.listener(Self::on_paste_import))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.import_paths(paths.paths().to_vec(), cx);
+            }))
             .relative()
             .size_full()
             .bg(rgb(0xf1f2f4))
@@ -1300,6 +2197,17 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.bind_keys([
+                KeyBinding::new("right", NextAsset, None),
+                KeyBinding::new("left", PreviousAsset, None),
+                KeyBinding::new("space", TogglePreview, None),
+                KeyBinding::new("escape", ClosePreview, None),
+                KeyBinding::new("delete", TrashSelection, None),
+                KeyBinding::new("backspace", TrashSelection, None),
+                KeyBinding::new("ctrl-a", SelectAllAssets, None),
+                KeyBinding::new("ctrl-f", FocusSearch, None),
+                KeyBinding::new("ctrl-v", PasteImport, None),
+            ]);
             let bounds = Bounds::centered(None, size(px(1440.0), px(920.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
@@ -1315,6 +2223,76 @@ fn main() {
             )
             .detach_and_log_err(cx);
         });
+}
+
+fn load_preferences(root: &std::path::Path) -> Preferences {
+    std::fs::read(root.join("preferences.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn unique_export_path(directory: &std::path::Path, name: &str) -> PathBuf {
+    let candidate = directory.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("asset");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 2..10_000 {
+        let filename = match extension {
+            Some(extension) => format!("{stem}-{index}.{extension}"),
+            None => format!("{stem}-{index}"),
+        };
+        let candidate = directory.join(filename);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{}-{}", uuid::Uuid::new_v4(), name))
+}
+
+fn parse_smart_rule(text: &str) -> Option<SmartRule> {
+    let text = text.trim();
+    for op in [
+        "not_contains",
+        "not_equals",
+        "starts_with",
+        "ends_with",
+        "contains",
+        "equals",
+        ">=",
+        "<=",
+        "!=",
+        "=",
+        ">",
+        "<",
+    ] {
+        if let Some((field, value)) = text.split_once(op) {
+            let field = field.trim();
+            let value = value.trim().trim_matches('"');
+            if !field.is_empty() {
+                return Some(SmartRule {
+                    field: field.to_string(),
+                    op: op.to_string(),
+                    value: value.to_string(),
+                });
+            }
+        }
+    }
+    let mut parts = text.split_whitespace();
+    let field = parts.next()?;
+    let op = parts.next().unwrap_or("contains");
+    let value = parts.collect::<Vec<_>>().join(" ");
+    Some(SmartRule {
+        field: field.to_string(),
+        op: op.to_string(),
+        value,
+    })
 }
 
 fn section_label(text: &'static str) -> impl IntoElement {
@@ -1339,32 +2317,6 @@ fn meta_row(label: &'static str, value: String) -> impl IntoElement {
         )
 }
 
-fn wrap_badges(items: Vec<String>, bg: u32, fg: u32) -> impl IntoElement {
-    if items.is_empty() {
-        return div()
-            .text_xs()
-            .text_color(rgb(0x969aa3))
-            .child("None yet")
-            .into_any_element();
-    }
-    h_flex()
-        .flex_wrap()
-        .gap_1()
-        .children(items.into_iter().map(|item| {
-            div()
-                .px_2()
-                .h(px(22.0))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .bg(rgb(bg))
-                .text_color(rgb(fg))
-                .text_xs()
-                .child(item)
-        }))
-        .into_any_element()
-}
-
 fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElement {
     let image_path = if large {
         if asset.is_image() {
@@ -1372,18 +2324,21 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
         } else {
             asset.thumbnail_path.clone()
         }
+    } else if asset.is_image() {
+        asset
+            .thumbnail_path
+            .clone()
+            .or_else(|| Some(asset.managed_path.clone()))
     } else {
         asset.thumbnail_path.clone()
     };
-    if asset.is_image() {
-        if let Some(path) = image_path {
-            return div()
-                .w(width)
-                .h(height)
-                .bg(rgb(0xe8e9ed))
-                .child(img(path).object_fit(ObjectFit::Cover).size_full())
-                .into_any_element();
-        }
+    if let Some(path) = image_path {
+        return div()
+            .w(width)
+            .h(height)
+            .bg(rgb(0xe8e9ed))
+            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+            .into_any_element();
     }
     let accent = match asset.kind() {
         "Video" => 0x7357d9,

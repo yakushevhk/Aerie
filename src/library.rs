@@ -1,4 +1,4 @@
-use crate::model::Asset;
+use crate::model::{Asset, SmartFolder, SmartRule, default_smart_folders};
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -16,12 +16,15 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn open_default() -> Result<Self> {
-        let root = dirs::data_local_dir()
+    pub fn default_root() -> PathBuf {
+        dirs::data_local_dir()
             .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
             .join("aerie")
-            .join("default.aerielib");
-        Self::open(root)
+            .join("default.aerielib")
+    }
+
+    pub fn open_default() -> Result<Self> {
+        Self::open(Self::default_root())
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
@@ -88,7 +91,15 @@ impl Library {
             })?)?;
         let mut folder_names = std::collections::HashMap::new();
         if let Some(folders) = library_metadata.get("folders").and_then(Value::as_array) {
-            collect_eagle_folder_names(folders, &mut folder_names);
+            collect_eagle_folder_names(folders, &mut folder_names, "");
+        }
+        if let Some(smart_folders) = library_metadata
+            .get("smartFolders")
+            .and_then(Value::as_array)
+        {
+            for folder in eagle_smart_folders(smart_folders) {
+                let _ = self.save_smart_folder(&folder);
+            }
         }
         let images = root.join("images");
         let mut report = ImportReport::default();
@@ -236,6 +247,29 @@ impl Library {
             .collect()
     }
 
+    pub fn smart_folders(&self) -> Result<Vec<SmartFolder>> {
+        let path = self.root.join("smartfolders.json");
+        if !path.exists() {
+            return Ok(default_smart_folders());
+        }
+        let folders = serde_json::from_slice(&fs::read(&path)?)?;
+        Ok(folders)
+    }
+
+    pub fn save_smart_folder(&mut self, folder: &SmartFolder) -> Result<()> {
+        let mut folders = self.smart_folders()?;
+        if let Some(existing) = folders.iter_mut().find(|existing| existing.id == folder.id) {
+            *existing = folder.clone();
+        } else {
+            folders.push(folder.clone());
+        }
+        fs::write(
+            self.root.join("smartfolders.json"),
+            serde_json::to_vec_pretty(&folders)?,
+        )?;
+        Ok(())
+    }
+
     pub fn import_paths(&mut self, paths: &[PathBuf]) -> Result<ImportReport> {
         let mut files = Vec::new();
         for path in paths {
@@ -272,6 +306,60 @@ impl Library {
             }
         }
         Ok(report)
+    }
+
+    pub fn import_url(&mut self, url: &str) -> Result<ImportReport> {
+        let response = ureq::get(url).call()?;
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .split(';')
+            .next()
+            .unwrap_or("application/octet-stream")
+            .trim()
+            .to_string();
+        let bytes = response.into_body().read_to_vec()?;
+        if bytes.len() > 128 * 1024 * 1024 {
+            bail!("URL download is larger than 128 MiB");
+        }
+        let extension = mime_guess::get_mime_extensions_str(&content_type)
+            .and_then(|values| values.first().map(|value| value.to_string()))
+            .or_else(|| {
+                url.rsplit('.')
+                    .next()
+                    .filter(|ext| ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+                    .map(|ext| ext.split('?').next().unwrap_or(ext).to_string())
+            })
+            .unwrap_or_else(|| "bin".into());
+        let temp = std::env::temp_dir().join(format!("aerie-url-{}.{}", Uuid::new_v4(), extension));
+        fs::write(&temp, bytes)?;
+        let mut report = self.import_paths(&[temp.clone()])?;
+        let _ = fs::remove_file(temp);
+        for asset in &mut report.assets {
+            asset.url = url.to_string();
+            self.update_asset(asset)?;
+        }
+        Ok(report)
+    }
+
+    pub fn import_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<Asset> {
+        let safe_name = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>();
+        let temp = std::env::temp_dir().join(format!("aerie-bytes-{}-{safe_name}", Uuid::new_v4()));
+        fs::write(&temp, bytes)?;
+        let result = self.import_file(&temp);
+        let _ = fs::remove_file(temp);
+        result
     }
 
     fn import_file(&mut self, source: &Path) -> Result<Asset> {
@@ -341,6 +429,45 @@ impl Library {
             } else if let Some((w, h)) = image_dimensions_from_ffprobe(&managed_path) {
                 width = Some(w);
                 height = Some(h);
+            }
+        } else if is_audio_extension(&extension) {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if audio_waveform_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        } else if is_font_extension(&extension) {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if font_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        } else if extension == "pdf" {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if pdf_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        }
+        if thumbnail_path.is_none()
+            && matches!(extension.as_str(), "svg" | "avif" | "heic" | "heif")
+        {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                    if let Ok((w, h)) = image::image_dimensions(&managed_path) {
+                        width = Some(w);
+                        height = Some(h);
+                    }
+                }
             }
         }
         let modified_at = fs::metadata(source)
@@ -483,6 +610,91 @@ impl Library {
         let mut file = fs::File::create(path)?;
         file.write_all(&json)?;
         Ok(())
+    }
+}
+
+fn is_audio_extension(extension: &str) -> bool {
+    matches!(extension, "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg")
+}
+
+fn is_font_extension(extension: &str) -> bool {
+    matches!(extension, "ttf" | "ttc" | "otf" | "woff" | "woff2")
+}
+
+fn audio_waveform_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-i"])
+        .arg(source)
+        .args([
+            "-filter_complex",
+            "showwavespic=s=560x320:colors=0x3975f5",
+            "-frames:v",
+            "1",
+        ])
+        .arg(destination)
+        .status()?;
+    if status.success() && destination.exists() {
+        Ok(())
+    } else {
+        bail!("ffmpeg could not create an audio waveform")
+    }
+}
+
+fn font_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let status = std::process::Command::new("convert")
+        .args(["-size", "560x320", "xc:#f8f9fc", "-font"])
+        .arg(source)
+        .args([
+            "-pointsize",
+            "72",
+            "-fill",
+            "#252830",
+            "-gravity",
+            "center",
+            "-annotate",
+            "+0+0",
+            "AaBbGg 123",
+        ])
+        .arg(destination)
+        .status()?;
+    if status.success() && destination.exists() {
+        Ok(())
+    } else {
+        bail!("ImageMagick could not create a font preview")
+    }
+}
+
+fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let first_page = format!("{}[0]", source.display());
+    let status = std::process::Command::new("convert")
+        .arg(first_page)
+        .args([
+            "-background",
+            "white",
+            "-alpha",
+            "remove",
+            "-resize",
+            "560x320",
+        ])
+        .arg(destination)
+        .status()?;
+    if status.success() && destination.exists() {
+        Ok(())
+    } else {
+        bail!("ImageMagick could not create a PDF preview")
+    }
+}
+
+fn imagemagick_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let status = std::process::Command::new("convert")
+        .arg(source)
+        .args(["-resize", "560x560"])
+        .arg(destination)
+        .status()?;
+    if status.success() && destination.exists() {
+        Ok(())
+    } else {
+        bail!("ImageMagick could not create an image preview")
     }
 }
 
@@ -652,19 +864,166 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(false)
 }
 
+fn eagle_smart_folders(values: &[Value]) -> Vec<SmartFolder> {
+    let mut result = Vec::new();
+    for value in values {
+        let Some(name) = value.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut rules = Vec::new();
+        let mut match_any = false;
+        if let Some(conditions) = value.get("conditions").and_then(Value::as_array) {
+            for condition in conditions {
+                match_any = condition
+                    .get("match")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("OR"));
+                if let Some(eagle_rules) = condition.get("rules").and_then(Value::as_array) {
+                    rules.extend(eagle_rules.iter().filter_map(convert_eagle_rule));
+                }
+            }
+        } else if let Some(eagle_rules) = value.get("rules").and_then(Value::as_array) {
+            match_any = value
+                .get("set")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value == "union");
+            rules.extend(eagle_rules.iter().filter_map(convert_eagle_rule));
+        }
+        if rules.is_empty() {
+            continue;
+        }
+        result.push(SmartFolder {
+            id: value
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| Uuid::new_v4().simple().to_string()),
+            name: name.to_string(),
+            match_any,
+            rules,
+        });
+        if let Some(children) = value.get("children").and_then(Value::as_array) {
+            result.extend(eagle_smart_folders(children));
+        }
+    }
+    result
+}
+
+fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
+    let property = rule.get("property").and_then(Value::as_str)?;
+    let method = rule
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("equal");
+    let raw_value = rule.get("value").cloned().unwrap_or(Value::Null);
+    let first_value = match &raw_value {
+        Value::Array(values) => values.first().cloned().unwrap_or(Value::Null),
+        value => value.clone(),
+    };
+    let value = match &first_value {
+        Value::String(value) => value.clone(),
+        Value::Number(value) => value.to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    let string_op = match method {
+        "equal" => "equals",
+        "startWith" => "starts_with",
+        "endWith" => "ends_with",
+        "contain" => "contains",
+        "uncontain" => "not_contains",
+        "empty" => "empty",
+        "not-empty" => "not_empty",
+        _ => "contains",
+    };
+    let numeric_op = match method {
+        "=" | "equal" => "equals",
+        ">" => "gt",
+        ">=" => "gte",
+        "<" => "lt",
+        "<=" => "lte",
+        "unequal" => "not_equals",
+        _ => "equals",
+    };
+    let (field, op, value) = match property {
+        "name" | "url" => (property.to_string(), string_op.to_string(), value),
+        "annotation" | "comments" => ("notes".to_string(), string_op.to_string(), value),
+        "folderName" => ("folder".to_string(), string_op.to_string(), value),
+        "tags" => ("tag".to_string(), string_op.to_string(), value),
+        "folders" => ("folder".to_string(), string_op.to_string(), value),
+        "width" | "height" => (property.to_string(), numeric_op.to_string(), value),
+        "fileSize" => {
+            let multiplier = match rule.get("unit").and_then(Value::as_str) {
+                Some("mb") => 1024.0 * 1024.0,
+                _ => 1024.0,
+            };
+            let bytes = value.parse::<f64>().unwrap_or(0.0) * multiplier;
+            (
+                "size".to_string(),
+                numeric_op.to_string(),
+                bytes.round().to_string(),
+            )
+        }
+        "rating" => {
+            let rating = if value == "none" { "0".into() } else { value };
+            ("rating".to_string(), numeric_op.to_string(), rating)
+        }
+        "type" => {
+            if matches!(value.as_str(), "video" | "audio" | "font") {
+                ("kind".to_string(), string_op.to_string(), value)
+            } else {
+                ("extension".to_string(), string_op.to_string(), value)
+            }
+        }
+        "shape" => match value.as_str() {
+            "landscape" => ("width".to_string(), "gt".to_string(), "height".to_string()),
+            "portrait" => ("height".to_string(), "gt".to_string(), "width".to_string()),
+            _ => return None,
+        },
+        "createTime" | "mtime" | "btime" | "timestamp" if method == "within" => {
+            ("createdWithinDays".to_string(), "lte".to_string(), value)
+        }
+        _ => return None,
+    };
+    if field == "width" && value == "height" {
+        return Some(SmartRule {
+            field: "landscape".into(),
+            op: "equals".into(),
+            value: "true".into(),
+        });
+    }
+    if field == "height" && value == "width" {
+        return Some(SmartRule {
+            field: "portrait".into(),
+            op: "equals".into(),
+            value: "true".into(),
+        });
+    }
+    Some(SmartRule { field, op, value })
+}
+
 fn collect_eagle_folder_names(
     folders: &[Value],
     output: &mut std::collections::HashMap<String, String>,
+    prefix: &str,
 ) {
     for folder in folders {
+        let mut child_prefix = prefix.to_string();
         if let (Some(id), Some(name)) = (
             folder.get("id").and_then(Value::as_str),
             folder.get("name").and_then(Value::as_str),
         ) {
-            output.insert(id.to_string(), name.to_string());
+            let display = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            output.insert(id.to_string(), display.clone());
+            child_prefix = display;
         }
         if let Some(children) = folder.get("children").and_then(Value::as_array) {
-            collect_eagle_folder_names(children, output);
+            collect_eagle_folder_names(children, output, &child_prefix);
         }
     }
 }
@@ -784,7 +1143,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","children":[]}],"smartFolders":[]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
@@ -809,6 +1168,12 @@ mod tests {
         assert!(!asset.trashed);
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
+        let smart_folders = library.smart_folders().unwrap();
+        assert!(
+            smart_folders
+                .iter()
+                .any(|folder| folder.name == "Best print")
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(eagle);
     }

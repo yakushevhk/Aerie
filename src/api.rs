@@ -1,12 +1,13 @@
 use crate::library::Library;
-use crate::model::Asset;
+use crate::model::{Asset, SmartFolder, SmartRule};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 use std::thread;
 use tiny_http::{Method, Response, Server, StatusCode};
 
-pub fn start(root: PathBuf) -> Option<u16> {
+pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
     for port in [41595_u16, 41695, 41795] {
         if let Ok(server) = Server::http(("127.0.0.1", port)) {
             thread::spawn(move || serve(server, root));
@@ -16,14 +17,17 @@ pub fn start(root: PathBuf) -> Option<u16> {
     None
 }
 
-fn serve(server: Server, root: PathBuf) {
+fn serve(server: Server, root: Arc<RwLock<PathBuf>>) {
     for mut request in server.incoming_requests() {
         let response = handle(&mut request, &root);
         let _ = request.respond(response);
     }
 }
 
-fn handle(request: &mut tiny_http::Request, root: &PathBuf) -> Response<std::io::Cursor<Vec<u8>>> {
+fn handle(
+    request: &mut tiny_http::Request,
+    shared_root: &Arc<RwLock<PathBuf>>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
@@ -32,6 +36,44 @@ fn handle(request: &mut tiny_http::Request, root: &PathBuf) -> Response<std::io:
     let _ = request.as_reader().read_to_string(&mut body);
     let body_json = serde_json::from_str::<Value>(&body).unwrap_or_else(|_| json!({}));
 
+    if method == Method::Post && (path == "/api/v2/library/switch" || path == "/api/library/switch")
+    {
+        let result = (|| {
+            let library_path = string_arg(&query, &body_json, "libraryPath");
+            if library_path.is_empty() {
+                anyhow::bail!("missing libraryPath");
+            }
+            let path = PathBuf::from(library_path);
+            std::fs::create_dir_all(&path)?;
+            let library = Library::open(path.clone())?;
+            *shared_root
+                .write()
+                .map_err(|_| anyhow::anyhow!("library root lock poisoned"))? = path.clone();
+            remember_library_path(&path);
+            Ok(json!({
+                "path": library.root,
+                "format": "aerielib",
+                "assetCount": library.assets()?.len(),
+            }))
+        })();
+        return match result {
+            Ok(value) => json_response(
+                StatusCode(200),
+                json!({ "status": "success", "data": value }),
+            ),
+            Err(error) => json_response(
+                StatusCode(400),
+                json!({ "status": "error", "message": format!("{error:#}") }),
+            ),
+        };
+    }
+
+    let root_path = shared_root
+        .read()
+        .map(|root| root.clone())
+        .unwrap_or_else(|_| Library::default_root());
+    let root = &root_path;
+
     let result = match (method.clone(), path.as_str()) {
         (Method::Get, "/") | (Method::Get, "/api/v2/app/info") => Ok(json!({
             "name": "Aerie",
@@ -39,6 +81,9 @@ fn handle(request: &mut tiny_http::Request, root: &PathBuf) -> Response<std::io:
             "api": "v2-compatible subset",
             "platform": std::env::consts::OS,
         })),
+        (Method::Get, "/api/v2/library/history") | (Method::Get, "/api/library/history") => {
+            Ok(json!(library_history()))
+        }
         (Method::Get, "/api/v2/library/info") => with_library(root, |library| {
             let assets = library.assets()?;
             Ok(json!({
@@ -110,31 +155,7 @@ fn handle(request: &mut tiny_http::Request, root: &PathBuf) -> Response<std::io:
             if url.is_empty() {
                 anyhow::bail!("missing url");
             }
-            let response = ureq::get(url).call()?;
-            let content_type = response
-                .headers()
-                .get("content-type")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_string();
-            let bytes = response.into_body().read_to_vec()?;
-            let extension = mime_guess::get_mime_extensions_str(&content_type)
-                .and_then(|values| values.first().map(|value| value.to_string()))
-                .or_else(|| {
-                    url.rsplit('.')
-                        .next()
-                        .filter(|ext| ext.len() <= 8)
-                        .map(|ext| ext.split('?').next().unwrap_or(ext).to_string())
-                })
-                .unwrap_or_else(|| "bin".into());
-            let temp = std::env::temp_dir().join(format!(
-                "aerie-url-{}.{}",
-                uuid::Uuid::new_v4(),
-                extension
-            ));
-            std::fs::write(&temp, bytes)?;
-            let report = library.import_paths(&[temp.clone()])?;
-            let _ = std::fs::remove_file(temp);
+            let report = library.import_url(url)?;
             Ok(json!({
                 "imported": report.imported,
                 "failed": report.failed,
@@ -205,17 +226,88 @@ fn handle(request: &mut tiny_http::Request, root: &PathBuf) -> Response<std::io:
             paginate(named_counts(library.assets()?, true), &query, &body_json)
         }),
         (Method::Get, "/api/v2/smartFolder/get") | (Method::Post, "/api/v2/smartFolder/get") => {
-            Ok(json!({
-                "data": [
-                    {"id":"recent","name":"Added this week","rules":[{"property":"createdWithinDays","method":"<=","value":7}]},
-                    {"id":"five-stars","name":"Five stars","rules":[{"property":"rating","method":"=","value":5}]},
-                    {"id":"duplicates","name":"Duplicates","rules":[{"property":"sha256","method":"duplicate","value":true}]}
-                ],
-                "total": 3,
-                "offset": 0,
-                "limit": 50
-            }))
+            with_library(root, |library| {
+                paginate(library.smart_folders()?, &query, &body_json)
+            })
         }
+        (Method::Post, "/api/v2/smartFolder/create") => with_library_mut(root, |library| {
+            let name = body_json
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Smart folder")
+                .to_string();
+            let id = body_json
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+            let rules = body_json
+                .get("rules")
+                .and_then(Value::as_array)
+                .map(|rules| {
+                    rules
+                        .iter()
+                        .filter_map(|rule| {
+                            Some(SmartRule {
+                                field: rule
+                                    .get("field")
+                                    .or_else(|| rule.get("property"))
+                                    .and_then(Value::as_str)?
+                                    .to_string(),
+                                op: rule
+                                    .get("op")
+                                    .or_else(|| rule.get("method"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("contains")
+                                    .to_string(),
+                                value: rule
+                                    .get("value")
+                                    .map(|value| match value {
+                                        Value::String(text) => text.clone(),
+                                        other => other.to_string(),
+                                    })
+                                    .unwrap_or_default(),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if rules.is_empty() {
+                anyhow::bail!("smart folder requires at least one rule");
+            }
+            let folder = SmartFolder {
+                id,
+                name,
+                match_any: body_json
+                    .get("matchAny")
+                    .or_else(|| body_json.get("match_any"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                rules,
+            };
+            library.save_smart_folder(&folder)?;
+            Ok(json!(folder))
+        }),
+        (Method::Get, "/api/v2/smartFolder/getItems")
+        | (Method::Post, "/api/v2/smartFolder/getItems") => with_library(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let folder = library
+                .smart_folders()?
+                .into_iter()
+                .find(|folder| folder.id == id)
+                .ok_or_else(|| anyhow::anyhow!("smart folder not found"))?;
+            let assets = library.assets()?;
+            let duplicates = duplicate_hashes(&assets);
+            let matching = assets
+                .into_iter()
+                .filter(|asset| !asset.trashed && folder.matches(asset, &duplicates))
+                .collect::<Vec<_>>();
+            paginate(matching, &query, &body_json)
+        }),
+        (Method::Get, "/api/v2/smartFolder/getRules") => Ok(json!({
+            "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","trashed","duplicate","createdWithinDays","modified_within_days"],
+            "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","gt","gte","lt","lte","empty","not_empty"]
+        })),
         (Method::Get, "/api/v2/aiSearch/isInstalled")
         | (Method::Get, "/api/v2/aiSearch/isReady") => Ok(
             json!({ "installed": false, "ready": false, "implementation": "not yet implemented" }),
@@ -306,6 +398,46 @@ fn read_thumbnail(root: &PathBuf, id: &str) -> anyhow::Result<(Vec<u8>, String)>
         .essence_str()
         .to_string();
     Ok((bytes, content_type))
+}
+
+fn library_history_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+        .join("aerie")
+        .join("library-history.json")
+}
+
+fn library_history() -> Vec<String> {
+    std::fs::read(library_history_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remember_library_path(path: &std::path::Path) {
+    let mut history = library_history();
+    let value = path.display().to_string();
+    history.retain(|entry| entry != &value);
+    history.insert(0, value);
+    history.truncate(12);
+    if let Some(parent) = library_history_path().parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec_pretty(&history) {
+        let _ = std::fs::write(library_history_path(), json);
+    }
+}
+
+fn duplicate_hashes(assets: &[Asset]) -> std::collections::HashSet<String> {
+    let mut counts = std::collections::HashMap::new();
+    for asset in assets.iter().filter(|asset| !asset.trashed) {
+        *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(hash, _)| hash)
+        .collect()
 }
 
 fn parse_query(url: &str) -> BTreeMap<String, String> {

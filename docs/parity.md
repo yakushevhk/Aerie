@@ -12,21 +12,21 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Search | Partial | FTS index exists; UI currently performs flexible local matching |
 | Rating/tags/folders/notes | Implemented | Single and multi-select batch editing |
 | Trash/restore/delete | Implemented | Batch-aware |
-| Duplicate detection | Partial | SHA-256 grouping and sidebar filter; no resolution workflow yet |
-| Quick preview | Partial | Full image preview; other kinds use placeholders |
-| Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size, kind and rating filters |
+| Duplicate detection | Partial | SHA-256 grouping and sidebar filter; batch trash/export can resolve groups manually |
+| Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design thumbnails where renderers exist |
+| Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size/rating, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Eagle-inspired v2 subset on 41595 |
-| Import Eagle `.library` | Partial | Originals plus core metadata; nested folder structure flattened to names |
-| Smart folders | Partial | Built-in recent/five-star/duplicates; editable rules not implemented |
-| List/waterfall/justified layouts | Missing | Uniform wrapping grid only |
-| Clipboard/drag/drop import | Missing | Planned |
-| Browser extension/URL capture | Partial | API URL import; no extension or bookmark renderer yet |
-| Font previews | Missing | Format placeholders only |
-| Audio playback/waveforms | Missing | Format placeholders only |
-| RAW/PDF/Office/design-file previews | Missing | Requires additional renderers |
+| Import Eagle `.library` | Partial | Originals, core metadata, folder paths and approximated smart folders; original IDs/hierarchy metadata not preserved exactly |
+| Smart folders | Implemented | Editable rules in UI/API, imported Eagle rules approximated; advanced Eagle rule types incomplete |
+| List/waterfall/justified layouts | Partial | Grid, waterfall and list implemented; justified layout missing |
+| Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
+| Browser extension/URL capture | Partial | UI/API URL import and clipboard URLs; no extension or bookmark renderer yet |
+| Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
+| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails; no in-app playback transport yet |
+| RAW/PDF/Office/design-file previews | Partial | PDF plus ImageMagick RAW/design fallbacks; Office previews missing |
 | 3D model previews | Missing | Requires a 3D renderer |
-| Library switching/merge/backup | Missing | Single default library currently |
-| Export/Eaglepack/CSV | Missing | Planned interoperability work |
+| Library switching/merge/backup | Partial | Library switching/history/preferences implemented; merge/backup missing |
+| Export/Eaglepack/CSV | Partial | Batch export of managed originals; Eaglepack/CSV missing |
 | Plugin API/MCP | Missing | Local HTTP API is the first integration surface |
 | AI semantic search | Missing | Endpoint reports not installed; no bundled model yet |
 | Cloud sync/sharing | Not planned as a backend | Open file format is intended to be sync-tool friendly |
