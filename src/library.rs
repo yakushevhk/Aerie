@@ -1,4 +1,6 @@
-use crate::model::{Asset, SmartFolder, SmartRule, default_smart_folders};
+use crate::model::{
+    Asset, Comment, FolderEntry, SmartFolder, SmartRule, TagEntry, TagGroup, default_smart_folders,
+};
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -61,6 +63,28 @@ impl Library {
             CREATE INDEX IF NOT EXISTS idx_assets_hash ON assets(sha256);
             CREATE INDEX IF NOT EXISTS idx_assets_imported ON assets(imported_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_trashed ON assets(trashed);
+            CREATE TABLE IF NOT EXISTS comments (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_comments_asset ON comments(asset_id);
+            CREATE TABLE IF NOT EXISTS folder_entries (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                parent TEXT
+            );
+            CREATE TABLE IF NOT EXISTS tag_entries (
+                name TEXT PRIMARY KEY,
+                starred INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS tag_groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                tags_json TEXT NOT NULL
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
                 id UNINDEXED,
                 name,
@@ -78,6 +102,38 @@ impl Library {
             )?;
         }
         Ok(Self { root, conn })
+    }
+
+    pub fn import_aerie_library(&mut self, root: &Path) -> Result<ImportReport> {
+        let mut report = ImportReport::default();
+        if root == self.root {
+            report
+                .errors
+                .push("cannot merge a library into itself".into());
+            return Ok(report);
+        }
+        let source = Library::open(root.to_path_buf())?;
+        for source_asset in source.assets()? {
+            match self.import_file(&source_asset.managed_path) {
+                Ok(mut imported) => {
+                    imported.name = source_asset.name.clone();
+                    imported.rating = source_asset.rating;
+                    imported.notes = source_asset.notes.clone();
+                    imported.tags = source_asset.tags.clone();
+                    imported.folders = source_asset.folders.clone();
+                    imported.url = source_asset.url.clone();
+                    imported.trashed = source_asset.trashed;
+                    imported.modified_at = source_asset.modified_at;
+                    self.update_asset(&imported)?;
+                    report.imported += 1;
+                }
+                Err(error) => report.errors.push(format!(
+                    "{}: {error:#}",
+                    source_asset.managed_path.display()
+                )),
+            }
+        }
+        Ok(report)
     }
 
     pub fn import_eagle_library(&mut self, root: &Path) -> Result<ImportReport> {
@@ -270,18 +326,409 @@ impl Library {
         Ok(())
     }
 
+    pub fn remove_smart_folder(&mut self, id: &str) -> Result<()> {
+        let mut folders = self.smart_folders()?;
+        folders.retain(|folder| folder.id != id);
+        fs::write(
+            self.root.join("smartfolders.json"),
+            serde_json::to_vec_pretty(&folders)?,
+        )?;
+        Ok(())
+    }
+
+    pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id,name,parent FROM folder_entries ORDER BY name")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FolderEntry {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                parent: row.get(2)?,
+            })
+        })?;
+        let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let known: std::collections::HashSet<String> =
+            entries.iter().map(|entry| entry.name.clone()).collect();
+        let mut derived = Vec::new();
+        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
+            for folder in asset.folders {
+                if !known.contains(&folder) && !derived.contains(&folder) {
+                    derived.push(folder);
+                }
+            }
+        }
+        for name in derived {
+            entries.push(FolderEntry {
+                id: stable_catalog_id("folder", &name),
+                parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                name,
+            });
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(entries)
+    }
+
+    pub fn create_folder(&mut self, name: &str, parent: Option<&str>) -> Result<FolderEntry> {
+        let clean = name.trim().trim_matches('/');
+        if clean.is_empty() {
+            bail!("folder name is empty");
+        }
+        let full_name = parent
+            .filter(|parent| !parent.trim().is_empty())
+            .map(|parent| format!("{}/{clean}", parent.trim().trim_matches('/')))
+            .unwrap_or_else(|| clean.to_string());
+        let entry = FolderEntry {
+            id: Uuid::new_v4().simple().to_string(),
+            name: full_name,
+            parent: parent.map(str::to_string),
+        };
+        self.conn.execute(
+            "INSERT OR IGNORE INTO folder_entries (id,name,parent) VALUES (?1,?2,?3)",
+            params![entry.id, entry.name, entry.parent],
+        )?;
+        Ok(entry)
+    }
+
+    pub fn rename_folder(&mut self, old_name: &str, new_name: &str) -> Result<()> {
+        let clean = new_name.trim().trim_matches('/');
+        if old_name.is_empty() || clean.is_empty() {
+            bail!("missing folder name");
+        }
+        let replacement = if clean.contains('/') || old_name.rsplit_once('/').is_none() {
+            clean.to_string()
+        } else {
+            let parent = old_name
+                .rsplit_once('/')
+                .map(|(parent, _)| parent)
+                .unwrap_or("");
+            if parent.is_empty() {
+                clean.to_string()
+            } else {
+                format!("{parent}/{clean}")
+            }
+        };
+        self.conn.execute(
+            "UPDATE folder_entries SET name=?2 WHERE name=?1",
+            params![old_name, replacement],
+        )?;
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let mut changed = false;
+            for folder in &mut asset.folders {
+                if folder == old_name {
+                    *folder = replacement.clone();
+                    changed = true;
+                } else if let Some(rest) = folder.strip_prefix(&format!("{old_name}/")) {
+                    *folder = format!("{replacement}/{rest}");
+                    changed = true;
+                }
+            }
+            if changed {
+                asset.folders.sort();
+                asset.folders.dedup();
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn tag_entries(&self) -> Result<Vec<TagEntry>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name,starred FROM tag_entries ORDER BY name")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(TagEntry {
+                name: row.get::<_, String>(0)?,
+                starred: row.get::<_, i64>(1)? != 0,
+            })
+        })?;
+        let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let known: std::collections::HashSet<String> =
+            entries.iter().map(|entry| entry.name.clone()).collect();
+        let mut derived = Vec::new();
+        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
+            for tag in asset.tags {
+                if !known.contains(&tag) && !derived.contains(&tag) {
+                    derived.push(tag);
+                }
+            }
+        }
+        for name in derived {
+            entries.push(TagEntry {
+                name,
+                starred: false,
+            });
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(entries)
+    }
+
+    pub fn upsert_tag(&mut self, name: &str, starred: bool) -> Result<TagEntry> {
+        let clean = name.trim();
+        if clean.is_empty() {
+            bail!("tag name is empty");
+        }
+        self.conn.execute(
+            "INSERT INTO tag_entries (name,starred) VALUES (?1,?2) ON CONFLICT(name) DO UPDATE SET starred=excluded.starred",
+            params![clean, if starred { 1 } else { 0 }],
+        )?;
+        Ok(TagEntry {
+            name: clean.to_string(),
+            starred,
+        })
+    }
+
+    pub fn rename_tag(&mut self, old_name: &str, new_name: &str) -> Result<()> {
+        let clean = new_name.trim();
+        if old_name.is_empty() || clean.is_empty() {
+            bail!("missing tag name");
+        }
+        let starred = self
+            .conn
+            .query_row(
+                "SELECT starred FROM tag_entries WHERE name=?1",
+                params![old_name],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        self.conn.execute(
+            "INSERT OR REPLACE INTO tag_entries (name,starred) VALUES (?1,?2)",
+            params![clean, starred],
+        )?;
+        self.conn
+            .execute("DELETE FROM tag_entries WHERE name=?1", params![old_name])?;
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let mut changed = false;
+            for tag in &mut asset.tags {
+                if tag == old_name {
+                    *tag = clean.to_string();
+                    changed = true;
+                }
+            }
+            if changed {
+                asset.tags.sort();
+                asset.tags.dedup();
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn merge_tags(&mut self, source: &str, target: &str) -> Result<()> {
+        self.rename_tag(source, target)
+    }
+
+    pub fn tag_groups(&self) -> Result<Vec<TagGroup>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id,name,tags_json FROM tag_groups ORDER BY name")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(TagGroup {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                tags: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_tag_group(&mut self, group: &TagGroup) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO tag_groups (id,name,tags_json) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name,tags_json=excluded.tags_json",
+            params![group.id, group.name, serde_json::to_string(&group.tags)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_tag_group(&mut self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM tag_groups WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn set_custom_thumbnail(&mut self, id: &str, source: &Path) -> Result<Asset> {
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        let extension = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("jpg")
+            .to_lowercase();
+        let target = self
+            .root
+            .join("thumbnails")
+            .join(format!("custom-{id}.{extension}"));
+        fs::copy(source, &target)?;
+        asset.thumbnail_path = Some(target.clone());
+        if let Ok(image) = image::open(&target) {
+            asset.palette = palette_from_image(&image);
+        }
+        self.update_asset(&asset)?;
+        Ok(asset)
+    }
+
+    pub fn refresh_thumbnail(&mut self, id: &str) -> Result<Asset> {
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+        let generated = if is_raster_extension(&asset.extension) {
+            image::open(&asset.managed_path)
+                .ok()
+                .and_then(|image| write_thumbnail_and_palette(&image, &thumb_path).ok())
+                .map(|colors| {
+                    asset.palette = colors;
+                })
+                .is_some()
+        } else if is_video_extension(&asset.extension) {
+            video_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if is_audio_extension(&asset.extension) {
+            audio_waveform_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if is_font_extension(&asset.extension) {
+            font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if asset.extension == "pdf" {
+            pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else {
+            imagemagick_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        };
+        if !generated {
+            bail!("could not regenerate thumbnail for this format");
+        }
+        if let Ok(image) = image::open(&thumb_path) {
+            asset.palette = palette_from_image(&image);
+            asset.thumbnail_path = Some(thumb_path);
+        }
+        self.update_asset(&asset)?;
+        Ok(asset)
+    }
+
+    pub fn comments(&self, asset_id: &str) -> Result<Vec<Comment>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id,asset_id,text,created_at,updated_at FROM comments WHERE asset_id=?1 ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map(params![asset_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(|(id, asset_id, text, created_at, updated_at)| {
+                Ok(Comment {
+                    id,
+                    asset_id,
+                    text,
+                    created_at: DateTime::parse_from_rfc3339(&created_at)
+                        .map(|date| date.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    updated_at: updated_at.and_then(|date| {
+                        DateTime::parse_from_rfc3339(&date)
+                            .ok()
+                            .map(|date| date.with_timezone(&Utc))
+                    }),
+                })
+            })
+            .collect()
+    }
+
+    pub fn add_comment(&mut self, asset_id: &str, text: &str) -> Result<Comment> {
+        let comment = Comment {
+            id: Uuid::new_v4().simple().to_string(),
+            asset_id: asset_id.to_string(),
+            text: text.to_string(),
+            created_at: Utc::now(),
+            updated_at: None,
+        };
+        self.conn.execute(
+            "INSERT INTO comments (id,asset_id,text,created_at,updated_at) VALUES (?1,?2,?3,?4,NULL)",
+            params![
+                comment.id,
+                comment.asset_id,
+                comment.text,
+                comment.created_at.to_rfc3339()
+            ],
+        )?;
+        Ok(comment)
+    }
+
+    pub fn update_comment(&mut self, id: &str, text: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE comments SET text=?2,updated_at=?3 WHERE id=?1",
+            params![id, text, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_comment(&mut self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM comments WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
     pub fn import_paths(&mut self, paths: &[PathBuf]) -> Result<ImportReport> {
+        fn merge_report(target: &mut ImportReport, source: ImportReport) {
+            target.imported += source.imported;
+            target.failed += source.failed;
+            target.errors.extend(source.errors);
+            target.assets.extend(source.assets);
+        }
+
         let mut files = Vec::new();
+        let mut report = ImportReport::default();
         for path in paths {
+            if path.is_dir()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "library")
+            {
+                match self.import_eagle_library(path) {
+                    Ok(source_report) => merge_report(&mut report, source_report),
+                    Err(error) => {
+                        report.failed += 1;
+                        report.errors.push(format!("{}: {error:#}", path.display()));
+                    }
+                }
+                continue;
+            }
+            if path.is_dir()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "aerielib")
+            {
+                match self.import_aerie_library(path) {
+                    Ok(source_report) => merge_report(&mut report, source_report),
+                    Err(error) => {
+                        report.failed += 1;
+                        report.errors.push(format!("{}: {error:#}", path.display()));
+                    }
+                }
+                continue;
+            }
             if path.is_dir() {
                 for entry in WalkDir::new(path)
                     .follow_links(false)
                     .into_iter()
+                    .filter_entry(|entry| {
+                        let name = entry.file_name().to_string_lossy();
+                        !name.starts_with('.')
+                            && !(entry.file_type().is_dir()
+                                && (name.ends_with(".library") || name.ends_with(".aerielib")))
+                    })
                     .filter_map(Result::ok)
                 {
-                    if entry.file_type().is_file()
-                        && !entry.file_name().to_string_lossy().starts_with('.')
-                    {
+                    if entry.file_type().is_file() {
                         files.push(entry.path().to_path_buf());
                     }
                 }
@@ -292,7 +739,6 @@ impl Library {
         files.sort();
         files.dedup();
 
-        let mut report = ImportReport::default();
         for file in files {
             match self.import_file(&file) {
                 Ok(asset) => {
@@ -323,6 +769,11 @@ impl Library {
         let bytes = response.into_body().read_to_vec()?;
         if bytes.len() > 128 * 1024 * 1024 {
             bail!("URL download is larger than 128 MiB");
+        }
+        if content_type.starts_with("text/html") {
+            if let Ok(report) = self.import_webpage_capture(url) {
+                return Ok(report);
+            }
         }
         let extension = mime_guess::get_mime_extensions_str(&content_type)
             .and_then(|values| values.first().map(|value| value.to_string()))
@@ -360,6 +811,55 @@ impl Library {
         let result = self.import_file(&temp);
         let _ = fs::remove_file(temp);
         result
+    }
+
+    fn import_webpage_capture(&mut self, url: &str) -> Result<ImportReport> {
+        let screenshot = std::env::temp_dir().join(format!("aerie-page-{}.png", Uuid::new_v4()));
+        let status = std::process::Command::new("google-chrome")
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--hide-scrollbars",
+                "--window-size=1440,1000",
+                "--virtual-time-budget=6000",
+                &format!("--screenshot={}", screenshot.display()),
+                url,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if !status.success() || !screenshot.exists() {
+            bail!("headless browser capture failed");
+        }
+        let host = url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("webpage")
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect::<String>();
+        let mut asset = self.import_file(&screenshot)?;
+        let _ = fs::remove_file(screenshot);
+        asset.name = format!("{host}.png");
+        asset.url = url.to_string();
+        asset.notes = format!("Webpage capture · {url}");
+        self.update_asset(&asset)?;
+        Ok(ImportReport {
+            imported: 1,
+            failed: 0,
+            assets: vec![asset],
+            errors: Vec::new(),
+        })
     }
 
     fn import_file(&mut self, source: &Path) -> Result<Asset> {
@@ -456,7 +956,24 @@ impl Library {
             }
         }
         if thumbnail_path.is_none()
-            && matches!(extension.as_str(), "svg" | "avif" | "heic" | "heif")
+            && matches!(
+                extension.as_str(),
+                "svg"
+                    | "avif"
+                    | "heic"
+                    | "heif"
+                    | "psd"
+                    | "ai"
+                    | "eps"
+                    | "cr2"
+                    | "cr3"
+                    | "nef"
+                    | "arw"
+                    | "dng"
+                    | "rw2"
+                    | "orf"
+                    | "raf"
+            )
         {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok() {
@@ -557,6 +1074,8 @@ impl Library {
         )?;
         self.conn
             .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
+        self.conn
+            .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
         self.conn.execute(
             "INSERT INTO asset_search (id,name,notes,tags,folders,extension) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
@@ -577,6 +1096,8 @@ impl Library {
             .execute("DELETE FROM assets WHERE id=?1", params![asset.id])?;
         self.conn
             .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
+        self.conn
+            .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
         let _ = fs::remove_file(&asset.managed_path);
         if let Some(path) = &asset.thumbnail_path {
             let _ = fs::remove_file(path);
@@ -742,7 +1263,7 @@ fn image_dimensions_from_ffprobe(source: &Path) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
+pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
     let small = image.thumbnail(64, 64);
     let rgb = small.to_rgb8();
     let mut buckets: Vec<(u32, u64, u64, u64)> = vec![(0, 0, 0, 0); 12];
@@ -1036,6 +1557,11 @@ pub struct ImportReport {
     pub errors: Vec<String>,
 }
 
+fn stable_catalog_id(prefix: &str, value: &str) -> String {
+    let digest = hex::encode(Sha256::digest(value.as_bytes()));
+    format!("{prefix}-{}", &digest[..16])
+}
+
 struct AssetRow {
     id: String,
     name: String,
@@ -1176,5 +1702,43 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(eagle);
+    }
+
+    #[test]
+    fn merges_aerie_library_metadata() {
+        let target_root = std::env::temp_dir().join(format!("aerie-target-{}", Uuid::new_v4()));
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-source-{}.aerielib", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-merge-src-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("merge.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([10, 160, 80]))
+            .save(&seed)
+            .unwrap();
+
+        let mut source = Library::open(source_root.clone()).unwrap();
+        let report = source.import_paths(&[seed]).unwrap();
+        let mut asset = report.assets[0].clone();
+        asset.rating = 5;
+        asset.tags = vec!["merged".into()];
+        asset.folders = vec!["Archive/Print".into()];
+        asset.notes = "merged note".into();
+        asset.url = "https://example.com/merged".into();
+        source.update_asset(&asset).unwrap();
+        drop(source);
+
+        let mut target = Library::open(target_root.clone()).unwrap();
+        let merged = target.import_aerie_library(&source_root).unwrap();
+        assert_eq!(merged.failed, 0, "{:?}", merged.errors);
+        assert_eq!(merged.imported, 1);
+        let persisted = target.assets().unwrap();
+        assert_eq!(persisted[0].rating, 5);
+        assert_eq!(persisted[0].tags, vec!["merged"]);
+        assert_eq!(persisted[0].folders, vec!["Archive/Print"]);
+        assert_eq!(persisted[0].notes, "merged note");
+        assert_eq!(persisted[0].url, "https://example.com/merged");
+        let _ = fs::remove_dir_all(target_root);
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 }

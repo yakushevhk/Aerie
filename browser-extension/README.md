@@ -1,0 +1,12 @@
+# Aerie Web Capture
+
+Minimal clean-room browser extension for saving web assets to a running Aerie desktop app.
+
+## Load locally
+
+1. Start Aerie so the local API is listening on `127.0.0.1:41595`.
+2. Open `chrome://extensions` in Chromium/Chrome.
+3. Enable developer mode and choose **Load unpacked**.
+4. Select this `browser-extension` directory.
+
+Right-click images, links, or pages and choose an Aerie capture action. Visible-area screenshots use the browser's `captureVisibleTab` permission and are sent as PNG data to the local API only.

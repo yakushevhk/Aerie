@@ -7,6 +7,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -70,11 +71,14 @@ struct Aerie {
     kind_filter: KindFilter,
     minimum_rating: u8,
     card_width: f32,
+    visible_limit: usize,
     layout_mode: LayoutMode,
     query: String,
     selected_color: Option<String>,
     preview_open: bool,
+    playback_process: Option<Child>,
     smart_builder_open: bool,
+    smart_match_any: bool,
     url_import_open: bool,
     status: String,
     search_input: Entity<InputState>,
@@ -82,9 +86,11 @@ struct Aerie {
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
     smart_name_input: Entity<InputState>,
-    smart_rule_input: Entity<InputState>,
+    smart_rule_inputs: Vec<Entity<InputState>>,
     url_input: Entity<InputState>,
     rename_input: Entity<InputState>,
+    new_folder_input: Entity<InputState>,
+    new_tag_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -100,13 +106,21 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("Annotation or note"));
         let smart_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Smart folder name"));
-        let smart_rule_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("rating >= 5; ext = jpg; tag contains print")
-        });
+        let smart_rule_inputs = (0..3)
+            .map(|_| {
+                cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("field op value · e.g. rating >= 5")
+                })
+            })
+            .collect::<Vec<_>>();
         let url_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
         let rename_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
+        let new_folder_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Folder, parent/child, old -> new"));
+        let new_tag_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -174,11 +188,14 @@ impl Aerie {
             kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
             minimum_rating: preferences.minimum_rating.unwrap_or(0),
             card_width: preferences.card_width.unwrap_or(176.0),
+            visible_limit: 160,
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
             selected_color: None,
             preview_open: false,
+            playback_process: None,
             smart_builder_open: false,
+            smart_match_any: false,
             url_import_open: false,
             status,
             search_input,
@@ -186,9 +203,11 @@ impl Aerie {
             folder_input,
             notes_input,
             smart_name_input,
-            smart_rule_input,
+            smart_rule_inputs,
             url_input,
             rename_input,
+            new_folder_input,
+            new_tag_input,
             _subscriptions: vec![search_events],
         }
     }
@@ -249,7 +268,11 @@ impl Aerie {
                 !asset.trashed && duplicate_hashes.contains(&asset.sha256)
             }
             SidebarSelection::Folder(folder) => {
-                !asset.trashed && asset.folders.iter().any(|f| f == folder)
+                !asset.trashed
+                    && asset
+                        .folders
+                        .iter()
+                        .any(|f| f == folder || f.starts_with(&format!("{folder}/")))
             }
             SidebarSelection::Tag(tag) => !asset.trashed && asset.tags.iter().any(|t| t == tag),
             SidebarSelection::SmartFolder(id) => {
@@ -268,17 +291,46 @@ impl Aerie {
         if query.is_empty() {
             return true;
         }
-        asset.name.to_lowercase().contains(&query)
-            || asset.extension.to_lowercase().contains(&query)
-            || asset.notes.to_lowercase().contains(&query)
-            || asset
-                .tags
-                .iter()
-                .any(|tag| tag.to_lowercase().contains(&query))
-            || asset
-                .folders
-                .iter()
-                .any(|folder| folder.to_lowercase().contains(&query))
+        query.split_whitespace().all(|token| {
+            if let Some(value) = token.strip_prefix("ext:") {
+                return asset.extension == value;
+            }
+            if let Some(value) = token.strip_prefix("tag:") {
+                return asset
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(value));
+            }
+            if let Some(value) = token.strip_prefix("folder:") {
+                return asset
+                    .folders
+                    .iter()
+                    .any(|folder| folder.to_lowercase().contains(value));
+            }
+            if let Some(value) = token.strip_prefix("rating:") {
+                return value
+                    .parse::<u8>()
+                    .is_ok_and(|rating| asset.rating >= rating);
+            }
+            if let Some(value) = token.strip_prefix("type:") {
+                return asset.kind().to_lowercase().replace(' ', "-") == value;
+            }
+            if let Some(value) = token.strip_prefix("url:") {
+                return asset.url.to_lowercase().contains(value);
+            }
+            asset.name.to_lowercase().contains(token)
+                || asset.extension.to_lowercase().contains(token)
+                || asset.notes.to_lowercase().contains(token)
+                || asset.url.to_lowercase().contains(token)
+                || asset
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(token))
+                || asset
+                    .folders
+                    .iter()
+                    .any(|folder| folder.to_lowercase().contains(token))
+        })
     }
 
     fn selected(&self) -> Option<&Asset> {
@@ -289,6 +341,11 @@ impl Aerie {
 
     fn folder_counts(&self) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
+        if let Some(library) = &self.library {
+            for entry in library.folder_entries().unwrap_or_default() {
+                counts.entry(entry.name).or_insert(0);
+            }
+        }
         for asset in &self.assets {
             if !asset.trashed {
                 for folder in &asset.folders {
@@ -301,6 +358,11 @@ impl Aerie {
 
     fn tag_counts(&self) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
+        if let Some(library) = &self.library {
+            for entry in library.tag_entries().unwrap_or_default() {
+                counts.entry(entry.name).or_insert(0);
+            }
+        }
         for asset in &self.assets {
             if !asset.trashed {
                 for tag in &asset.tags {
@@ -327,12 +389,14 @@ impl Aerie {
     }
 
     fn reload_assets(&mut self, cx: &mut Context<Self>) {
-        if let Ok(shared_root) = self.library_root.read() {
+        let shared_root = self.library_root.read().ok().map(|root| root.clone());
+        if let Some(shared_root) = shared_root {
             let needs_switch = self
                 .library
                 .as_ref()
                 .is_none_or(|library| library.root != *shared_root);
             if needs_switch {
+                self.stop_playback();
                 match Library::open(shared_root.clone()) {
                     Ok(library) => {
                         let preferences = load_preferences(&library.root);
@@ -931,6 +995,263 @@ impl Aerie {
         .detach();
     }
 
+    fn resolve_duplicates(&mut self, keep_newest: bool, cx: &mut Context<Self>) {
+        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, asset) in self.assets.iter().enumerate() {
+            if !asset.trashed {
+                groups.entry(asset.sha256.clone()).or_default().push(index);
+            }
+        }
+        let mut trash_indexes = Vec::new();
+        for indexes in groups.values().filter(|indexes| indexes.len() > 1) {
+            let mut ordered = indexes.clone();
+            ordered.sort_by_key(|index| self.assets[*index].imported_at);
+            if keep_newest {
+                ordered.pop();
+            } else {
+                ordered.remove(0);
+            }
+            trash_indexes.extend(ordered);
+        }
+        let mut changed = Vec::new();
+        for index in trash_indexes {
+            let asset = &mut self.assets[index];
+            asset.trashed = true;
+            changed.push(asset.clone());
+        }
+        if let Some(library) = self.library.as_mut() {
+            let mut failed = 0;
+            for asset in &changed {
+                if library.update_asset(asset).is_err() {
+                    failed += 1;
+                }
+            }
+            self.status = if failed == 0 {
+                format!("Moved {} duplicate copies to trash", changed.len())
+            } else {
+                format!(
+                    "Moved {} duplicates · {} failed",
+                    changed.len() - failed,
+                    failed
+                )
+            };
+        }
+        self.selected_assets.clear();
+        self.selected_asset = None;
+        cx.notify();
+    }
+
+    fn duplicate_resolution_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.selection != SidebarSelection::Duplicates {
+            return None;
+        }
+        let groups = {
+            let hashes = self.duplicate_hashes();
+            let mut counts = HashMap::new();
+            for asset in &self.assets {
+                if !asset.trashed && hashes.contains(&asset.sha256) {
+                    *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
+                }
+            }
+            counts.values().filter(|count| **count > 1).count()
+        };
+        Some(
+            h_flex()
+                .mx_5()
+                .mb_2()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(0xfff6df))
+                .border_1()
+                .border_color(rgb(0xead28f))
+                .items_center()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Duplicate scan"),
+                        )
+                        .child(div().text_xs().text_color(rgb(0x766238)).child(format!(
+                            "{groups} duplicate groups · choose which copies to keep"
+                        ))),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("keep-newest-duplicates")
+                                .outline()
+                                .xsmall()
+                                .label("Keep newest")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.resolve_duplicates(true, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("keep-oldest-duplicates")
+                                .outline()
+                                .xsmall()
+                                .label("Keep oldest")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.resolve_duplicates(false, cx)
+                                    }),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn toggle_font_activation(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_font() {
+            return;
+        }
+        let Some(home) = dirs::home_dir() else {
+            self.status = "No home directory for font activation".into();
+            cx.notify();
+            return;
+        };
+        let directory = home.join(".local/share/fonts/aerie");
+        let target = directory.join(format!("{}.{}", asset.id, asset.extension));
+        let result = if target.exists() {
+            std::fs::remove_file(&target)
+                .map(|_| false)
+                .map_err(anyhow::Error::from)
+        } else {
+            std::fs::create_dir_all(&directory)
+                .and_then(|_| std::fs::copy(&asset.managed_path, &target).map(|_| ()))
+                .map(|_| true)
+                .map_err(anyhow::Error::from)
+        };
+        match result {
+            Ok(active) => {
+                let _ = Command::new("fc-cache")
+                    .arg("-f")
+                    .arg(&directory)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                self.status = if active {
+                    format!("Font activated · {}", asset.name)
+                } else {
+                    format!("Font deactivated · {}", asset.name)
+                };
+            }
+            Err(error) => self.status = format!("Font activation failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut child) = self.playback_process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            self.status = "Playback stopped".into();
+            cx.notify();
+            return;
+        }
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_audio() && !asset.is_video() {
+            return;
+        }
+        let mut command = Command::new("ffplay");
+        command.args(["-v", "error", "-autoexit"]);
+        if asset.is_audio() {
+            command.arg("-nodisp");
+        }
+        command.arg(&asset.managed_path);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        match command.spawn() {
+            Ok(child) => {
+                self.playback_process = Some(child);
+                self.status = format!("Playing · {}", asset.name);
+            }
+            Err(error) => self.status = format!("Playback failed: {error}"),
+        }
+        cx.notify();
+    }
+
+    fn stop_playback(&mut self) {
+        if let Some(mut child) = self.playback_process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn backup_library(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose backup destination".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(parent) = paths.first().cloned() {
+                            app.status = "Backing up library…".into();
+                            cx.notify();
+                            let task = cx.background_spawn(async move {
+                                let name = root
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("library.aerielib");
+                                let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+                                let target = parent.join(format!(
+                                    "{}-{stamp}",
+                                    name.trim_end_matches(".aerielib")
+                                ));
+                                copy_directory(&root, &target)?;
+                                anyhow::Ok(target)
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let result = task.await;
+                                this.update(cx, |app, cx| {
+                                    app.status = match result {
+                                        Ok(target) => {
+                                            format!("Library backup created · {}", target.display())
+                                        }
+                                        Err(error) => format!("Backup failed: {error:#}"),
+                                    };
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Backup cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Backup picker error: {error:#}"),
+                    Err(error) => app.status = format!("Backup picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn export_selected(&mut self, cx: &mut Context<Self>) {
         let assets: Vec<Asset> = self
             .selected_ids()
@@ -961,8 +1282,40 @@ impl Aerie {
                                     Err(_) => failed += 1,
                                 }
                             }
+                            let mut csv = String::from(
+                                "id,name,extension,mime,size_bytes,width,height,rating,tags,folders,notes,url,imported_at\n",
+                            );
+                            for asset in &assets {
+                                csv.push_str(&format!(
+                                    "{}\n",
+                                    [
+                                        asset.id.clone(),
+                                        asset.name.clone(),
+                                        asset.extension.clone(),
+                                        asset.mime.clone(),
+                                        asset.size_bytes.to_string(),
+                                        asset.width.map(|v| v.to_string()).unwrap_or_default(),
+                                        asset.height.map(|v| v.to_string()).unwrap_or_default(),
+                                        asset.rating.to_string(),
+                                        asset.tags.join("|"),
+                                        asset.folders.join("|"),
+                                        asset.notes.clone(),
+                                        asset.url.clone(),
+                                        asset.imported_at.to_rfc3339(),
+                                    ]
+                                    .iter()
+                                    .map(|value| csv_escape(value))
+                                    .collect::<Vec<_>>()
+                                    .join(",")
+                                ));
+                            }
+                            let metadata_written =
+                                std::fs::write(destination.join("metadata.csv"), csv).is_ok();
                             app.status = if failed == 0 {
-                                format!("Exported {exported} assets")
+                                format!(
+                                    "Exported {exported} assets{}",
+                                    if metadata_written { " + metadata.csv" } else { "" }
+                                )
                             } else {
                                 format!("Exported {exported} assets · {failed} failed")
                             };
@@ -1058,27 +1411,38 @@ impl Aerie {
 
     fn create_smart_folder(&mut self, cx: &mut Context<Self>) {
         let name = self.smart_name_input.read(cx).value().trim().to_string();
-        let rules_text = self.smart_rule_input.read(cx).value().trim().to_string();
-        if name.is_empty() || rules_text.is_empty() {
-            self.status = "Smart folder needs a name and at least one rule".into();
+        if name.is_empty() {
+            self.status = "Smart folder needs a name".into();
             cx.notify();
             return;
         }
         let mut rules = Vec::new();
-        for part in rules_text.split(';') {
-            match parse_smart_rule(part) {
-                Some(rule) => rules.push(rule),
-                None => {
-                    self.status = format!("Could not parse smart rule: {}", part.trim());
-                    cx.notify();
-                    return;
+        for input in &self.smart_rule_inputs {
+            let rules_text = input.read(cx).value().trim().to_string();
+            for part in rules_text
+                .split(';')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                match parse_smart_rule(part) {
+                    Some(rule) => rules.push(rule),
+                    None => {
+                        self.status = format!("Could not parse smart rule: {part}");
+                        cx.notify();
+                        return;
+                    }
                 }
             }
+        }
+        if rules.is_empty() {
+            self.status = "Smart folder needs at least one rule".into();
+            cx.notify();
+            return;
         }
         let folder = SmartFolder {
             id: uuid::Uuid::new_v4().simple().to_string(),
             name,
-            match_any: false,
+            match_any: self.smart_match_any,
             rules,
         };
         if let Some(library) = self.library.as_mut() {
@@ -1091,6 +1455,79 @@ impl Aerie {
                 Err(error) => self.status = format!("Smart folder failed: {error:#}"),
             }
         }
+        cx.notify();
+    }
+
+    fn create_folder_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.new_folder_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some((old_name, new_name)) = name.split_once("->") {
+            if let Some(library) = self.library.as_mut() {
+                match library.rename_folder(old_name.trim(), new_name.trim()) {
+                    Ok(()) => {
+                        self.status = format!("Folder renamed · {}", new_name.trim());
+                        self.new_folder_input
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.reload_assets(cx);
+                    }
+                    Err(error) => self.status = format!("Folder rename failed: {error:#}"),
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.create_folder(&name, None) {
+                Ok(entry) => {
+                    self.status = format!("Folder created · {}", entry.name);
+                    self.new_folder_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                Err(error) => self.status = format!("Folder create failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn create_tag_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.new_tag_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some((old_name, new_name)) = name.split_once("->") {
+            if let Some(library) = self.library.as_mut() {
+                match library.rename_tag(old_name.trim(), new_name.trim()) {
+                    Ok(()) => {
+                        self.status = format!("Tag renamed · {}", new_name.trim());
+                        self.new_tag_input
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.reload_assets(cx);
+                    }
+                    Err(error) => self.status = format!("Tag rename failed: {error:#}"),
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.upsert_tag(&name, false) {
+                Ok(entry) => {
+                    self.status = format!("Tag created · {}", entry.name);
+                    self.new_tag_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                Err(error) => self.status = format!("Tag create failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn add_smart_rule_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.smart_rule_inputs.push(cx.new(|cx| {
+            InputState::new(window, cx).placeholder("field op value · e.g. tag contains print")
+        }));
         cx.notify();
     }
 
@@ -1229,6 +1666,13 @@ impl Aerie {
                             .xsmall()
                             .label("Open library…")
                             .on_click(cx.listener(|this, _, _, cx| this.switch_library(cx))),
+                    )
+                    .child(
+                        Button::new("backup-library")
+                            .ghost()
+                            .xsmall()
+                            .label("Backup library…")
+                            .on_click(cx.listener(|this, _, _, cx| this.backup_library(cx))),
                     ),
             )
             .child(
@@ -1242,6 +1686,7 @@ impl Aerie {
                                 &name,
                                 count,
                                 SidebarSelection::SmartFolder(id),
+                                0,
                                 cx,
                             )
                         },
@@ -1270,7 +1715,34 @@ impl Aerie {
                                 .border_1()
                                 .border_color(rgb(0xe0e2e8))
                                 .child(Input::new(&self.smart_name_input).small())
-                                .child(Input::new(&self.smart_rule_input).small())
+                                .children(
+                                    self.smart_rule_inputs
+                                        .iter()
+                                        .map(|input| Input::new(input).small().into_any_element()),
+                                )
+                                .child(
+                                    Button::new("add-smart-rule")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Add rule")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_smart_rule_row(window, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("smart-match-mode")
+                                        .outline()
+                                        .xsmall()
+                                        .label(if self.smart_match_any {
+                                            "Match: any rule"
+                                        } else {
+                                            "Match: all rules"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_match_any = !this.smart_match_any;
+                                            cx.notify();
+                                        })),
+                                )
                                 .child(
                                     Button::new("save-smart-folder")
                                         .primary()
@@ -1293,6 +1765,20 @@ impl Aerie {
                     .gap(px(6.0))
                     .child(section_label("Folders"))
                     .child(
+                        h_flex()
+                            .gap_1()
+                            .child(Input::new(&self.new_folder_input).small())
+                            .child(
+                                Button::new("create-folder-entry")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Add")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_folder_entry(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
                         v_flex()
                             .id("folder-list")
                             .flex_1()
@@ -1302,17 +1788,34 @@ impl Aerie {
                             .children(folders.into_iter().enumerate().map(
                                 |(index, (folder, count))| {
                                     let row_id = SharedString::from(format!("folder-row-{index}"));
+                                    let depth = folder.matches('/').count();
+                                    let label = folder.rsplit('/').next().unwrap_or(&folder);
                                     self.nav_row_dynamic(
                                         row_id,
-                                        &folder,
+                                        label,
                                         count,
                                         SidebarSelection::Folder(folder.clone()),
+                                        depth,
                                         cx,
                                     )
                                 },
                             )),
                     )
                     .child(section_label("Tags"))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(Input::new(&self.new_tag_input).small())
+                            .child(
+                                Button::new("create-tag-entry")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Add")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_tag_entry(window, cx)
+                                    })),
+                            ),
+                    )
                     .child(
                         v_flex()
                             .id("tag-list")
@@ -1327,6 +1830,7 @@ impl Aerie {
                                     &tag,
                                     count,
                                     SidebarSelection::Tag(tag.clone()),
+                                    0,
                                     cx,
                                 )
                             })),
@@ -1341,6 +1845,7 @@ impl Aerie {
         label: &str,
         count: usize,
         selection: SidebarSelection,
+        depth: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selection == selection;
@@ -1348,7 +1853,8 @@ impl Aerie {
             .id(id)
             .w_full()
             .h(px(29.0))
-            .px_3()
+            .pl(px(12.0 + depth.min(6) as f32 * 14.0))
+            .pr_3()
             .rounded_md()
             .items_center()
             .justify_between()
@@ -1684,24 +2190,28 @@ impl Aerie {
                 .into_any_element();
         }
 
+        let visible_count = assets.len().min(self.visible_limit);
+        let visible_assets = &assets[..visible_count];
+        let hidden_count = assets.len().saturating_sub(visible_count);
         let scroll = div().id("asset-grid").size_full().overflow_y_scroll().p_5();
         match self.layout_mode {
             LayoutMode::Grid => scroll
                 .child(
                     div().flex().flex_wrap().gap_4().children(
-                        assets
+                        visible_assets
                             .iter()
                             .cloned()
                             .enumerate()
                             .map(|(index, asset)| self.asset_card(asset, index, cx)),
                     ),
                 )
+                .children(self.load_more_button(hidden_count, cx))
                 .into_any_element(),
             LayoutMode::Waterfall => {
                 let column_count = ((850.0 / (self.card_width + 16.0)).floor() as usize).max(2);
                 let mut columns: Vec<Vec<(usize, Asset)>> = vec![Vec::new(); column_count];
                 let mut heights = vec![0.0_f32; column_count];
-                for (index, asset) in assets.iter().cloned().enumerate() {
+                for (index, asset) in visible_assets.iter().cloned().enumerate() {
                     let ratio = match (asset.width, asset.height) {
                         (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
                         _ => 0.727,
@@ -1733,20 +2243,43 @@ impl Aerie {
                                     .into_any_element()
                             })),
                     )
+                    .children(self.load_more_button(hidden_count, cx))
                     .into_any_element()
             }
             LayoutMode::List => scroll
                 .child(
                     v_flex().gap_2().children(
-                        assets
+                        visible_assets
                             .iter()
                             .cloned()
                             .enumerate()
                             .map(|(index, asset)| self.asset_list_row(asset, index, cx)),
                     ),
                 )
+                .children(self.load_more_button(hidden_count, cx))
                 .into_any_element(),
         }
+    }
+
+    fn load_more_button(&self, hidden_count: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if hidden_count == 0 {
+            return Vec::new();
+        }
+        vec![
+            div()
+                .w_full()
+                .pt_4()
+                .child(
+                    Button::new("load-more-assets")
+                        .outline()
+                        .label(format!("Load more · {hidden_count} hidden"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.visible_limit += 160;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        ]
     }
 
     fn asset_list_row(&self, asset: Asset, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1872,6 +2405,14 @@ impl Aerie {
         let id = asset.id.clone();
         let in_trash = self.selection == SidebarSelection::Trash;
         let selection_count = self.selected_ids().len();
+        let open_path = asset.managed_path.clone();
+        let playable = asset.is_audio() || asset.is_video();
+        let font_active = asset.is_font()
+            && dirs::home_dir().is_some_and(|home| {
+                home.join(".local/share/fonts/aerie")
+                    .join(format!("{}.{}", asset.id, asset.extension))
+                    .exists()
+            });
 
         panel
             .child(preview)
@@ -2017,9 +2558,43 @@ impl Aerie {
                             .xsmall()
                             .label("Open")
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.open_with_system(&asset.managed_path);
+                                cx.open_with_system(&open_path);
                             })),
                     )
+                    .children(if playable {
+                        vec![
+                            Button::new("play-file")
+                                .outline()
+                                .xsmall()
+                                .label(if self.playback_process.is_some() {
+                                    "Stop"
+                                } else {
+                                    "Play"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(if asset.is_font() {
+                        vec![
+                            Button::new("activate-font")
+                                .outline()
+                                .xsmall()
+                                .label(if font_active {
+                                    "Deactivate font"
+                                } else {
+                                    "Activate font"
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_font_activation(cx)),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .child(
                         Button::new("trash-file")
                             .danger()
@@ -2132,6 +2707,7 @@ impl Render for Aerie {
         let sidebar = self.sidebar(cx);
         let toolbar = self.toolbar(cx);
         let grid = self.grid(&assets, cx);
+        let duplicate_bar = self.duplicate_resolution_bar(cx);
         let inspector = self.inspector(cx);
 
         div()
@@ -2182,6 +2758,7 @@ impl Render for Aerie {
                                                     .child(self.status.clone()),
                                             ),
                                     )
+                                    .children(duplicate_bar)
                                     .child(div().flex_1().min_h(px(0.0)).child(grid)),
                             )
                             .child(inspector),
@@ -2223,6 +2800,29 @@ fn main() {
             )
             .detach_and_log_err(cx);
         });
+}
+
+fn copy_directory(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let target_path = target.join(entry.file_name());
+        if source_path.is_dir() {
+            copy_directory(&source_path, &target_path)?;
+        } else {
+            std::fs::copy(&source_path, &target_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
 }
 
 fn load_preferences(root: &std::path::Path) -> Preferences {

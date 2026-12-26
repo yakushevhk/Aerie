@@ -19,7 +19,26 @@ pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
 
 fn serve(server: Server, root: Arc<RwLock<PathBuf>>) {
     for mut request in server.incoming_requests() {
-        let response = handle(&mut request, &root);
+        let extension_origin = request
+            .headers()
+            .iter()
+            .find(|header| header.field.equiv("Origin"))
+            .map(|header| header.value.as_str().to_string())
+            .filter(|origin| {
+                origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
+            });
+        let mut response = handle(&mut request, &root);
+        if let Some(origin) = extension_origin {
+            if let Ok(header) = tiny_http::Header::from_bytes(
+                &b"Access-Control-Allow-Origin"[..],
+                origin.as_bytes(),
+            ) {
+                response.add_header(header);
+            }
+            if let Ok(header) = tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]) {
+                response.add_header(header);
+            }
+        }
         let _ = request.respond(response);
     }
 }
@@ -35,6 +54,10 @@ fn handle(
     let mut body = String::new();
     let _ = request.as_reader().read_to_string(&mut body);
     let body_json = serde_json::from_str::<Value>(&body).unwrap_or_else(|_| json!({}));
+
+    if method == Method::Options {
+        return json_response(StatusCode(204), json!({}));
+    }
 
     if method == Method::Post && (path == "/api/v2/library/switch" || path == "/api/library/switch")
     {
@@ -93,11 +116,12 @@ fn handle(
                 "trashCount": assets.iter().filter(|asset| asset.trashed).count(),
             }))
         }),
-        (Method::Get, "/api/v2/item/get") | (Method::Post, "/api/v2/item/get") => {
-            with_library(root, |library| {
-                paginate(library.assets()?, &query, &body_json)
-            })
-        }
+        (Method::Get, "/api/v2/item/get")
+        | (Method::Post, "/api/v2/item/get")
+        | (Method::Get, "/api/item/list")
+        | (Method::Get, "/api/item/info") => with_library(root, |library| {
+            paginate(library.assets()?, &query, &body_json)
+        }),
         (Method::Post, "/api/v2/item/query") => with_library(root, |library| {
             let needle = string_arg(&query, &body_json, "query").to_lowercase();
             let mut assets = library.assets()?;
@@ -147,21 +171,157 @@ fn handle(
                 "errors": report.errors,
             }))
         }),
-        (Method::Post, "/api/item/addFromURL") => with_library_mut(root, |library| {
-            let url = body_json
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+        (Method::Post, "/api/item/addFromURL") | (Method::Post, "/api/item/addFromURLs") => {
+            with_library_mut(root, |library| {
+                let mut urls = Vec::new();
+                if let Some(url) = body_json.get("url").and_then(Value::as_str) {
+                    urls.push(url.to_string());
+                }
+                if let Some(values) = body_json.get("urls").and_then(Value::as_array) {
+                    urls.extend(values.iter().filter_map(Value::as_str).map(str::to_string));
+                }
+                if urls.is_empty() {
+                    anyhow::bail!("missing url or urls");
+                }
+                let mut imported = 0;
+                let mut failed = 0;
+                let mut ids = Vec::new();
+                let mut errors = Vec::new();
+                for url in urls {
+                    match library.import_url(&url) {
+                        Ok(report) => {
+                            imported += report.imported;
+                            failed += report.failed;
+                            ids.extend(report.assets.iter().map(|asset| asset.id.clone()));
+                            errors.extend(report.errors);
+                        }
+                        Err(error) => {
+                            failed += 1;
+                            errors.push(format!("{url}: {error:#}"));
+                        }
+                    }
+                }
+                Ok(json!({ "imported": imported, "failed": failed, "ids": ids, "errors": errors }))
+            })
+        }
+        (Method::Post, "/api/item/addFromBase64")
+        | (Method::Post, "/api/v2/item/addFromBase64") => with_library_mut(root, |library| {
+            use base64::Engine as _;
+            let encoded = string_arg(&query, &body_json, "base64");
+            let encoded = encoded
+                .split_once(',')
+                .map(|(_, data)| data.to_string())
+                .unwrap_or(encoded);
+            if encoded.trim().is_empty() {
+                anyhow::bail!("missing base64 data");
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .map_err(|error| anyhow::anyhow!("invalid base64 data: {error}"))?;
+            let name = string_arg(&query, &body_json, "name");
+            let name = if name.is_empty() {
+                "capture.png".into()
+            } else {
+                name
+            };
+            let mut asset = library.import_bytes(&name, &bytes)?;
+            let source_url = string_arg(&query, &body_json, "url");
+            if !source_url.is_empty() {
+                asset.url = source_url;
+            }
+            asset.name = name;
+            library.update_asset(&asset)?;
+            Ok(json!(asset))
+        }),
+        (Method::Post, "/api/item/moveToTrash") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let mut assets = library.assets()?;
+            let Some(asset) = assets.iter_mut().find(|asset| asset.id == id) else {
+                anyhow::bail!("asset not found");
+            };
+            asset.trashed = true;
+            library.update_asset(asset)?;
+            Ok(json!({ "movedToTrash": true }))
+        }),
+        (Method::Post, "/api/item/batchSave") => with_library_mut(root, |library| {
+            let Some(items) = body_json.get("items").and_then(Value::as_array) else {
+                anyhow::bail!("missing items");
+            };
+            let mut assets = library.assets()?;
+            let mut updated = 0;
+            for item in items {
+                let Some(id) = item.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(asset) = assets.iter_mut().find(|asset| asset.id == id) else {
+                    continue;
+                };
+                if let Some(name) = item.get("name").and_then(Value::as_str) {
+                    asset.name = name.to_string();
+                }
+                if let Some(rating) = item
+                    .get("rating")
+                    .or_else(|| item.get("star"))
+                    .and_then(Value::as_u64)
+                {
+                    asset.rating = rating.min(5) as u8;
+                }
+                if let Some(notes) = item
+                    .get("notes")
+                    .or_else(|| item.get("annotation"))
+                    .and_then(Value::as_str)
+                {
+                    asset.notes = notes.to_string();
+                }
+                if let Some(tags) = item.get("tags").and_then(Value::as_array) {
+                    asset.tags = tags
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                }
+                if let Some(folders) = item.get("folders").and_then(Value::as_array) {
+                    asset.folders = folders
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                }
+                library.update_asset(asset)?;
+                updated += 1;
+            }
+            Ok(json!({ "updated": updated }))
+        }),
+        (Method::Post, "/api/item/addBookmark") => with_library_mut(root, |library| {
+            let url = string_arg(&query, &body_json, "url");
             if url.is_empty() {
                 anyhow::bail!("missing url");
             }
-            let report = library.import_url(url)?;
-            Ok(json!({
-                "imported": report.imported,
-                "failed": report.failed,
-                "ids": report.assets.iter().map(|asset| asset.id.clone()).collect::<Vec<_>>(),
-                "errors": report.errors,
-            }))
+            let title = string_arg(&query, &body_json, "name");
+            let title = if title.is_empty() { url.clone() } else { title };
+            let html = format!(
+                "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={}\"><title>{}</title><a href=\"{}\">{}</a>",
+                html_escape(&url),
+                html_escape(&title),
+                html_escape(&url),
+                html_escape(&title)
+            );
+            let safe_title = title
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>();
+            let asset = library.import_bytes(&format!("{safe_title}.html"), html.as_bytes())?;
+            let mut asset = asset;
+            asset.url = url;
+            asset.name = format!("{title}.html");
+            library.update_asset(&asset)?;
+            Ok(json!(asset))
         }),
         (Method::Post, "/api/v2/item/update") | (Method::Post, "/api/item/update") => {
             with_library_mut(root, |library| {
@@ -212,25 +372,248 @@ fn handle(
                 Ok(json!(asset))
             })
         }
+        (Method::Post, "/api/v2/item/refreshThumbnail")
+        | (Method::Post, "/api/item/refreshThumbnail") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            if id.is_empty() {
+                anyhow::bail!("missing asset id");
+            }
+            Ok(json!(library.refresh_thumbnail(&id)?))
+        }),
+        (Method::Post, "/api/v2/item/setCustomThumbnail")
+        | (Method::Post, "/api/item/setCustomThumbnail") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let path = string_arg(&query, &body_json, "path");
+            if id.is_empty() || path.is_empty() {
+                anyhow::bail!("missing asset id or thumbnail path");
+            }
+            Ok(json!(
+                library.set_custom_thumbnail(&id, &PathBuf::from(path))?
+            ))
+        }),
         (Method::Get, "/api/v2/item/countAll") => with_library(root, |library| {
             Ok(json!({ "count": library.assets()?.iter().filter(|asset| !asset.trashed).count() }))
+        }),
+        (Method::Get, "/api/v2/item/getComments") => with_library(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let item_id = string_arg(&query, &body_json, "itemId");
+            let asset_id = if id.is_empty() { item_id } else { id };
+            if asset_id.is_empty() {
+                anyhow::bail!("missing id or itemId");
+            }
+            Ok(json!(library.comments(&asset_id)?))
+        }),
+        (Method::Post, "/api/v2/item/addComment") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let item_id = string_arg(&query, &body_json, "itemId");
+            let asset_id = if id.is_empty() { item_id } else { id };
+            let text = body_json
+                .get("text")
+                .or_else(|| body_json.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if asset_id.is_empty() || text.trim().is_empty() {
+                anyhow::bail!("missing item id or comment text");
+            }
+            Ok(json!(library.add_comment(&asset_id, text)?))
+        }),
+        (Method::Post, "/api/v2/item/updateComment") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let comment_id = string_arg(&query, &body_json, "commentId");
+            let comment_id = if id.is_empty() { comment_id } else { id };
+            let text = body_json
+                .get("text")
+                .or_else(|| body_json.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if comment_id.is_empty() {
+                anyhow::bail!("missing comment id");
+            }
+            library.update_comment(&comment_id, text)?;
+            Ok(json!({ "updated": true }))
+        }),
+        (Method::Post, "/api/v2/item/removeComment") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let comment_id = string_arg(&query, &body_json, "commentId");
+            let comment_id = if id.is_empty() { comment_id } else { id };
+            if comment_id.is_empty() {
+                anyhow::bail!("missing comment id");
+            }
+            library.remove_comment(&comment_id)?;
+            Ok(json!({ "removed": true }))
         }),
         (Method::Get, "/api/v2/folder/get")
         | (Method::Post, "/api/v2/folder/get")
         | (Method::Get, "/api/folder/list") => with_library(root, |library| {
-            paginate(named_counts(library.assets()?, false), &query, &body_json)
+            paginate(folder_values(library)?, &query, &body_json)
         }),
         (Method::Get, "/api/v2/tag/get")
         | (Method::Post, "/api/v2/tag/get")
         | (Method::Get, "/api/tag/list") => with_library(root, |library| {
-            paginate(named_counts(library.assets()?, true), &query, &body_json)
+            paginate(tag_values(library)?, &query, &body_json)
+        }),
+        (Method::Post, "/api/v2/folder/create") | (Method::Post, "/api/folder/create") => {
+            with_library_mut(root, |library| {
+                let name = string_arg(&query, &body_json, "name");
+                let parent = string_arg(&query, &body_json, "parent");
+                let parent = if parent.is_empty() {
+                    None
+                } else {
+                    Some(parent.as_str())
+                };
+                Ok(json!(library.create_folder(&name, parent)?))
+            })
+        }
+        (Method::Post, "/api/v2/folder/update")
+        | (Method::Post, "/api/folder/update")
+        | (Method::Post, "/api/folder/rename") => with_library_mut(root, |library| {
+            let old_name = string_arg(&query, &body_json, "name");
+            let old_name = if old_name.is_empty() {
+                string_arg(&query, &body_json, "oldName")
+            } else {
+                old_name
+            };
+            let new_name = string_arg(&query, &body_json, "newName");
+            let new_name = if new_name.is_empty() {
+                string_arg(&query, &body_json, "rename")
+            } else {
+                new_name
+            };
+            library.rename_folder(&old_name, &new_name)?;
+            Ok(json!({ "updated": true }))
+        }),
+        (Method::Get, "/api/v2/tag/getRecentTags") | (Method::Get, "/api/tag/listRecent") => {
+            with_library(root, |library| {
+                let mut tags = tag_values(library)?;
+                tags.truncate(50);
+                paginate(tags, &query, &body_json)
+            })
+        }
+        (Method::Get, "/api/v2/tag/getStarredTags") => with_library(root, |library| {
+            let tags = tag_values(library)?
+                .into_iter()
+                .filter(|tag| tag.get("starred").and_then(Value::as_bool).unwrap_or(false))
+                .collect::<Vec<_>>();
+            paginate(tags, &query, &body_json)
+        }),
+        (Method::Post, "/api/v2/tag/update") | (Method::Post, "/api/tag/update") => {
+            with_library_mut(root, |library| {
+                let old_name = string_arg(&query, &body_json, "name");
+                let old_name = if old_name.is_empty() {
+                    string_arg(&query, &body_json, "oldName")
+                } else {
+                    old_name
+                };
+                let new_name = string_arg(&query, &body_json, "newName");
+                let starred = body_json.get("starred").and_then(Value::as_bool);
+                if !new_name.is_empty() && new_name != old_name {
+                    library.rename_tag(&old_name, &new_name)?;
+                }
+                if let Some(starred) = starred {
+                    let name = if new_name.is_empty() {
+                        old_name
+                    } else {
+                        new_name
+                    };
+                    library.upsert_tag(&name, starred)?;
+                }
+                Ok(json!({ "updated": true }))
+            })
+        }
+        (Method::Post, "/api/v2/tag/merge") => with_library_mut(root, |library| {
+            let source = string_arg(&query, &body_json, "source");
+            let source = if source.is_empty() {
+                string_arg(&query, &body_json, "from")
+            } else {
+                source
+            };
+            let target = string_arg(&query, &body_json, "target");
+            let target = if target.is_empty() {
+                string_arg(&query, &body_json, "to")
+            } else {
+                target
+            };
+            library.merge_tags(&source, &target)?;
+            Ok(json!({ "merged": true }))
+        }),
+        (Method::Get, "/api/v2/tagGroup/get") | (Method::Get, "/api/tag/groups") => {
+            with_library(root, |library| {
+                paginate(library.tag_groups()?, &query, &body_json)
+            })
+        }
+        (Method::Post, "/api/v2/tagGroup/create") | (Method::Post, "/api/v2/tagGroup/update") => {
+            with_library_mut(root, |library| {
+                let group = crate::model::TagGroup {
+                    id: string_arg(&query, &body_json, "id"),
+                    name: string_arg(&query, &body_json, "name"),
+                    tags: body_json
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .map(|tags| {
+                            tags.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
+                let group = crate::model::TagGroup {
+                    id: if group.id.is_empty() {
+                        uuid::Uuid::new_v4().simple().to_string()
+                    } else {
+                        group.id
+                    },
+                    ..group
+                };
+                if group.name.is_empty() {
+                    anyhow::bail!("missing tag group name");
+                }
+                library.save_tag_group(&group)?;
+                Ok(json!(group))
+            })
+        }
+        (Method::Post, "/api/v2/tagGroup/remove") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            if id.is_empty() {
+                anyhow::bail!("missing tag group id");
+            }
+            library.remove_tag_group(&id)?;
+            Ok(json!({ "removed": true }))
+        }),
+        (Method::Post, "/api/v2/tagGroup/addTags")
+        | (Method::Post, "/api/v2/tagGroup/removeTags") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let mut groups = library.tag_groups()?;
+            let Some(group) = groups.iter_mut().find(|group| group.id == id) else {
+                anyhow::bail!("tag group not found");
+            };
+            let tags = body_json
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|tags| {
+                    tags.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if path == "/api/v2/tagGroup/addTags" {
+                group.tags.extend(tags);
+                group.tags.sort();
+                group.tags.dedup();
+            } else {
+                group.tags.retain(|tag| !tags.contains(tag));
+            }
+            library.save_tag_group(group)?;
+            Ok(json!(group))
         }),
         (Method::Get, "/api/v2/smartFolder/get") | (Method::Post, "/api/v2/smartFolder/get") => {
             with_library(root, |library| {
                 paginate(library.smart_folders()?, &query, &body_json)
             })
         }
-        (Method::Post, "/api/v2/smartFolder/create") => with_library_mut(root, |library| {
+        (Method::Post, "/api/v2/smartFolder/create")
+        | (Method::Post, "/api/v2/smartFolder/update") => with_library_mut(root, |library| {
             let name = body_json
                 .get("name")
                 .and_then(Value::as_str)
@@ -288,6 +671,14 @@ fn handle(
             library.save_smart_folder(&folder)?;
             Ok(json!(folder))
         }),
+        (Method::Post, "/api/v2/smartFolder/remove") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            if id.is_empty() {
+                anyhow::bail!("missing smart folder id");
+            }
+            library.remove_smart_folder(&id)?;
+            Ok(json!({ "removed": true }))
+        }),
         (Method::Get, "/api/v2/smartFolder/getItems")
         | (Method::Post, "/api/v2/smartFolder/getItems") => with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
@@ -308,10 +699,93 @@ fn handle(
             "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","trashed","duplicate","createdWithinDays","modified_within_days"],
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","gt","gte","lt","lte","empty","not_empty"]
         })),
-        (Method::Get, "/api/v2/aiSearch/isInstalled")
-        | (Method::Get, "/api/v2/aiSearch/isReady") => Ok(
-            json!({ "installed": false, "ready": false, "implementation": "not yet implemented" }),
-        ),
+        (Method::Get, "/api/v2/aiSearch/isInstalled") => {
+            Ok(json!({ "installed": true, "implementation": "local heuristic visual/text search" }))
+        }
+        (Method::Get, "/api/v2/aiSearch/isReady") => {
+            Ok(json!({ "ready": true, "implementation": "local heuristic visual/text search" }))
+        }
+        (Method::Get, "/api/v2/aiSearch/isStarting")
+        | (Method::Get, "/api/v2/aiSearch/isSyncing") => {
+            Ok(json!({ "starting": false, "syncing": false }))
+        }
+        (Method::Get, "/api/v2/aiSearch/getSyncStatus") => Ok(json!({
+            "state": "ready",
+            "indexed": true,
+            "implementation": "local heuristic visual/text search"
+        })),
+        (Method::Get, "/api/v2/aiSearch/checkServiceHealth") => Ok(json!({ "healthy": true })),
+        (Method::Post, "/api/v2/aiSearch/searchByText") => with_library(root, |library| {
+            let needle = string_arg(&query, &body_json, "query");
+            let needle = if needle.is_empty() {
+                string_arg(&query, &body_json, "text")
+            } else {
+                needle
+            };
+            let assets = library
+                .assets()?
+                .into_iter()
+                .filter(|asset| !asset.trashed && asset_matches_text(asset, &needle))
+                .collect::<Vec<_>>();
+            paginate(assets, &query, &body_json)
+        }),
+        (Method::Post, "/api/v2/aiSearch/searchByItemId") => with_library(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let id = if id.is_empty() {
+                string_arg(&query, &body_json, "itemId")
+            } else {
+                id
+            };
+            let assets = library.assets()?;
+            let Some(reference) = assets.iter().find(|asset| asset.id == id) else {
+                anyhow::bail!("reference asset not found");
+            };
+            let reference = reference.clone();
+            let mut ranked = assets
+                .into_iter()
+                .filter(|asset| !asset.trashed && asset.id != reference.id)
+                .map(|asset| {
+                    let distance = palette_distance(&reference.palette, &asset.palette)
+                        + if asset.kind() == reference.kind() {
+                            0.0
+                        } else {
+                            80.0
+                        };
+                    (distance, asset)
+                })
+                .collect::<Vec<_>>();
+            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            paginate(
+                ranked.into_iter().map(|(_, asset)| asset).collect(),
+                &query,
+                &body_json,
+            )
+        }),
+        (Method::Post, "/api/v2/aiSearch/searchByBase64") => with_library(root, |library| {
+            use base64::Engine as _;
+            let encoded = string_arg(&query, &body_json, "base64");
+            let encoded = encoded
+                .split_once(',')
+                .map(|(_, data)| data.to_string())
+                .unwrap_or(encoded);
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .map_err(|error| anyhow::anyhow!("invalid base64 image: {error}"))?;
+            let image = image::load_from_memory(&bytes)?;
+            let palette = crate::library::palette_from_image(&image);
+            let assets = library.assets()?;
+            let mut ranked = assets
+                .into_iter()
+                .filter(|asset| !asset.trashed)
+                .map(|asset| (palette_distance(&palette, &asset.palette), asset))
+                .collect::<Vec<_>>();
+            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            paginate(
+                ranked.into_iter().map(|(_, asset)| asset).collect(),
+                &query,
+                &body_json,
+            )
+        }),
         (Method::Get, "/api/v2/item/thumbnail") | (Method::Get, "/api/item/thumbnail") => {
             let id = string_arg(&query, &body_json, "id");
             match read_thumbnail(root, &id) {
@@ -370,18 +844,118 @@ fn paginate<T: serde::Serialize>(
     Ok(json!({ "data": data, "total": total, "offset": offset, "limit": limit }))
 }
 
-fn named_counts(assets: Vec<Asset>, tags: bool) -> Vec<Value> {
+fn asset_matches_text(asset: &Asset, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    query.split_whitespace().all(|token| {
+        asset.name.to_lowercase().contains(token)
+            || asset.notes.to_lowercase().contains(token)
+            || asset.url.to_lowercase().contains(token)
+            || asset.extension.to_lowercase().contains(token)
+            || asset.kind().to_lowercase().contains(token)
+            || asset
+                .tags
+                .iter()
+                .any(|tag| tag.to_lowercase().contains(token))
+            || asset
+                .folders
+                .iter()
+                .any(|folder| folder.to_lowercase().contains(token))
+    })
+}
+
+fn palette_distance(a: &[String], b: &[String]) -> f32 {
+    if a.is_empty() || b.is_empty() {
+        return 300.0;
+    }
+    let mut total = 0.0;
+    let mut compared = 0;
+    for color_a in a.iter().take(3) {
+        let best = b
+            .iter()
+            .take(5)
+            .map(|color_b| hex_distance(color_a, color_b))
+            .fold(f32::INFINITY, f32::min);
+        total += best;
+        compared += 1;
+    }
+    if compared == 0 {
+        300.0
+    } else {
+        total / compared as f32
+    }
+}
+
+fn hex_distance(a: &str, b: &str) -> f32 {
+    let parse = |value: &str| -> Option<(f32, f32, f32)> {
+        let value = value.trim_start_matches('#');
+        if value.len() < 6 {
+            return None;
+        }
+        Some((
+            u8::from_str_radix(&value[0..2], 16).ok()? as f32,
+            u8::from_str_radix(&value[2..4], 16).ok()? as f32,
+            u8::from_str_radix(&value[4..6], 16).ok()? as f32,
+        ))
+    };
+    match (parse(a), parse(b)) {
+        (Some((ar, ag, ab)), Some((br, bg, bb))) => {
+            ((ar - br).powi(2) + (ag - bg).powi(2) + (ab - bb).powi(2)).sqrt()
+        }
+        _ => 300.0,
+    }
+}
+
+fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
+    let assets = library.assets()?;
     let mut counts = BTreeMap::new();
     for asset in assets.into_iter().filter(|asset| !asset.trashed) {
-        let values = if tags { asset.tags } else { asset.folders };
-        for value in values {
-            *counts.entry(value).or_insert(0usize) += 1;
+        for folder in asset.folders {
+            *counts.entry(folder).or_insert(0usize) += 1;
         }
     }
-    counts
+    Ok(library
+        .folder_entries()?
         .into_iter()
-        .map(|(name, count)| json!({ "name": name, "count": count }))
-        .collect()
+        .map(|entry| {
+            let count = counts
+                .iter()
+                .filter(|(name, _)| {
+                    *name == &entry.name || name.starts_with(&format!("{}/", entry.name))
+                })
+                .map(|(_, count)| *count)
+                .sum::<usize>();
+            json!({
+                "id": entry.id,
+                "name": entry.name,
+                "parent": entry.parent,
+                "count": count,
+            })
+        })
+        .collect())
+}
+
+fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
+    let assets = library.assets()?;
+    let mut counts = BTreeMap::new();
+    for asset in assets.into_iter().filter(|asset| !asset.trashed) {
+        for tag in asset.tags {
+            *counts.entry(tag).or_insert(0usize) += 1;
+        }
+    }
+    Ok(library
+        .tag_entries()?
+        .into_iter()
+        .map(|entry| {
+            json!({
+                "name": entry.name,
+                "count": counts.get(&entry.name).copied().unwrap_or(0),
+                "starred": entry.starred,
+            })
+        })
+        .collect())
 }
 
 fn read_thumbnail(root: &PathBuf, id: &str) -> anyhow::Result<(Vec<u8>, String)> {
@@ -474,6 +1048,14 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&output).to_string()
 }
 
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn string_arg(query: &BTreeMap<String, String>, body: &Value, key: &str) -> String {
     body.get(key)
         .and_then(Value::as_str)
@@ -495,5 +1077,19 @@ fn json_response(status: StatusCode, value: Value) -> Response<std::io::Cursor<V
         .with_status_code(status)
         .with_header(
             tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(
+                &b"Access-Control-Allow-Headers"[..],
+                &b"content-type"[..],
+            )
+            .unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(
+                &b"Access-Control-Allow-Methods"[..],
+                &b"GET,POST,OPTIONS"[..],
+            )
+            .unwrap(),
         )
 }

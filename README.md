@@ -18,9 +18,13 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall and list layouts with persistent view preferences
 - Keyboard navigation, quick preview, clipboard import and drag-and-drop import
-- Batch rename, batch export and removable tag/folder badges
-- Editable smart folders with a compact rule builder
-- Audio waveform and font preview thumbnails; PDF/RAW/design-file preview fallbacks
+- Batch export and removable tag/folder badges
+- Editable smart folders with a multi-row rule builder and any/all matching
+- Folder/tag catalogs, nested folder display, batch rename and duplicate resolution
+- Comments, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
+- Library backup, `.aerielib` merge import and CSV metadata export
+- Local heuristic text/visual similarity search endpoints
+- Audio waveform/playback and font preview/activation; PDF/RAW/design-file preview fallbacks
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals, tags, folder hierarchy, smart folders, annotations, ratings, URLs and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface
@@ -62,7 +66,7 @@ curl -X POST http://127.0.0.1:41595/api/v2/item/update \
   -d '{"id":"asset-id","rating":5,"tags":["moodboard"],"folders":["project"]}'
 ```
 
-Implemented route groups include app/library info/history/switch, item get/query/count/add/update/thumbnail, folder/tag aggregation, smart-folder listing/creation/items/rules and import-from-path/URL. The exact API is still evolving toward broader compatibility.
+Implemented route groups include app/library info/history/switch, item get/query/count/add/update/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. The exact API is still evolving toward broader compatibility.
 
 ## Library format
 
@@ -80,7 +84,7 @@ The JSON sidecars are redundant exports of database metadata intended for sync, 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md). Major upcoming areas are editable smart folders, richer layout modes, browser capture, clipboard/drag import, font/audio/design-file previews, library switching/merge/export, background indexing, plugin hooks and optional semantic search.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are justified layout, true embedding-based semantic search, Office/3D previews, Eaglepack interchange, plugin hooks, embedded media playback and deeper Eagle rule compatibility.
 
 ## License
 
