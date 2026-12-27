@@ -617,6 +617,35 @@ fn tag_color_value(color: Option<&str>) -> Option<u32> {
     }
 }
 
+fn asset_bookmark_url(asset: &Asset) -> Option<String> {
+    let direct = asset.url.trim();
+    if direct.starts_with("http://") || direct.starts_with("https://") {
+        return Some(direct.to_string());
+    }
+    if asset.extension == "url" {
+        if let Ok(contents) = std::fs::read_to_string(&asset.managed_path) {
+            for line in contents.lines() {
+                let line = line.trim();
+                if line.len() > 4 && line[..4].eq_ignore_ascii_case("url=") {
+                    let url = line[4..].trim();
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        return Some(url.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
+    if let Some(url) = asset_bookmark_url(asset) {
+        cx.open_url(&url);
+    } else {
+        cx.open_with_system(&asset.managed_path);
+    }
+}
+
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
@@ -2666,8 +2695,8 @@ impl Aerie {
     }
 
     fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(asset) = self.selected() {
-            cx.open_with_system(&asset.managed_path);
+        if let Some(asset) = self.selected().cloned() {
+            open_asset_externally(&asset, cx);
         }
     }
 
@@ -7247,7 +7276,7 @@ impl Aerie {
                 .map(|(folder, _)| folder)
                 .collect::<Vec<_>>()
         };
-        let open_path = asset.managed_path.clone();
+        let open_asset = asset.clone();
         let playable = asset.is_audio() || asset.is_video();
         let font_active = asset.is_font()
             && dirs::home_dir().is_some_and(|home| {
@@ -7685,7 +7714,7 @@ impl Aerie {
                             .xsmall()
                             .label("Open")
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.open_with_system(&open_path);
+                                open_asset_externally(&open_asset, cx);
                             })),
                     )
                     .children(if playable {
@@ -8281,7 +8310,7 @@ impl Aerie {
                 }))
                 .into_any_element()
         };
-        let open_path = asset.managed_path.clone();
+        let open_asset = asset.clone();
         Some(
             div()
                 .id("asset-context-backdrop")
@@ -8309,7 +8338,7 @@ impl Aerie {
                         .child(item(
                             "context-open",
                             "Open externally",
-                            Rc::new(move |_, _, cx| cx.open_with_system(&open_path)),
+                            Rc::new(move |_, _, cx| open_asset_externally(&open_asset, cx)),
                             cx,
                         ))
                         .child(item(
