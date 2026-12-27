@@ -4852,6 +4852,23 @@ impl Aerie {
         cx.notify();
     }
 
+    fn delete_selected_tag(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::Tag(tag) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.delete_tag(&tag) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::All;
+                    self.status = format!("Tag removed · {tag}");
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Tag delete failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn move_selected_tag(&mut self, direction: i32, cx: &mut Context<Self>) {
         let SidebarSelection::Tag(tag) = self.selection.clone() else {
             return;
@@ -5796,6 +5813,14 @@ impl Aerie {
                                         .label("Star / unstar")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_selected_tag_star(cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("delete-selected-tag")
+                                        .danger()
+                                        .xsmall()
+                                        .label("Delete tag")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_selected_tag(cx)
                                         }))
                                         .into_any_element(),
                                 ]

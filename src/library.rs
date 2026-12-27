@@ -1338,6 +1338,27 @@ impl Library {
         Ok(())
     }
 
+    pub fn delete_tag(&mut self, name: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM tag_entries WHERE name=?1", params![name])?;
+        for mut group in self.tag_groups()? {
+            let before = group.tags.clone();
+            group.tags.retain(|tag| tag != name);
+            if group.tags != before {
+                self.save_tag_group(&group)?;
+            }
+        }
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let before = asset.tags.clone();
+            asset.tags.retain(|tag| tag != name);
+            if asset.tags != before {
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn merge_tags(&mut self, source: &str, target: &str) -> Result<()> {
         self.rename_tag(source, target)
     }
@@ -5992,6 +6013,53 @@ mod tests {
         assert_eq!(duplicate.tags, vec!["duplicate"]);
         assert_eq!(library.comments(&duplicate.id).unwrap().len(), 1);
         assert_eq!(library.assets().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn deletes_tags_from_assets_catalog_and_groups() {
+        let root = std::env::temp_dir().join(format!("aerie-delete-tag-test-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-delete-tag-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("tagged.png");
+        image::RgbImage::from_fn(3, 3, |_x, _y| image::Rgb([1, 2, 3]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[seed]).unwrap();
+        let mut asset = report.assets[0].clone();
+        asset.tags = vec!["keep".into(), "remove".into()];
+        library.update_asset(&asset).unwrap();
+        library.upsert_tag("remove", false).unwrap();
+        library
+            .save_tag_group(&TagGroup {
+                id: "group".into(),
+                name: "Group".into(),
+                tags: vec!["keep".into(), "remove".into()],
+                color: Some("red".into()),
+            })
+            .unwrap();
+        library.delete_tag("remove").unwrap();
+        let asset = library
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert_eq!(asset.tags, vec!["keep"]);
+        assert!(
+            library
+                .tag_entries()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.name != "remove")
+        );
+        assert_eq!(
+            library.tag_groups().unwrap()[0].tags,
+            vec!["keep".to_string()]
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
