@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn dependency_rows_are_actionable() {
         let rows = dependency_rows();
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert!(rows.iter().all(|row| {
             !row.capability.is_empty() && row.install_command.starts_with("sudo apt install ")
         }));
