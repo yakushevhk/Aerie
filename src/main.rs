@@ -706,6 +706,27 @@ impl Aerie {
         })
         .detach();
 
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let result = this.update(cx, |this, cx| {
+                    if this
+                        .audio_sink
+                        .as_ref()
+                        .is_some_and(|sink| !sink.is_paused())
+                    {
+                        cx.notify();
+                    }
+                });
+                if result.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         Self {
             library,
             library_root,
@@ -5957,7 +5978,25 @@ impl Aerie {
                                 .as_ref()
                                 .map(|sink| sink.volume())
                                 .unwrap_or(1.0);
+                            let progress = asset
+                                .duration_seconds
+                                .filter(|duration| *duration > 0.0)
+                                .map(|duration| (position / duration).clamp(0.0, 1.0))
+                                .unwrap_or(0.0);
                             vec![
+                                div()
+                                    .w(px(140.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(0xe2e5eb))
+                                    .child(
+                                        div()
+                                            .w(px((140.0 * progress as f32).max(2.0)))
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(rgb(0x3975f5)),
+                                    )
+                                    .into_any_element(),
                                 Button::new("seek-back")
                                     .ghost()
                                     .xsmall()
@@ -5994,8 +6033,12 @@ impl Aerie {
                                     .text_xs()
                                     .text_color(rgb(0x777d89))
                                     .child(format!(
-                                        "{} · vol {:.0}%",
+                                        "{} / {} · vol {:.0}%",
                                         format_duration(position),
+                                        asset
+                                            .duration_seconds
+                                            .map(format_duration)
+                                            .unwrap_or_else(|| "--:--".into()),
                                         volume * 100.0
                                     ))
                                     .into_any_element(),
