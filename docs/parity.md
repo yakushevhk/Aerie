@@ -11,9 +11,9 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
 | Folder passwords | Partial | Eagle-compatible password/passwordTips metadata imports/exports; UI can protect, unlock and remove locks, stronger encrypted protection remains missing |
-| Image editing | Partial | Lossless-style rotate/flip operations plus exact rectangle and center-aspect cropping through library/API/UI; freeform interactive crop and edit-history/undo remain missing |
+| Image editing | Partial | Lossless-style rotate/flip operations plus interactive freeform rectangle crop and center-aspect cropping through library/API/UI; edit-history/undo remains missing |
 | Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, copy/paste/clear organization workflows, folder/tag catalogs, tag groups, folder auto-tags and renaming |
-| Comments | Partial | API-backed item comments with inspector add/edit/delete UI; Eagle rectangular/video annotation metadata is imported/exported and rectangles render in quick preview, but interactive drawing/resizing is still missing |
+| Comments | Partial | API-backed item comments with inspector add/edit/delete UI; Eagle rectangular/video annotation metadata imports/exports; quick preview supports interactive rectangle drawing, moving, resizing and text editing, while video-timeline annotations remain missing |
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
@@ -28,11 +28,11 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
-| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume through `rodio`; video still uses external `ffplay` and there is no seek/volume transport yet |
+| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume, seek and volume through `rodio`; video still uses external `ffplay` and there is no rich timeline transport yet |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
 | 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
-| Image conversion | Partial | Raster assets can be converted in place to WebP/PNG/JPEG; no crop/rotate editing UI yet |
+| Image conversion | Implemented | Raster assets can be converted in place to WebP/PNG/JPEG through UI and API |
 | Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip |
 | Plugin API/MCP | Partial | Streamable-HTTP MCP endpoint exposes library search/import/update/info tools; browser/plugin manifest hooks remain missing |
 | AI semantic search | Partial | Compact local vector embeddings with synonym/color-aware text ranking and visual embeddings; no neural CLIP-class model yet |

@@ -22,6 +22,33 @@ enum LayoutMode {
     List,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewDragMode {
+    Annotation,
+    Crop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreviewDragAction {
+    Create,
+    Move(String),
+    Resize(String),
+}
+
+#[derive(Clone, Debug)]
+struct PreviewDrag {
+    mode: PreviewDragMode,
+    action: PreviewDragAction,
+    start_x: f32,
+    start_y: f32,
+    current_x: f32,
+    current_y: f32,
+    initial_x: f32,
+    initial_y: f32,
+    initial_width: f32,
+    initial_height: f32,
+}
+
 actions!(
     aerie,
     [
@@ -361,6 +388,8 @@ struct Aerie {
     bpm_filter: String,
     camera_filter: String,
     preview_open: bool,
+    preview_drag_mode: Option<PreviewDragMode>,
+    preview_drag: Option<PreviewDrag>,
     random_seed: u64,
     show_sidebar: bool,
     show_inspector: bool,
@@ -565,6 +594,8 @@ impl Aerie {
             bpm_filter: String::new(),
             camera_filter: String::new(),
             preview_open: false,
+            preview_drag_mode: None,
+            preview_drag: None,
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: true,
             show_inspector: true,
@@ -4873,6 +4904,133 @@ impl Aerie {
             .into_any_element()
     }
 
+    fn update_preview_drag(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(draft), Some(asset)) = (self.preview_drag.clone(), self.selected().cloned())
+        else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let (scale, _, _) =
+            preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+        let (origin_x, origin_y) = preview_image_origin(window, &asset);
+        let source_width = asset.width.unwrap_or(1) as f32;
+        let source_height = asset.height.unwrap_or(1) as f32;
+        let x = ((position.x.as_f32() - origin_x) / scale).clamp(0.0, source_width);
+        let y = ((position.y.as_f32() - origin_y) / scale).clamp(0.0, source_height);
+        self.preview_drag = Some(PreviewDrag {
+            current_x: x,
+            current_y: y,
+            ..draft
+        });
+        cx.notify();
+    }
+
+    fn finish_preview_drag(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_preview_drag(position, window, cx);
+        let (Some(draft), Some(asset)) = (self.preview_drag.take(), self.selected().cloned())
+        else {
+            return;
+        };
+        let (x, y, width, height) = preview_drag_rect(&draft);
+        let source_width = asset.width.unwrap_or(1) as f32;
+        let source_height = asset.height.unwrap_or(1) as f32;
+        let x = x.clamp(0.0, (source_width - width).max(0.0));
+        let y = y.clamp(0.0, (source_height - height).max(0.0));
+        if width < 4.0 || height < 4.0 {
+            cx.notify();
+            return;
+        }
+        match draft.mode {
+            PreviewDragMode::Annotation => {
+                if let Some(library) = self.library.as_mut() {
+                    match draft.action.clone() {
+                        PreviewDragAction::Create => {
+                            let text = self.comment_input.read(cx).value().trim().to_string();
+                            let text = if text.is_empty() {
+                                "Annotation".to_string()
+                            } else {
+                                text
+                            };
+                            match library.add_comment(&asset.id, &text) {
+                                Ok(mut comment) => {
+                                    comment.x = Some(f64::from(x.round()));
+                                    comment.y = Some(f64::from(y.round()));
+                                    comment.width = Some(f64::from(width.round()));
+                                    comment.height = Some(f64::from(height.round()));
+                                    match library.save_comment(&comment) {
+                                        Ok(_) => {
+                                            self.status = "Rectangle annotation added".into();
+                                            self.preview_drag_mode = None;
+                                        }
+                                        Err(error) => {
+                                            self.status = format!("Annotation failed: {error:#}")
+                                        }
+                                    }
+                                }
+                                Err(error) => self.status = format!("Annotation failed: {error:#}"),
+                            }
+                        }
+                        PreviewDragAction::Move(comment_id)
+                        | PreviewDragAction::Resize(comment_id) => {
+                            let result = library
+                                .comments(&asset.id)
+                                .ok()
+                                .and_then(|comments| {
+                                    comments
+                                        .into_iter()
+                                        .find(|comment| comment.id == comment_id)
+                                })
+                                .map(|mut comment| {
+                                    comment.x = Some(f64::from(x.round()));
+                                    comment.y = Some(f64::from(y.round()));
+                                    comment.width = Some(f64::from(width.round()));
+                                    comment.height = Some(f64::from(height.round()));
+                                    comment.updated_at = Some(Utc::now());
+                                    library.save_comment(&comment)
+                                });
+                            match result {
+                                Some(Ok(_)) => self.status = "Rectangle annotation updated".into(),
+                                Some(Err(error)) => {
+                                    self.status = format!("Annotation update failed: {error:#}")
+                                }
+                                None => self.status = "Annotation not found".into(),
+                            }
+                        }
+                    }
+                }
+            }
+            PreviewDragMode::Crop => {
+                if let Some(library) = self.library.as_mut() {
+                    match library.crop_image(
+                        &asset.id,
+                        x.round() as u32,
+                        y.round() as u32,
+                        width.round() as u32,
+                        height.round() as u32,
+                    ) {
+                        Ok(_) => {
+                            self.status = "Image cropped".into();
+                            self.preview_drag_mode = None;
+                            self.reload_assets(cx);
+                        }
+                        Err(error) => self.status = format!("Crop failed: {error:#}"),
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn quick_search_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.quick_search_open {
             return None;
@@ -5094,18 +5252,17 @@ impl Aerie {
         )
     }
 
-    fn preview_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn preview_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.preview_open {
             return None;
         }
         let asset = self.selected()?.clone();
         let content = if asset.is_image() {
-            let source_width = asset.width.unwrap_or(1).max(1) as f32;
-            let source_height = asset.height.unwrap_or(1).max(1) as f32;
-            let scale = (980.0f32 / source_width).min(680.0f32 / source_height);
-            let preview_width = (source_width * scale).max(1.0);
-            let preview_height = (source_height * scale).max(1.0);
-            let annotations = self
+            let viewport = window.viewport_size();
+            let (scale, preview_width, preview_height) =
+                preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+            let drag_asset = asset.clone();
+            let mut annotations = self
                 .library
                 .as_ref()
                 .and_then(|library| library.comments(&asset.id).ok())
@@ -5118,10 +5275,16 @@ impl Aerie {
                         comment.width?,
                         comment.height?,
                         comment.text,
+                        comment.id,
                     ))
                 })
-                .map(|(x, y, width, height, text)| {
+                .map(|(x, y, width, height, text, comment_id)| {
+                    let label_text = text.clone();
+                    let edit_text = text.clone();
+                    let annotation_id = comment_id.clone();
+                    let edit_asset = drag_asset.clone();
                     div()
+                        .id(SharedString::from(format!("preview-comment-{comment_id}")))
                         .absolute()
                         .left(px((x as f32 * scale).max(0.0)))
                         .top(px((y as f32 * scale).max(0.0)))
@@ -5130,6 +5293,55 @@ impl Aerie {
                         .border_2()
                         .border_color(rgb(0xffc531))
                         .bg(rgb(0xffc531).opacity(0.08))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                let viewport = window.viewport_size();
+                                let (scale, _, _) = preview_image_metrics(
+                                    &edit_asset,
+                                    viewport.width.as_f32(),
+                                    viewport.height.as_f32(),
+                                );
+                                let (origin_x, origin_y) =
+                                    preview_image_origin(window, &edit_asset);
+                                let source_width = edit_asset.width.unwrap_or(1) as f32;
+                                let source_height = edit_asset.height.unwrap_or(1) as f32;
+                                let source_x = ((event.position.x.as_f32() - origin_x) / scale)
+                                    .clamp(0.0, source_width);
+                                let source_y = ((event.position.y.as_f32() - origin_y) / scale)
+                                    .clamp(0.0, source_height);
+                                let right = x as f32 + width as f32;
+                                let bottom = y as f32 + height as f32;
+                                let resize_slop = 14.0 / scale.max(0.01);
+                                let action = if (source_x - right).abs() <= resize_slop
+                                    && (source_y - bottom).abs() <= resize_slop
+                                {
+                                    PreviewDragAction::Resize(annotation_id.clone())
+                                } else {
+                                    PreviewDragAction::Move(annotation_id.clone())
+                                };
+                                this.preview_drag = Some(PreviewDrag {
+                                    mode: PreviewDragMode::Annotation,
+                                    action,
+                                    start_x: source_x,
+                                    start_y: source_y,
+                                    current_x: source_x,
+                                    current_y: source_y,
+                                    initial_x: x as f32,
+                                    initial_y: y as f32,
+                                    initial_width: width as f32,
+                                    initial_height: height as f32,
+                                });
+                                this.edit_comment(
+                                    annotation_id.clone(),
+                                    edit_text.clone(),
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
                         .child(
                             div()
                                 .absolute()
@@ -5141,12 +5353,37 @@ impl Aerie {
                                 .bg(rgb(0xffc531))
                                 .text_xs()
                                 .text_color(rgb(0x1c1c1c))
-                                .child(text),
+                                .child(label_text),
                         )
                         .into_any_element()
                 })
                 .collect::<Vec<_>>();
+            if let Some(draft) = self.preview_drag.clone() {
+                let (x, y, width, height) = preview_drag_rect(&draft);
+                let x = x * scale;
+                let y = y * scale;
+                let width = width * scale;
+                let height = height * scale;
+                let color = match draft.mode {
+                    PreviewDragMode::Annotation => 0xffc531,
+                    PreviewDragMode::Crop => 0x3b82f6,
+                };
+                annotations.push(
+                    div()
+                        .absolute()
+                        .left(px(x.max(0.0)))
+                        .top(px(y.max(0.0)))
+                        .w(px(width.max(4.0)))
+                        .h(px(height.max(4.0)))
+                        .border_2()
+                        .border_color(rgb(color))
+                        .bg(rgb(color).opacity(0.12))
+                        .into_any_element(),
+                );
+            }
+            let drag_mode = self.preview_drag_mode;
             div()
+                .id("preview-image-surface")
                 .relative()
                 .w(px(preview_width))
                 .h(px(preview_height))
@@ -5154,6 +5391,41 @@ impl Aerie {
                 .overflow_hidden()
                 .bg(rgb(0x17181c))
                 .shadow_lg()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        let Some(mode) = drag_mode else {
+                            return;
+                        };
+                        let viewport = window.viewport_size();
+                        let (scale, _, _) = preview_image_metrics(
+                            &drag_asset,
+                            viewport.width.as_f32(),
+                            viewport.height.as_f32(),
+                        );
+                        let (origin_x, origin_y) = preview_image_origin(window, &drag_asset);
+                        let source_width = drag_asset.width.unwrap_or(1) as f32;
+                        let source_height = drag_asset.height.unwrap_or(1) as f32;
+                        let x = ((event.position.x.as_f32() - origin_x) / scale)
+                            .clamp(0.0, source_width);
+                        let y = ((event.position.y.as_f32() - origin_y) / scale)
+                            .clamp(0.0, source_height);
+                        this.preview_drag = Some(PreviewDrag {
+                            mode,
+                            action: PreviewDragAction::Create,
+                            start_x: x,
+                            start_y: y,
+                            current_x: x,
+                            current_y: y,
+                            initial_x: x,
+                            initial_y: y,
+                            initial_width: 0.0,
+                            initial_height: 0.0,
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
                 .child(
                     img(asset.managed_path.clone())
                         .w(px(preview_width))
@@ -5209,6 +5481,23 @@ impl Aerie {
                     this.preview_open = false;
                     cx.notify();
                 }))
+                .on_mouse_move(
+                    cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                        this.update_preview_drag(event.position, window, cx)
+                    }),
+                )
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                        this.finish_preview_drag(event.position, window, cx)
+                    }),
+                )
+                .on_mouse_up_out(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                        this.finish_preview_drag(event.position, window, cx)
+                    }),
+                )
                 .child(
                     v_flex()
                         .id("preview-content")
@@ -5221,14 +5510,71 @@ impl Aerie {
                                 .text_sm()
                                 .text_color(rgb(0xffffff))
                                 .child(asset.name.clone()),
-                        ),
+                        )
+                        .children(if asset.is_image() {
+                            vec![
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("preview-annotate")
+                                            .outline()
+                                            .xsmall()
+                                            .label(
+                                                if self.preview_drag_mode
+                                                    == Some(PreviewDragMode::Annotation)
+                                                {
+                                                    "Annotating: drag on image"
+                                                } else {
+                                                    "Annotate"
+                                                },
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.preview_drag_mode = if this.preview_drag_mode
+                                                    == Some(PreviewDragMode::Annotation)
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(PreviewDragMode::Annotation)
+                                                };
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-crop")
+                                            .outline()
+                                            .xsmall()
+                                            .label(
+                                                if self.preview_drag_mode
+                                                    == Some(PreviewDragMode::Crop)
+                                                {
+                                                    "Crop: drag on image"
+                                                } else {
+                                                    "Crop"
+                                                },
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.preview_drag_mode = if this.preview_drag_mode
+                                                    == Some(PreviewDragMode::Crop)
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(PreviewDragMode::Crop)
+                                                };
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        }),
                 ),
         )
     }
 }
 
 impl Render for Aerie {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let assets = self.active_assets();
         let count = assets.len();
         let sidebar = self.sidebar(cx);
@@ -5326,7 +5672,7 @@ impl Render for Aerie {
                     ),
             )
             .children(self.quick_search_overlay(cx))
-            .children(self.preview_overlay(cx))
+            .children(self.preview_overlay(window, cx))
             .children(self.password_overlay(cx))
     }
 }
@@ -5529,6 +5875,59 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
                 .child(asset.kind()),
         )
         .into_any_element()
+}
+
+fn preview_drag_rect(draft: &PreviewDrag) -> (f32, f32, f32, f32) {
+    let dx = draft.current_x - draft.start_x;
+    let dy = draft.current_y - draft.start_y;
+    match draft.action {
+        PreviewDragAction::Create => (
+            draft.start_x.min(draft.current_x),
+            draft.start_y.min(draft.current_y),
+            (draft.start_x - draft.current_x).abs(),
+            (draft.start_y - draft.current_y).abs(),
+        ),
+        PreviewDragAction::Move(_) => (
+            draft.initial_x + dx,
+            draft.initial_y + dy,
+            draft.initial_width,
+            draft.initial_height,
+        ),
+        PreviewDragAction::Resize(_) => (
+            draft.initial_x,
+            draft.initial_y,
+            (draft.initial_width + dx).max(4.0),
+            (draft.initial_height + dy).max(4.0),
+        ),
+    }
+}
+
+fn preview_image_metrics(
+    asset: &Asset,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> (f32, f32, f32) {
+    let source_width = asset.width.unwrap_or(1).max(1) as f32;
+    let source_height = asset.height.unwrap_or(1).max(1) as f32;
+    let max_width = (viewport_width * 0.82).clamp(220.0, 980.0);
+    let max_height = (viewport_height * 0.68).clamp(180.0, 680.0);
+    let scale = (max_width / source_width).min(max_height / source_height);
+    (
+        scale,
+        (source_width * scale).max(1.0),
+        (source_height * scale).max(1.0),
+    )
+}
+
+fn preview_image_origin(window: &Window, asset: &Asset) -> (f32, f32) {
+    let viewport = window.viewport_size();
+    let (_, preview_width, preview_height) =
+        preview_image_metrics(asset, viewport.width.as_f32(), viewport.height.as_f32());
+    let overlay_extra_height = 76.0;
+    (
+        (viewport.width.as_f32() - preview_width) / 2.0,
+        (viewport.height.as_f32() - preview_height - overlay_extra_height) / 2.0,
+    )
 }
 
 fn parse_hex(color: &str) -> Option<u32> {

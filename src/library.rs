@@ -137,6 +137,20 @@ impl Library {
                 )?;
             }
         }
+        for (column, definition) in [
+            ("x", "REAL"),
+            ("y", "REAL"),
+            ("width", "REAL"),
+            ("height", "REAL"),
+            ("duration", "REAL"),
+        ] {
+            if !column_exists(&conn, "comments", column)? {
+                conn.execute(
+                    &format!("ALTER TABLE comments ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+            }
+        }
         Ok(Self { root, conn })
     }
 
@@ -3055,6 +3069,37 @@ impl AssetRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_legacy_comments_for_rectangle_annotations() {
+        let root = std::env::temp_dir().join(format!("aerie-migration-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        {
+            let conn = Connection::open(root.join("library.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE comments (
+                    id TEXT PRIMARY KEY,
+                    asset_id TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT
+                );",
+            )
+            .unwrap();
+        }
+
+        let mut library = Library::open(root.clone()).unwrap();
+        let mut comment = library.add_comment("asset-id", "legacy migration").unwrap();
+        comment.x = Some(2.0);
+        comment.y = Some(3.0);
+        comment.width = Some(20.0);
+        comment.height = Some(10.0);
+        library.save_comment(&comment).unwrap();
+        let comments = library.comments("asset-id").unwrap();
+        assert_eq!(comments[0].x, Some(2.0));
+        assert_eq!(comments[0].height, Some(10.0));
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn imports_image_and_persists_metadata() {
