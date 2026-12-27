@@ -1,3 +1,4 @@
+use crate::api_schemas::validate_payload_schema;
 use crate::library::Library;
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
 use crate::neural::{
@@ -527,6 +528,9 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
     if *method == Method::Get {
         return ApiScope::Read;
     }
+    if path == "/mcp" {
+        return ApiScope::Read;
+    }
     let admin_posts = [
         "/api/v2/item/add",
         "/api/item/add",
@@ -534,6 +538,8 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
         "/api/item/addFromPaths",
         "/api/item/moveToTrash",
         "/api/v2/plugin/open-path",
+        "/api/v2/library/switch",
+        "/api/library/switch",
     ];
     if admin_posts.contains(&path) {
         return ApiScope::Admin;
@@ -563,196 +569,15 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
     }
 }
 
-fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
-    let Some(object) = body.as_object() else {
-        return Err("JSON body must be an object".into());
-    };
-    let reject_unknown = |allowed: &[&str]| {
-        object
-            .keys()
-            .find(|key| !allowed.contains(&key.as_str()))
-            .map(|key| format!("unsupported field `{key}`"))
-    };
-    let valid_string = |key: &str, max: usize, required: bool| -> Result<(), String> {
-        match object.get(key) {
-            None if required => Err(format!("missing `{key}`")),
-            None => Ok(()),
-            Some(value) => match value.as_str() {
-                Some(text) if !text.is_empty() && text.len() <= max => Ok(()),
-                Some(_) => Err(format!("invalid `{key}` length")),
-                None => Err(format!("`{key}` must be a string")),
-            },
-        }
-    };
-    let valid_string_array = |key: &str, max_items: usize, max_len: usize| -> Result<(), String> {
-        match object.get(key) {
-            None => Ok(()),
-            Some(value) => {
-                let Some(items) = value.as_array() else {
-                    return Err(format!("`{key}` must be an array"));
-                };
-                if items.len() > max_items {
-                    return Err(format!("`{key}` has too many entries"));
-                }
-                if items.iter().any(|item| {
-                    item.as_str()
-                        .is_none_or(|text| text.is_empty() || text.len() > max_len)
-                }) {
-                    return Err(format!("`{key}` entries must be bounded strings"));
-                }
-                Ok(())
-            }
-        }
-    };
-    match path {
-        "/api/v2/auth/pair" => {
-            if let Some(error) = reject_unknown(&["client", "pairingCode", "pairing_code"]) {
-                return Err(error);
-            }
-            valid_string("client", 80, false)?;
-            let has_camel = object.contains_key("pairingCode");
-            let has_snake = object.contains_key("pairing_code");
-            if !has_camel && !has_snake {
-                return Err("missing valid pairing code".into());
-            }
-            if has_camel {
-                valid_string("pairingCode", 64, true)?;
-            }
-            if has_snake {
-                valid_string("pairing_code", 64, true)?;
-            }
-            Ok(())
-        }
-        "/api/v2/item/add"
-        | "/api/item/add"
-        | "/api/item/addFromPath"
-        | "/api/item/addFromPaths" => {
-            if let Some(error) = reject_unknown(&["path", "paths", "items"]) {
-                return Err(error);
-            }
-            valid_string("path", 4096, false)?;
-            valid_string_array("paths", 512, 4096)?;
-            if let Some(items) = object.get("items") {
-                let Some(items) = items.as_array() else {
-                    return Err("`items` must be an array".into());
-                };
-                if items.len() > 512 {
-                    return Err("`items` has too many entries".into());
-                }
-                for item in items {
-                    let Some(item) = item.as_object() else {
-                        return Err("`items` entries must be objects".into());
-                    };
-                    if let Some(key) = item.keys().find(|key| {
-                        ![
-                            "path",
-                            "name",
-                            "tags",
-                            "folders",
-                            "url",
-                            "annotation",
-                            "notes",
-                            "star",
-                            "rating",
-                        ]
-                        .contains(&key.as_str())
-                    }) {
-                        return Err(format!("unsupported item field `{key}`"));
-                    }
-                    if item
-                        .get("path")
-                        .and_then(Value::as_str)
-                        .is_none_or(|path| path.is_empty() || path.len() > 4096)
-                    {
-                        return Err("`items[].path` must be a bounded string".into());
-                    }
-                }
-            }
-            Ok(())
-        }
-        "/api/item/addFromURL" | "/api/item/addFromURLs" => {
-            if let Some(error) = reject_unknown(&["url", "urls", "websiteUrl", "name"]) {
-                return Err(error);
-            }
-            valid_string("url", 2048, false)?;
-            valid_string("websiteUrl", 2048, false)?;
-            valid_string("name", 512, false)?;
-            valid_string_array("urls", 64, 2048)
-        }
-        "/api/item/addFromBase64" | "/api/v2/item/addFromBase64" => {
-            if let Some(error) = reject_unknown(&["base64", "name", "url"]) {
-                return Err(error);
-            }
-            valid_string("base64", 48 * 1024 * 1024, true)?;
-            valid_string("name", 512, false)?;
-            valid_string("url", 2048, false)
-        }
-        "/api/item/moveToTrash" => {
-            if let Some(error) = reject_unknown(&["id", "ids"]) {
-                return Err(error);
-            }
-            valid_string("id", 128, false)?;
-            valid_string_array("ids", 1000, 128)
-        }
-        "/api/v2/plugin/open-path" => {
-            if let Some(error) = reject_unknown(&["path"]) {
-                return Err(error);
-            }
-            valid_string("path", 4096, true)
-        }
-        "/api/item/batchSave" => {
-            if let Some(error) = reject_unknown(&["items"]) {
-                return Err(error);
-            }
-            let Some(items) = object.get("items").and_then(Value::as_array) else {
-                return Err("`items` must be an array".into());
-            };
-            if items.len() > 256 {
-                return Err("`items` has too many entries".into());
-            }
-            for item in items {
-                let Some(item) = item.as_object() else {
-                    return Err("`items` entries must be objects".into());
-                };
-                if let Some(key) = item.keys().find(|key| {
-                    ![
-                        "id",
-                        "name",
-                        "rating",
-                        "star",
-                        "notes",
-                        "annotation",
-                        "tags",
-                        "folders",
-                        "order",
-                        "pinned",
-                        "attribution",
-                        "license",
-                    ]
-                    .contains(&key.as_str())
-                }) {
-                    return Err(format!("unsupported item field `{key}`"));
-                }
-                if item
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|id| id.is_empty() || id.len() > 128)
-                {
-                    return Err("`items[].id` must be a bounded string".into());
-                }
-                for key in ["attribution", "license"] {
-                    if item
-                        .get(key)
-                        .is_some_and(|value| value.as_str().is_none_or(|text| text.len() > 1024))
-                    {
-                        return Err(format!("`items[].{key}` must be a bounded string"));
-                    }
-                }
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
+fn mcp_mutation_tool(body: &Value) -> bool {
+    body.get("method")
+        .and_then(Value::as_str)
+        .is_some_and(|method| method == "tools/call")
+        && body
+            .get("params")
+            .and_then(|params| params.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| matches!(name, "aerie_import_paths" | "aerie_update_asset"))
 }
 
 fn handle(
@@ -956,6 +781,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             || path == "/plugins"
             || path == "/plugins/"
             || path.starts_with("/plugins/"));
+    let mut granted_scope = None;
     if !public_static {
         let required = required_scope(&method, &path);
         let authorization = headers
@@ -1022,6 +848,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         let Some(granted) = granted else {
             return security_error(403, "local API token is invalid for this origin");
         };
+        granted_scope = Some(granted);
         if granted < required {
             return security_error(403, "local API token does not authorize this operation");
         }
@@ -1047,6 +874,11 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 
     if method == Method::Post && path == "/mcp" {
+        if mcp_mutation_tool(&body_json)
+            && granted_scope.unwrap_or(ApiScope::Read) < ApiScope::Mutate
+        {
+            return security_error(403, "MCP mutation tools require a mutate-scoped token");
+        }
         let root_path = shared_root
             .read()
             .map(|root| root.clone())
@@ -1483,6 +1315,9 @@ async function send(){const out=document.getElementById('output');out.textConten
                 {
                     asset.notes = notes.to_string();
                 }
+                if let Some(url) = body_json.get("url").and_then(Value::as_str) {
+                    asset.url = url.to_string();
+                }
                 if let Some(trashed) = body_json
                     .get("trashed")
                     .or_else(|| body_json.get("isDeleted"))
@@ -1799,12 +1634,19 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Post, "/api/v2/folder/update")
         | (Method::Post, "/api/folder/update")
         | (Method::Post, "/api/folder/rename") => with_library_mut(root, |library| {
-            let old_name = string_arg(&query, &body_json, "name");
-            let old_name = if old_name.is_empty() {
-                string_arg(&query, &body_json, "oldName")
-            } else {
-                old_name
-            };
+            let mut old_name = string_arg(&query, &body_json, "name");
+            if old_name.is_empty() {
+                old_name = string_arg(&query, &body_json, "oldName");
+            }
+            let folder_id = string_arg(&query, &body_json, "id");
+            if old_name.is_empty() && !folder_id.is_empty() {
+                old_name = library
+                    .folder_entries()?
+                    .into_iter()
+                    .find(|entry| entry.id == folder_id || entry.name == folder_id)
+                    .ok_or_else(|| anyhow::anyhow!("folder not found"))?
+                    .name;
+            }
             let new_name = string_arg(&query, &body_json, "newName");
             let new_name = if new_name.is_empty() {
                 string_arg(&query, &body_json, "rename")
@@ -4040,6 +3882,106 @@ mod tests {
             parse_http_request_head(b"GET /api/health HTTP/2.0\r\nHost: 127.0.0.1:41595\r\n\r\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn mcp_payload_schema_and_mutation_scope_are_bounded() {
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "aerie_search_assets", "arguments": { "query": "red", "limit": 20 } } }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "aerie_search_assets", "arguments": { "limit": 101 } } }),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "aerie_update_asset", "arguments": { "id": "asset", "shell": true } } }),
+            )
+            .is_err()
+        );
+        assert!(mcp_mutation_tool(&json!({
+            "method": "tools/call",
+            "params": { "name": "aerie_update_asset", "arguments": { "id": "asset" } }
+        })));
+        assert!(!mcp_mutation_tool(&json!({
+            "method": "tools/call",
+            "params": { "name": "aerie_search_assets", "arguments": { "query": "red" } }
+        })));
+        assert_eq!(required_scope(&Method::Post, "/mcp"), ApiScope::Read);
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/library/switch"),
+            ApiScope::Admin
+        );
+    }
+
+    #[test]
+    fn catalog_media_and_ai_payload_schemas_are_bounded() {
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/crop",
+                &json!({ "id": "asset", "x": 0, "y": 0, "width": 100, "height": 100 }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/crop",
+                &json!({ "id": "asset", "width": "100" }),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/update",
+                &json!({ "id": "asset", "notes": "", "order": { "folder": 2.5 } }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/update",
+                &json!({ "id": "asset", "order": { "folder": true } }),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/smartFolder/create",
+                &json!({ "name": "Images", "rules": [{ "field": "extension", "op": "equals", "value": "png" }] }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/smartFolder/create",
+                &json!({ "name": "Images", "rules": ["extension=png"] }),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/aiSearch/searchByText",
+                &json!({ "query": "red cube", "limit": 20 }),
+            )
+            .is_ok()
+        );
+        assert!(validate_payload_schema("/api/sync/full", &json!({ "x": 1 })).is_err());
+        assert!(validate_payload_schema("/api/sync/full", &json!({})).is_ok());
     }
 
     #[test]

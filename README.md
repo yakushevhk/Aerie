@@ -93,7 +93,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   'http://127.0.0.1:41595/api/v2/item/get?limit=20'
 ```
 
-Implemented route groups include app/library info/history/switch, item get/query/count/add/update/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. HTTPS URL imports reject credentials, non-HTTPS public URLs, private/internal IP literals and private DNS resolutions; loopback test fixtures require `AERIE_ALLOW_LOCAL_URL_IMPORT=1`. Redirects are bounded and revalidated. The exact API is still evolving toward broader compatibility; per-route schemas are not yet exhaustive.
+Implemented route groups include app/library info/history/switch, item get/query/count/add/update/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. HTTPS URL imports reject credentials, non-HTTPS public URLs, private/internal IP literals and private DNS resolutions; loopback test fixtures require `AERIE_ALLOW_LOCAL_URL_IMPORT=1`. Redirects are bounded and revalidated. The exact API is still evolving toward broader compatibility. Implemented POST routes, including MCP JSON-RPC tool arguments, have bounded top-level payload schemas that reject unsupported fields and wrong types; nested Eagle smart-rule dialects are normalized at the boundary.
 
 ## Plugins
 
@@ -133,7 +133,7 @@ Generated preview caches (video streams, animation frames, grayscale images and 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, exhaustive per-route API schemas, interactive plugin/API mutation approval and deeper sandbox resource confinement, archive-level progress and cancellation, comprehensive localization/accessibility and reducer-level tests around the extracted GPUI modules.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, interactive plugin/API mutation approval and deeper sandbox resource confinement, archive-level progress and cancellation, comprehensive localization/accessibility and reducer-level tests around the extracted GPUI modules.
 
 ## Platforms, dependencies and quality gate
 
