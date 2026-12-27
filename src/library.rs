@@ -22,6 +22,81 @@ use uuid::Uuid;
 use wait_timeout::ChildExt;
 use walkdir::WalkDir;
 
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+pub fn asset_metadata_csv(assets: &[Asset]) -> String {
+    let mut csv = String::from(
+        "id,name,extension,mime,size_bytes,width,height,duration_seconds,rating,tags,folders,notes,url,attribution,license,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,imported_at,modified_at,trashed\n",
+    );
+    for asset in assets {
+        csv.push_str(&format!(
+            "{}\n",
+            [
+                asset.id.clone(),
+                asset.name.clone(),
+                asset.extension.clone(),
+                asset.mime.clone(),
+                asset.size_bytes.to_string(),
+                asset
+                    .width
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset
+                    .height
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset
+                    .duration_seconds
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset.rating.to_string(),
+                asset.tags.join("|"),
+                asset.folders.join("|"),
+                asset.notes.clone(),
+                asset.url.clone(),
+                asset.attribution.clone().unwrap_or_default(),
+                asset.license.clone().unwrap_or_default(),
+                asset.camera.clone().unwrap_or_default(),
+                asset.iso.map(|value| value.to_string()).unwrap_or_default(),
+                asset
+                    .aperture
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset
+                    .focal_length
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset
+                    .shutter_speed
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                asset
+                    .captured_at
+                    .map(|value| value.to_rfc3339())
+                    .unwrap_or_default(),
+                asset.bpm.map(|value| value.to_string()).unwrap_or_default(),
+                asset.imported_at.to_rfc3339(),
+                asset
+                    .modified_at
+                    .map(|value| value.to_rfc3339())
+                    .unwrap_or_default(),
+                asset.trashed.to_string(),
+            ]
+            .iter()
+            .map(|value| csv_field(value))
+            .collect::<Vec<_>>()
+            .join(",")
+        ));
+    }
+    csv
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CatalogValue {
     Null,
@@ -12178,6 +12253,52 @@ Geometry: {
         assert!(!custom_path.exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(source_root);
+    }
+
+    #[test]
+    fn metadata_csv_preserves_license_attribution_and_escapes_values() {
+        let asset = Asset {
+            id: "id".into(),
+            name: "reference, one.jpg".into(),
+            managed_path: Default::default(),
+            thumbnail_path: None,
+            original_path: None,
+            url: "https://example.com".into(),
+            attribution: Some("Example \"Author\"".into()),
+            license: Some("CC-BY-4.0".into()),
+            extension: "jpg".into(),
+            mime: "image/jpeg".into(),
+            size_bytes: 100,
+            duration_seconds: Some(1.5),
+            camera: Some("Canon EOS R5".into()),
+            iso: Some(100.0),
+            aperture: Some(2.8),
+            focal_length: Some(50.0),
+            shutter_speed: Some(0.01),
+            captured_at: None,
+            bpm: Some(120.0),
+            width: Some(800),
+            height: Some(600),
+            rating: 5,
+            notes: "line one\nline two".into(),
+            tags: vec!["print".into()],
+            folders: vec!["Inspiration".into()],
+            order: Default::default(),
+            pinned: Default::default(),
+            palette: vec![],
+            palette_ratios: vec![],
+            sha256: "hash".into(),
+            imported_at: Utc::now(),
+            modified_at: None,
+            trashed: false,
+        };
+        let csv = asset_metadata_csv(&[asset]);
+        let mut lines = csv.lines();
+        let header = lines.next().unwrap();
+        assert!(header.contains("attribution,license,camera"));
+        assert!(csv.contains("\"reference, one.jpg\""));
+        assert!(csv.contains("\"Example \"\"Author\"\"\",CC-BY-4.0"));
+        assert!(csv.contains("\"line one\nline two\""));
     }
 
     #[test]

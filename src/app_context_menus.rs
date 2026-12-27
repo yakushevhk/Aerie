@@ -672,6 +672,12 @@ impl Aerie {
                             cx,
                         ))
                         .child(item(
+                            "context-export-csv",
+                            "Export to CSV",
+                            Rc::new(|this, _, cx| this.export_selected_csv(cx)),
+                            cx,
+                        ))
+                        .child(item(
                             "context-similar",
                             "Find similar",
                             Rc::new(|this, window, cx| this.find_similar_selected(window, cx)),

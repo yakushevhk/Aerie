@@ -1,11 +1,3 @@
-pub(crate) fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
-}
-
 pub(crate) fn parse_hex(color: &str) -> Option<u32> {
     let hex = color.trim_start_matches('#');
     if hex.len() == 6 {
@@ -44,13 +36,12 @@ pub(crate) fn format_size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{csv_escape, format_duration, format_size, parse_hex};
+    use super::{format_duration, format_size, parse_hex};
 
     #[test]
     fn formats_duration_size_csv_and_hex() {
         assert_eq!(format_duration(3723.0), "1:02:03");
         assert_eq!(format_size(1536), "1.5 KB");
-        assert_eq!(csv_escape("a,\"b\"\n"), "\"a,\"\"b\"\"\n\"");
         assert_eq!(parse_hex("#0087ef"), Some(0x0087ef));
         assert_eq!(parse_hex("bad"), None);
     }

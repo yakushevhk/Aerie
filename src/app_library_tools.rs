@@ -1,5 +1,11 @@
 use crate::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectedExportMode {
+    Bundle,
+    CsvOnly,
+}
+
 impl Aerie {
     pub(crate) fn set_library_icon(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
@@ -240,6 +246,14 @@ impl Aerie {
     }
 
     pub(crate) fn export_selected(&mut self, cx: &mut Context<Self>) {
+        self.export_selected_with_mode(cx, SelectedExportMode::Bundle);
+    }
+
+    pub(crate) fn export_selected_csv(&mut self, cx: &mut Context<Self>) {
+        self.export_selected_with_mode(cx, SelectedExportMode::CsvOnly);
+    }
+
+    fn export_selected_with_mode(&mut self, cx: &mut Context<Self>, mode: SelectedExportMode) {
         let assets: Vec<Asset> = self
             .selected_ids()
             .into_iter()
@@ -252,7 +266,13 @@ impl Aerie {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose export folder".into()),
+            prompt: Some(
+                match mode {
+                    SelectedExportMode::Bundle => "Choose export folder",
+                    SelectedExportMode::CsvOnly => "Choose CSV export folder",
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
@@ -260,6 +280,35 @@ impl Aerie {
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(destination) = paths.first() {
+                            let csv = aerie::library::asset_metadata_csv(&assets);
+                            let csv_path = match mode {
+                                SelectedExportMode::Bundle => destination.join("metadata.csv"),
+                                SelectedExportMode::CsvOnly => unique_export_path(
+                                    destination,
+                                    &format!(
+                                        "aerie-export-{}.csv",
+                                        Utc::now().format("%Y%m%d-%H%M%S")
+                                    ),
+                                ),
+                            };
+                            let metadata_written = std::fs::write(&csv_path, csv).is_ok();
+                            if mode == SelectedExportMode::CsvOnly {
+                                app.status = if metadata_written {
+                                    format!(
+                                        "Exported {} assets to CSV · {}",
+                                        assets.len(),
+                                        csv_path
+                                            .file_name()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or("metadata.csv")
+                                    )
+                                } else {
+                                    "CSV export failed".into()
+                                };
+                                cx.notify();
+                                return;
+                            }
+
                             let mut exported = 0;
                             let mut failed = 0;
                             for asset in &assets {
@@ -269,35 +318,6 @@ impl Aerie {
                                     Err(_) => failed += 1,
                                 }
                             }
-                            let mut csv = String::from(
-                                "id,name,extension,mime,size_bytes,width,height,rating,tags,folders,notes,url,imported_at\n",
-                            );
-                            for asset in &assets {
-                                csv.push_str(&format!(
-                                    "{}\n",
-                                    [
-                                        asset.id.clone(),
-                                        asset.name.clone(),
-                                        asset.extension.clone(),
-                                        asset.mime.clone(),
-                                        asset.size_bytes.to_string(),
-                                        asset.width.map(|v| v.to_string()).unwrap_or_default(),
-                                        asset.height.map(|v| v.to_string()).unwrap_or_default(),
-                                        asset.rating.to_string(),
-                                        asset.tags.join("|"),
-                                        asset.folders.join("|"),
-                                        asset.notes.clone(),
-                                        asset.url.clone(),
-                                        asset.imported_at.to_rfc3339(),
-                                    ]
-                                    .iter()
-                                    .map(|value| csv_escape(value))
-                                    .collect::<Vec<_>>()
-                                    .join(",")
-                                ));
-                            }
-                            let metadata_written =
-                                std::fs::write(destination.join("metadata.csv"), csv).is_ok();
                             let pack_written = app.library.as_ref().is_some_and(|library| {
                                 library
                                     .export_eaglepack(
@@ -306,20 +326,33 @@ impl Aerie {
                                     )
                                     .is_ok()
                             });
-                            let eagle_library_written = app.library.as_ref().is_some_and(|library| {
-                                library
-                                    .export_eagle_library(
-                                        &assets,
-                                        &destination.join("eagle-library"),
-                                    )
-                                    .is_ok()
-                            });
+                            let eagle_library_written =
+                                app.library.as_ref().is_some_and(|library| {
+                                    library
+                                        .export_eagle_library(
+                                            &assets,
+                                            &destination.join("eagle-library"),
+                                        )
+                                        .is_ok()
+                                });
                             app.status = if failed == 0 {
                                 format!(
                                     "Exported {exported} assets{}{}{}",
-                                    if metadata_written { " + metadata.csv" } else { "" },
-                                    if pack_written { " + selection.eaglepack" } else { "" },
-                                    if eagle_library_written { " + eagle-library" } else { "" }
+                                    if metadata_written {
+                                        " + metadata.csv"
+                                    } else {
+                                        ""
+                                    },
+                                    if pack_written {
+                                        " + selection.eaglepack"
+                                    } else {
+                                        ""
+                                    },
+                                    if eagle_library_written {
+                                        " + eagle-library"
+                                    } else {
+                                        ""
+                                    }
                                 )
                             } else {
                                 format!("Exported {exported} assets · {failed} failed")

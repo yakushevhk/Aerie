@@ -22,7 +22,7 @@ mod system_dependencies;
 mod theme;
 mod ui_helpers;
 
-use formatting::{csv_escape, format_duration, format_size, parse_hex};
+use formatting::{format_duration, format_size, parse_hex};
 use i18n::{interface_language, language_from_name, set_interface_language, system_language, tr};
 use operation_history::{
     CatalogAssetSnapshot, CatalogOperationSnapshot, OperationHistoryEntry, StoredOperationHistory,
