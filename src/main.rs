@@ -7,7 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, RwLock};
@@ -30,7 +32,28 @@ actions!(
         TrashSelection,
         SelectAllAssets,
         FocusSearch,
-        PasteImport
+        PasteImport,
+        ToggleFilterPanel,
+        ResetFilterPanel,
+        CopyTagsShortcut,
+        PasteTagsShortcut,
+        LayoutGridMode,
+        LayoutJustifiedMode,
+        LayoutWaterfallMode,
+        LayoutListMode,
+        ViewAllMode,
+        ViewUnfiledMode,
+        ViewUntaggedMode,
+        ViewRecentMode,
+        ViewRandomMode,
+        ViewTrashMode,
+        ZoomInShortcut,
+        ZoomOutShortcut,
+        ZoomActualSize,
+        OpenSelectedAsset,
+        ToggleSidebarPanel,
+        ToggleInspectorPanel,
+        ToggleAllPanels
     ]
 );
 
@@ -334,6 +357,9 @@ struct Aerie {
     bpm_filter: String,
     camera_filter: String,
     preview_open: bool,
+    random_seed: u64,
+    show_sidebar: bool,
+    show_inspector: bool,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -503,6 +529,9 @@ impl Aerie {
             bpm_filter: String::new(),
             camera_filter: String::new(),
             preview_open: false,
+            random_seed: Utc::now().timestamp() as u64,
+            show_sidebar: true,
+            show_inspector: true,
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -590,6 +619,15 @@ impl Aerie {
                     .unwrap_or(std::cmp::Ordering::Equal)
             }),
         }
+        if self.selection == SidebarSelection::Random {
+            let seed = self.random_seed;
+            assets.sort_by_key(|asset| {
+                let mut hasher = DefaultHasher::new();
+                seed.hash(&mut hasher);
+                asset.id.hash(&mut hasher);
+                hasher.finish()
+            });
+        }
         assets
     }
 
@@ -616,6 +654,7 @@ impl Aerie {
             SidebarSelection::Recent => {
                 !asset.trashed && asset.imported_at > Utc::now() - Duration::days(7)
             }
+            SidebarSelection::Random => !asset.trashed,
             SidebarSelection::FiveStars => !asset.trashed && asset.rating == 5,
             SidebarSelection::Duplicates => {
                 !asset.trashed && duplicate_hashes.contains(&asset.sha256)
@@ -972,6 +1011,176 @@ impl Aerie {
             .ok();
         })
         .detach();
+    }
+
+    fn on_toggle_filter_panel(
+        &mut self,
+        _: &ToggleFilterPanel,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filter_panel_open = !self.filter_panel_open;
+        cx.notify();
+    }
+
+    fn on_reset_filter_panel(
+        &mut self,
+        _: &ResetFilterPanel,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filter_panel_open = false;
+        self.shape_filter = ShapeFilter::Any;
+        self.duration_filter.clear();
+        self.size_filter.clear();
+        self.bpm_filter.clear();
+        self.camera_filter.clear();
+        self.selected_color = None;
+        self.minimum_rating = 0;
+        self.kind_filter = KindFilter::All;
+        cx.notify();
+    }
+
+    fn on_copy_tags_shortcut(
+        &mut self,
+        _: &CopyTagsShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_tags(cx);
+    }
+
+    fn on_paste_tags_shortcut(
+        &mut self,
+        _: &PasteTagsShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.paste_tags(cx);
+    }
+
+    fn on_layout_grid(&mut self, _: &LayoutGridMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.layout_mode = LayoutMode::Grid;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_layout_justified(
+        &mut self,
+        _: &LayoutJustifiedMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout_mode = LayoutMode::Justified;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_layout_waterfall(
+        &mut self,
+        _: &LayoutWaterfallMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout_mode = LayoutMode::Waterfall;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_layout_list(&mut self, _: &LayoutListMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.layout_mode = LayoutMode::List;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_view_all(&mut self, _: &ViewAllMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::All;
+        cx.notify();
+    }
+
+    fn on_view_unfiled(&mut self, _: &ViewUnfiledMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::Unfiled;
+        cx.notify();
+    }
+
+    fn on_view_untagged(&mut self, _: &ViewUntaggedMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::Untagged;
+        cx.notify();
+    }
+
+    fn on_view_recent(&mut self, _: &ViewRecentMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::Recent;
+        cx.notify();
+    }
+
+    fn on_view_random(&mut self, _: &ViewRandomMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::Random;
+        self.random_seed = self
+            .random_seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1);
+        cx.notify();
+    }
+
+    fn on_view_trash(&mut self, _: &ViewTrashMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::Trash;
+        cx.notify();
+    }
+
+    fn on_zoom_in(&mut self, _: &ZoomInShortcut, _: &mut Window, cx: &mut Context<Self>) {
+        self.card_width = (self.card_width + 24.0).min(320.0);
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_zoom_out(&mut self, _: &ZoomOutShortcut, _: &mut Window, cx: &mut Context<Self>) {
+        self.card_width = (self.card_width - 24.0).max(112.0);
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_zoom_actual(&mut self, _: &ZoomActualSize, _: &mut Window, cx: &mut Context<Self>) {
+        self.card_width = 176.0;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(asset) = self.selected() {
+            cx.open_with_system(&asset.managed_path);
+        }
+    }
+
+    fn on_toggle_sidebar_panel(
+        &mut self,
+        _: &ToggleSidebarPanel,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_sidebar = !self.show_sidebar;
+        cx.notify();
+    }
+
+    fn on_toggle_inspector_panel(
+        &mut self,
+        _: &ToggleInspectorPanel,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_inspector = !self.show_inspector;
+        cx.notify();
+    }
+
+    fn on_toggle_all_panels(
+        &mut self,
+        _: &ToggleAllPanels,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let show = !(self.show_sidebar || self.show_inspector);
+        self.show_sidebar = show;
+        self.show_inspector = show;
+        cx.notify();
     }
 
     fn on_paste_import(&mut self, _: &PasteImport, _: &mut Window, cx: &mut Context<Self>) {
@@ -2642,6 +2851,13 @@ impl Aerie {
                         SidebarSelection::Untagged,
                         cx,
                     ))
+                    .child(self.nav_row(
+                        "nav-random",
+                        "Random",
+                        total,
+                        SidebarSelection::Random,
+                        cx,
+                    ))
                     .child(self.nav_row("nav-trash", "Trash", trash, SidebarSelection::Trash, cx))
                     .child(
                         Button::new("switch-library")
@@ -3397,18 +3613,30 @@ impl Aerie {
                     .children(self.load_more_button(hidden_count, cx))
                     .into_any_element()
             }
-            LayoutMode::List => scroll
-                .child(
-                    v_flex().gap_2().children(
-                        visible_assets
-                            .iter()
-                            .cloned()
-                            .enumerate()
-                            .map(|(index, asset)| self.asset_list_row(asset, index, cx)),
-                    ),
-                )
-                .children(self.load_more_button(hidden_count, cx))
-                .into_any_element(),
+            LayoutMode::List => {
+                let list_assets = assets.to_vec();
+                div()
+                    .size_full()
+                    .p_2()
+                    .child(
+                        uniform_list(
+                            "asset-list-rows",
+                            list_assets.len(),
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|index| {
+                                        list_assets
+                                            .get(index)
+                                            .cloned()
+                                            .map(|asset| this.asset_list_row(asset, index, cx))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
         }
     }
 
@@ -4077,6 +4305,27 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(Self::on_focus_search))
             .on_action(cx.listener(Self::on_paste_import))
+            .on_action(cx.listener(Self::on_toggle_filter_panel))
+            .on_action(cx.listener(Self::on_reset_filter_panel))
+            .on_action(cx.listener(Self::on_copy_tags_shortcut))
+            .on_action(cx.listener(Self::on_paste_tags_shortcut))
+            .on_action(cx.listener(Self::on_layout_grid))
+            .on_action(cx.listener(Self::on_layout_justified))
+            .on_action(cx.listener(Self::on_layout_waterfall))
+            .on_action(cx.listener(Self::on_layout_list))
+            .on_action(cx.listener(Self::on_view_all))
+            .on_action(cx.listener(Self::on_view_unfiled))
+            .on_action(cx.listener(Self::on_view_untagged))
+            .on_action(cx.listener(Self::on_view_recent))
+            .on_action(cx.listener(Self::on_view_random))
+            .on_action(cx.listener(Self::on_view_trash))
+            .on_action(cx.listener(Self::on_zoom_in))
+            .on_action(cx.listener(Self::on_zoom_out))
+            .on_action(cx.listener(Self::on_zoom_actual))
+            .on_action(cx.listener(Self::on_open_selected))
+            .on_action(cx.listener(Self::on_toggle_sidebar_panel))
+            .on_action(cx.listener(Self::on_toggle_inspector_panel))
+            .on_action(cx.listener(Self::on_toggle_all_panels))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.import_paths(paths.paths().to_vec(), cx);
             }))
@@ -4085,41 +4334,52 @@ impl Render for Aerie {
             .bg(rgb(0xf1f2f4))
             .text_color(rgb(0x22252b))
             .child(
-                h_flex().size_full().child(sidebar).child(
-                    v_flex().flex_1().min_w_0().h_full().child(toolbar).child(
-                        h_flex()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .child(
-                                        h_flex()
-                                            .h(px(34.0))
-                                            .px_5()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(0x777d89))
-                                                    .child(format!("{count} assets")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(0x777d89))
-                                                    .child(self.status.clone()),
-                                            ),
-                                    )
-                                    .children(duplicate_bar)
-                                    .child(div().flex_1().min_h(px(0.0)).child(grid)),
-                            )
-                            .child(inspector),
+                h_flex()
+                    .size_full()
+                    .children(if self.show_sidebar {
+                        vec![sidebar]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(
+                        v_flex().flex_1().min_w_0().h_full().child(toolbar).child(
+                            h_flex()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .child(
+                                            h_flex()
+                                                .h(px(34.0))
+                                                .px_5()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(0x777d89))
+                                                        .child(format!("{count} assets")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(0x777d89))
+                                                        .child(self.status.clone()),
+                                                ),
+                                        )
+                                        .children(duplicate_bar)
+                                        .child(div().flex_1().min_h(px(0.0)).child(grid)),
+                                )
+                                .children(if self.show_inspector {
+                                    vec![inspector]
+                                } else {
+                                    Vec::new()
+                                }),
+                        ),
                     ),
-                ),
             )
             .children(self.preview_overlay(cx))
     }
@@ -4140,6 +4400,27 @@ fn main() {
                 KeyBinding::new("ctrl-a", SelectAllAssets, None),
                 KeyBinding::new("ctrl-f", FocusSearch, None),
                 KeyBinding::new("ctrl-v", PasteImport, None),
+                KeyBinding::new("ctrl-shift-f", ToggleFilterPanel, None),
+                KeyBinding::new("ctrl-shift-alt-f", ResetFilterPanel, None),
+                KeyBinding::new("ctrl-shift-c", CopyTagsShortcut, None),
+                KeyBinding::new("ctrl-shift-v", PasteTagsShortcut, None),
+                KeyBinding::new("alt-1", LayoutGridMode, None),
+                KeyBinding::new("alt-2", LayoutJustifiedMode, None),
+                KeyBinding::new("alt-3", LayoutWaterfallMode, None),
+                KeyBinding::new("alt-4", LayoutListMode, None),
+                KeyBinding::new("ctrl-1", ViewAllMode, None),
+                KeyBinding::new("ctrl-2", ViewUnfiledMode, None),
+                KeyBinding::new("ctrl-3", ViewUntaggedMode, None),
+                KeyBinding::new("ctrl-4", ViewRecentMode, None),
+                KeyBinding::new("ctrl-5", ViewRandomMode, None),
+                KeyBinding::new("ctrl-7", ViewTrashMode, None),
+                KeyBinding::new("ctrl-=", ZoomInShortcut, None),
+                KeyBinding::new("ctrl--", ZoomOutShortcut, None),
+                KeyBinding::new("ctrl-0", ZoomActualSize, None),
+                KeyBinding::new("shift-enter", OpenSelectedAsset, None),
+                KeyBinding::new("ctrl-alt-1", ToggleSidebarPanel, None),
+                KeyBinding::new("ctrl-alt-2", ToggleInspectorPanel, None),
+                KeyBinding::new("ctrl-alt-3", ToggleAllPanels, None),
             ]);
             let bounds = Bounds::centered(None, size(px(1440.0), px(920.0)), cx);
             gpui_kit::open_window(

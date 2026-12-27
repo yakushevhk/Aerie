@@ -149,6 +149,7 @@ pub enum SidebarSelection {
     Untagged,
     Trash,
     Recent,
+    Random,
     FiveStars,
     Duplicates,
     SmartFolder(String),
