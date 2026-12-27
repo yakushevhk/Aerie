@@ -3661,12 +3661,13 @@ impl Aerie {
         if text.is_empty() {
             return;
         }
+        let playback_position = self.playback_position_seconds(&asset);
         if let Some(library) = self.library.as_mut() {
             let result = if let Some(comment_id) = self.editing_comment.clone() {
                 library.update_comment(&comment_id, &text).map(|_| ())
             } else {
                 library.add_comment(&asset.id, &text).and_then(|comment| {
-                    if let Some(position) = self.playback_position_seconds(&asset) {
+                    if let Some(position) = playback_position {
                         let mut timed = comment;
                         timed.duration = Some(position);
                         library.save_comment(&timed)?;
