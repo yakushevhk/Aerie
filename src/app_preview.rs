@@ -929,7 +929,7 @@ impl Aerie {
                                         Button::new("preview-video-back")
                                             .ghost()
                                             .xsmall()
-                                            .label("-5s")
+                                            .label(tr("-5s"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.seek_video(-5.0, cx)
                                             })),
@@ -951,7 +951,7 @@ impl Aerie {
                                         Button::new("preview-video-forward")
                                             .ghost()
                                             .xsmall()
-                                            .label("+5s")
+                                            .label(tr("+5s"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.seek_video(5.0, cx)
                                             })),
@@ -985,7 +985,7 @@ impl Aerie {
                                         Button::new("preview-video-volume-down")
                                             .ghost()
                                             .xsmall()
-                                            .label("Vol-")
+                                            .label(tr("Vol-"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.adjust_audio_volume(-0.1, cx)
                                             })),
@@ -994,7 +994,7 @@ impl Aerie {
                                         Button::new("preview-video-volume-up")
                                             .ghost()
                                             .xsmall()
-                                            .label("Vol+")
+                                            .label(tr("Vol+"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.adjust_audio_volume(0.1, cx)
                                             })),
@@ -1121,7 +1121,7 @@ impl Aerie {
                                     Button::new("preview-audio-back")
                                         .ghost()
                                         .xsmall()
-                                        .label("-5s")
+                                        .label(tr("-5s"))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.seek_audio(-5.0, cx)),
                                         ),
@@ -1150,7 +1150,7 @@ impl Aerie {
                                     Button::new("preview-audio-forward")
                                         .ghost()
                                         .xsmall()
-                                        .label("+5s")
+                                        .label(tr("+5s"))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.seek_audio(5.0, cx)),
                                         ),
@@ -1168,7 +1168,7 @@ impl Aerie {
                                     Button::new("preview-audio-volume-down")
                                         .ghost()
                                         .xsmall()
-                                        .label("Vol-")
+                                        .label(tr("Vol-"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.adjust_audio_volume(-0.1, cx)
                                         })),
@@ -1177,7 +1177,7 @@ impl Aerie {
                                     Button::new("preview-audio-volume-up")
                                         .ghost()
                                         .xsmall()
-                                        .label("Vol+")
+                                        .label(tr("Vol+"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.adjust_audio_volume(0.1, cx)
                                         })),
@@ -1236,7 +1236,7 @@ impl Aerie {
                                     Button::new("preview-pdf-previous")
                                         .ghost()
                                         .xsmall()
-                                        .label("Prev")
+                                        .label(tr("Prev"))
                                         .disabled(page <= 1)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.adjust_pdf_page(-1, cx)
@@ -1252,7 +1252,7 @@ impl Aerie {
                                     Button::new("preview-pdf-next")
                                         .ghost()
                                         .xsmall()
-                                        .label("Next")
+                                        .label(tr("Next"))
                                         .disabled(page >= page_count)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.adjust_pdf_page(1, cx)
@@ -1291,7 +1291,9 @@ impl Aerie {
                     div()
                         .text_sm()
                         .text_color(rgb(th(0x777d88, 0x9aa1ad)))
-                        .child("Quick preview for this file type is not implemented yet."),
+                        .child(tr(
+                            "Quick preview for this file type is not implemented yet.",
+                        )),
                 )
                 .into_any_element()
         };
@@ -1426,7 +1428,7 @@ impl Aerie {
                                         Button::new("preview-zoom-out")
                                             .outline()
                                             .xsmall()
-                                            .label("-")
+                                            .label(tr("-"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.adjust_preview_zoom(0.8, window, cx)
                                             })),
@@ -1448,7 +1450,7 @@ impl Aerie {
                                         Button::new("preview-zoom-in")
                                             .outline()
                                             .xsmall()
-                                            .label("+")
+                                            .label(tr("+"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.adjust_preview_zoom(1.25, window, cx)
                                             })),
@@ -1457,7 +1459,7 @@ impl Aerie {
                                         Button::new("preview-zoom-actual")
                                             .outline()
                                             .xsmall()
-                                            .label("1:1")
+                                            .label(tr("1:1"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.set_preview_actual_size(window, cx)
                                             })),
@@ -1466,7 +1468,7 @@ impl Aerie {
                                         Button::new("preview-zoom-fit")
                                             .outline()
                                             .xsmall()
-                                            .label("Fit")
+                                            .label(tr("Fit"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.set_preview_zoom(1.0, window, cx, false)
                                             })),

@@ -14,7 +14,7 @@ impl Aerie {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(th(0x858b96, 0xa3a9b4)))
-                    .child("RECENT SEARCHES")
+                    .child(tr("RECENT SEARCHES"))
                     .into_any_element(),
             ];
             rows.extend(
@@ -51,7 +51,7 @@ impl Aerie {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(th(0x9aa1ac, 0xb0b6c1)))
-                                    .child("Enter"),
+                                    .child(tr("Enter")),
                             )
                             .into_any_element()
                     })
@@ -331,13 +331,13 @@ impl Aerie {
                                     div()
                                         .text_lg()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Keyboard shortcuts"),
+                                        .child(tr("Keyboard shortcuts")),
                                 )
                                 .child(
                                     Button::new("close-shortcuts")
                                         .ghost()
                                         .xsmall()
-                                        .label("Close")
+                                        .label(tr("Close"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.shortcut_editor_open = false;
                                             cx.notify();
@@ -348,7 +348,7 @@ impl Aerie {
                             div()
                                 .text_xs()
                                 .text_color(rgb(th(0x626873, 0xa0a7b2)))
-                                .child("Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json."),
+                                .child(tr("Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json.")),
                         )
                         .child(
                             v_flex()
@@ -379,7 +379,7 @@ impl Aerie {
                                             Button::new("save-shortcut")
                                                 .primary()
                                                 .xsmall()
-                                                .label("Save shortcut")
+                                                .label(tr("Save shortcut"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.save_selected_shortcut(false, window, cx)
                                                 })),
@@ -388,7 +388,7 @@ impl Aerie {
                                             Button::new("clear-shortcut-input")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Clear input")
+                                                .label(tr("Clear input"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.shortcut_input.update(cx, |input, cx| {
                                                         input.set_value("", window, cx)
@@ -400,7 +400,7 @@ impl Aerie {
                                             Button::new("reset-shortcut")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Reset default")
+                                                .label(tr("Reset default"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.save_selected_shortcut(true, window, cx)
                                                 })),
@@ -546,7 +546,7 @@ impl Aerie {
                             div()
                                 .text_xs()
                                 .text_color(rgb(th(0x6c737f, 0x9aa1ad)))
-                                .child("Missing dependencies disable only the matching preview or plugin capability; the library remains usable offline."),
+                                .child(tr("Missing dependencies disable only the matching preview or plugin capability; the library remains usable offline.")),
                         )
                         .children(rows)
                         .child(
@@ -648,7 +648,7 @@ impl Aerie {
                                         Button::new("password-change")
                                             .outline()
                                             .xsmall()
-                                            .label("Change")
+                                            .label(tr("Change"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.change_folder_password(cx)
                                             }))
@@ -656,7 +656,7 @@ impl Aerie {
                                         Button::new("password-reset")
                                             .outline()
                                             .xsmall()
-                                            .label("Remove lock")
+                                            .label(tr("Remove lock"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.reset_folder_password(cx)
                                             }))
@@ -669,7 +669,7 @@ impl Aerie {
                                     Button::new("password-cancel")
                                         .ghost()
                                         .xsmall()
-                                        .label("Cancel")
+                                        .label(tr("Cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.password_folder = None;
                                             this.password_status.clear();

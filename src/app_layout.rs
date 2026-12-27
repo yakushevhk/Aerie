@@ -187,13 +187,13 @@ impl Aerie {
                                     .text_xl()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(th(0x191b20, 0xe8eaf0)))
-                                    .child("Aerie"),
+                                    .child(tr("Aerie")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(th(0x828792, 0x9aa1ad)))
-                                    .child("Reference library"),
+                                    .child(tr("Reference library")),
                             ),
                     ),
             )
@@ -418,7 +418,7 @@ impl Aerie {
                                 Button::new("toggle-quick-access")
                                     .ghost()
                                     .xsmall()
-                                    .label("Toggle quick access")
+                                    .label(tr("Toggle quick access"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_quick_access_selection(cx)
                                     }))
@@ -491,7 +491,7 @@ impl Aerie {
                                 Button::new("edit-smart-folder")
                                     .ghost()
                                     .xsmall()
-                                    .label("Edit selected smart folder")
+                                    .label(tr("Edit selected smart folder"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.edit_selected_smart_folder(window, cx)
                                     }))
@@ -499,7 +499,7 @@ impl Aerie {
                                 Button::new("delete-smart-folder")
                                     .danger()
                                     .xsmall()
-                                    .label("Delete smart folder")
+                                    .label(tr("Delete smart folder"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.delete_selected_smart_folder(cx)
                                     }))
@@ -548,7 +548,7 @@ impl Aerie {
                                     Button::new("add-smart-condition")
                                         .ghost()
                                         .xsmall()
-                                        .label("Add condition group")
+                                        .label(tr("Add condition group"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.add_smart_condition(window, cx)
                                         })),
@@ -597,7 +597,7 @@ impl Aerie {
                             Button::new("protect-folder")
                                 .ghost()
                                 .xsmall()
-                                .label("Protect / unlock selected folder")
+                                .label(tr("Protect / unlock selected folder"))
                                 .on_click(cx.listener({
                                     let folder = folder.clone();
                                     move |this, _, _, cx| {
@@ -610,7 +610,7 @@ impl Aerie {
                             Button::new("move-folder-up")
                                 .ghost()
                                 .xsmall()
-                                .label("Move up")
+                                .label(tr("Move up"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.move_selected_folder(-1, cx)),
                                 )
@@ -618,7 +618,7 @@ impl Aerie {
                             Button::new("move-folder-down")
                                 .ghost()
                                 .xsmall()
-                                .label("Move down")
+                                .label(tr("Move down"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.move_selected_folder(1, cx)),
                                 )
@@ -626,7 +626,7 @@ impl Aerie {
                             Button::new("rename-selected-folder")
                                 .ghost()
                                 .xsmall()
-                                .label("Rename from input")
+                                .label(tr("Rename from input"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.rename_selected_folder(window, cx)
                                 }))
@@ -634,7 +634,7 @@ impl Aerie {
                             Button::new("merge-selected-folder")
                                 .ghost()
                                 .xsmall()
-                                .label("Merge into input")
+                                .label(tr("Merge into input"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.merge_selected_folder(window, cx)
                                 }))
@@ -642,7 +642,7 @@ impl Aerie {
                             Button::new("delete-selected-folder")
                                 .danger()
                                 .xsmall()
-                                .label("Delete folder")
+                                .label(tr("Delete folder"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.delete_selected_folder(cx)),
                                 )
@@ -718,7 +718,7 @@ impl Aerie {
                                     Button::new("move-tag-group-up")
                                         .ghost()
                                         .xsmall()
-                                        .label("Up")
+                                        .label(tr("Up"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_selected_tag_group(-1, cx)
                                         }))
@@ -726,7 +726,7 @@ impl Aerie {
                                     Button::new("move-tag-group-down")
                                         .ghost()
                                         .xsmall()
-                                        .label("Down")
+                                        .label(tr("Down"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_selected_tag_group(1, cx)
                                         }))
@@ -734,7 +734,7 @@ impl Aerie {
                                     Button::new("remove-tag-group")
                                         .ghost()
                                         .xsmall()
-                                        .label("Remove group")
+                                        .label(tr("Remove group"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.remove_selected_tag_group(cx)
                                         }))
@@ -748,7 +748,7 @@ impl Aerie {
                                     Button::new("move-tag-up")
                                         .ghost()
                                         .xsmall()
-                                        .label("Up")
+                                        .label(tr("Up"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_selected_tag(-1, cx)
                                         }))
@@ -756,7 +756,7 @@ impl Aerie {
                                     Button::new("move-tag-down")
                                         .ghost()
                                         .xsmall()
-                                        .label("Down")
+                                        .label(tr("Down"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_selected_tag(1, cx)
                                         }))
@@ -764,7 +764,7 @@ impl Aerie {
                                     Button::new("rename-selected-tag")
                                         .ghost()
                                         .xsmall()
-                                        .label("Rename")
+                                        .label(tr("Rename"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.rename_selected_tag(window, cx)
                                         }))
@@ -772,7 +772,7 @@ impl Aerie {
                                     Button::new("merge-selected-tag")
                                         .ghost()
                                         .xsmall()
-                                        .label("Merge into input")
+                                        .label(tr("Merge into input"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.merge_selected_tag(window, cx)
                                         }))
@@ -780,7 +780,7 @@ impl Aerie {
                                     Button::new("toggle-tag-star")
                                         .ghost()
                                         .xsmall()
-                                        .label("Star / unstar")
+                                        .label(tr("Star / unstar"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_selected_tag_star(cx)
                                         }))
@@ -788,7 +788,7 @@ impl Aerie {
                                     Button::new("delete-selected-tag")
                                         .danger()
                                         .xsmall()
-                                        .label("Delete tag")
+                                        .label(tr("Delete tag"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.delete_selected_tag(cx)
                                         }))
@@ -807,7 +807,7 @@ impl Aerie {
                                     Button::new("create-tag-group")
                                         .outline()
                                         .xsmall()
-                                        .label("Save tag group")
+                                        .label(tr("Save tag group"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.create_tag_group(window, cx)
                                         })),
@@ -1258,7 +1258,7 @@ impl Aerie {
                         div()
                             .text_xs()
                             .text_color(rgb(th(0x777d89, 0x9aa1ad)))
-                            .child("Palette"),
+                            .child(tr("Palette")),
                     )
                     .children(if self.url_import_open {
                         vec![
@@ -1269,7 +1269,7 @@ impl Aerie {
                             Button::new("import-url")
                                 .secondary()
                                 .xsmall()
-                                .label("Add URL")
+                                .label(tr("Add URL"))
                                 .on_click(cx.listener(|this, _, _, cx| this.import_url(cx)))
                                 .into_any_element(),
                         ]
@@ -1378,20 +1378,24 @@ impl Aerie {
                         Button::new("zoom-out")
                             .ghost()
                             .xsmall()
-                            .label("−")
+                            .label(tr("−"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.card_width = (this.card_width - 24.0).max(112.0);
                                 this.save_preferences();
                                 cx.notify();
                             })),
                     )
-                    .child(Button::new("zoom-in").ghost().xsmall().label("+").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.card_width = (this.card_width + 24.0).min(320.0);
-                            this.save_preferences();
-                            cx.notify();
-                        }),
-                    ))
+                    .child(
+                        Button::new("zoom-in")
+                            .ghost()
+                            .xsmall()
+                            .label(tr("+"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.card_width = (this.card_width + 24.0).min(320.0);
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         Button::new("clear-color")
                             .ghost()
@@ -1872,8 +1876,8 @@ impl Aerie {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x2b2e35)).child("Build your reference library"))
-                .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child("Import images, videos, fonts and design files. Aerie copies them into an open library you control."))
+                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x2b2e35)).child(tr("Build your reference library")))
+                .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child(tr("Import images, videos, fonts and design files. Aerie copies them into an open library you control.")))
                 .child(
                     Button::new("empty-import")
                         .primary()
@@ -2347,7 +2351,7 @@ impl Aerie {
                         Button::new("rename-assets")
                             .secondary()
                             .xsmall()
-                            .label("Apply rename")
+                            .label(tr("Apply rename"))
                             .on_click(cx.listener(|this, _, _, cx| this.rename_selected(cx))),
                     ),
             )
@@ -2423,21 +2427,21 @@ impl Aerie {
                                 Button::new("copy-tags")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy")
+                                    .label(tr("Copy"))
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_tags(cx))),
                             )
                             .child(
                                 Button::new("paste-tags")
                                     .ghost()
                                     .xsmall()
-                                    .label("Paste")
+                                    .label(tr("Paste"))
                                     .on_click(cx.listener(|this, _, _, cx| this.paste_tags(cx))),
                             )
                             .child(
                                 Button::new("clear-tags")
                                     .ghost()
                                     .xsmall()
-                                    .label("Clear")
+                                    .label(tr("Clear"))
                                     .on_click(cx.listener(|this, _, _, cx| this.clear_tags(cx))),
                             ),
                     ),
@@ -2491,7 +2495,7 @@ impl Aerie {
                                 Button::new("move-folder")
                                     .outline()
                                     .xsmall()
-                                    .label("Move")
+                                    .label(tr("Move"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.move_to_folder(cx)),
                                     ),
@@ -2500,21 +2504,21 @@ impl Aerie {
                                 Button::new("copy-folders")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy")
+                                    .label(tr("Copy"))
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_folders(cx))),
                             )
                             .child(
                                 Button::new("paste-folders")
                                     .ghost()
                                     .xsmall()
-                                    .label("Paste")
+                                    .label(tr("Paste"))
                                     .on_click(cx.listener(|this, _, _, cx| this.paste_folders(cx))),
                             )
                             .child(
                                 Button::new("clear-folders")
                                     .ghost()
                                     .xsmall()
-                                    .label("Clear")
+                                    .label(tr("Clear"))
                                     .on_click(cx.listener(|this, _, _, cx| this.clear_folders(cx))),
                             )
                             .children(if matches!(self.selection, SidebarSelection::Folder(_)) {
@@ -2522,7 +2526,7 @@ impl Aerie {
                                     Button::new("set-folder-cover")
                                         .ghost()
                                         .xsmall()
-                                        .label("Set cover")
+                                        .label(tr("Set cover"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.set_selected_folder_cover(cx)
                                         }))
@@ -2552,7 +2556,7 @@ impl Aerie {
                         Button::new("save-note")
                             .secondary()
                             .xsmall()
-                            .label("Save note")
+                            .label(tr("Save note"))
                             .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
                     ),
             )
@@ -2565,7 +2569,7 @@ impl Aerie {
                             div()
                                 .text_xs()
                                 .text_color(rgb(th(0x9297a1, 0xa6adb8)))
-                                .child("No comments yet")
+                                .child(tr("No comments yet"))
                                 .into_any_element(),
                         ]
                     } else {
@@ -2627,7 +2631,7 @@ impl Aerie {
                                                         )))
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("Edit")
+                                                        .label(tr("Edit"))
                                                         .on_click(cx.listener({
                                                             let id = comment.id.clone();
                                                             let text = comment.text.clone();
@@ -2648,7 +2652,7 @@ impl Aerie {
                                                         )))
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("Delete")
+                                                        .label(tr("Delete"))
                                                         .on_click(cx.listener({
                                                             let id = comment.id.clone();
                                                             move |this, _, _, cx| {
@@ -2750,14 +2754,14 @@ impl Aerie {
                         Button::new("export-file")
                             .outline()
                             .xsmall()
-                            .label("Export")
+                            .label(tr("Export"))
                             .on_click(cx.listener(|this, _, _, cx| this.export_selected(cx))),
                     )
                     .child(
                         Button::new("open-file")
                             .outline()
                             .xsmall()
-                            .label("Open")
+                            .label(tr("Open"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 open_asset_externally(&open_asset, cx);
                             })),
@@ -2768,7 +2772,7 @@ impl Aerie {
                         Button::new("plugin-preview-page")
                             .outline()
                             .xsmall()
-                            .label("Plugin view")
+                            .label(tr("Plugin view"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 let Some(port) = api_port else {
                                     return;
@@ -2888,7 +2892,7 @@ impl Aerie {
                                 Button::new("seek-back")
                                     .ghost()
                                     .xsmall()
-                                    .label("-10s")
+                                    .label(tr("-10s"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.seek_audio(-10.0, cx)),
                                     )
@@ -2896,7 +2900,7 @@ impl Aerie {
                                 Button::new("seek-forward")
                                     .ghost()
                                     .xsmall()
-                                    .label("+10s")
+                                    .label(tr("+10s"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.seek_audio(10.0, cx)),
                                     )
@@ -2904,7 +2908,7 @@ impl Aerie {
                                 Button::new("volume-down")
                                     .ghost()
                                     .xsmall()
-                                    .label("Vol-")
+                                    .label(tr("Vol-"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.adjust_audio_volume(-0.1, cx)
                                     }))
@@ -2912,7 +2916,7 @@ impl Aerie {
                                 Button::new("volume-up")
                                     .ghost()
                                     .xsmall()
-                                    .label("Vol+")
+                                    .label(tr("Vol+"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.adjust_audio_volume(0.1, cx)
                                     }))
@@ -3001,7 +3005,7 @@ impl Aerie {
                                 Button::new("video-seek-back")
                                     .ghost()
                                     .xsmall()
-                                    .label("-5s")
+                                    .label(tr("-5s"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.seek_video(-5.0, cx)),
                                     )
@@ -3009,7 +3013,7 @@ impl Aerie {
                                 Button::new("video-seek-forward")
                                     .ghost()
                                     .xsmall()
-                                    .label("+5s")
+                                    .label(tr("+5s"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.seek_video(5.0, cx)),
                                     )
@@ -3038,7 +3042,7 @@ impl Aerie {
                             Button::new("convert-webp")
                                 .outline()
                                 .xsmall()
-                                .label("WebP")
+                                .label(tr("WebP"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.convert_selected_images(cx)),
                                 )
@@ -3046,7 +3050,7 @@ impl Aerie {
                             Button::new("rotate-left")
                                 .ghost()
                                 .xsmall()
-                                .label("Rotate left")
+                                .label(tr("Rotate left"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.transform_selected_images("rotate270", cx)
                                 }))
@@ -3054,7 +3058,7 @@ impl Aerie {
                             Button::new("rotate-right")
                                 .ghost()
                                 .xsmall()
-                                .label("Rotate right")
+                                .label(tr("Rotate right"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.transform_selected_images("rotate90", cx)
                                 }))
@@ -3062,7 +3066,7 @@ impl Aerie {
                             Button::new("flip-horizontal")
                                 .ghost()
                                 .xsmall()
-                                .label("Flip H")
+                                .label(tr("Flip H"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.transform_selected_images("flip-horizontal", cx)
                                 }))
@@ -3070,7 +3074,7 @@ impl Aerie {
                             Button::new("crop-square")
                                 .ghost()
                                 .xsmall()
-                                .label("Crop 1:1")
+                                .label(tr("Crop 1:1"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.crop_selected_images_center(1, 1, cx)
                                 }))
@@ -3078,7 +3082,7 @@ impl Aerie {
                             Button::new("crop-wide")
                                 .ghost()
                                 .xsmall()
-                                .label("Crop 16:9")
+                                .label(tr("Crop 16:9"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.crop_selected_images_center(16, 9, cx)
                                 }))
@@ -3086,7 +3090,7 @@ impl Aerie {
                             Button::new("undo-image-edit")
                                 .ghost()
                                 .xsmall()
-                                .label("Undo edit")
+                                .label(tr("Undo edit"))
                                 .disabled(!can_undo_edit)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.undo_selected_image_edit(cx)),
@@ -3095,7 +3099,7 @@ impl Aerie {
                             Button::new("redo-image-edit")
                                 .ghost()
                                 .xsmall()
-                                .label("Redo edit")
+                                .label(tr("Redo edit"))
                                 .disabled(!can_redo_edit)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.redo_selected_image_edit(cx)),
@@ -3130,7 +3134,7 @@ impl Aerie {
                                 Button::new("copy-files")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy file")
+                                    .label(tr("Copy file"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.copy_selected_files(cx)),
                                     ),
@@ -3139,7 +3143,7 @@ impl Aerie {
                                 Button::new("copy-paths")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy path")
+                                    .label(tr("Copy path"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.copy_selected_paths(cx)),
                                     ),
@@ -3148,7 +3152,7 @@ impl Aerie {
                                 Button::new("copy-image")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy image")
+                                    .label(tr("Copy image"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.copy_selected_image(cx)),
                                     ),
@@ -3157,7 +3161,7 @@ impl Aerie {
                                 Button::new("find-similar")
                                     .outline()
                                     .xsmall()
-                                    .label("Similar")
+                                    .label(tr("Similar"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.find_similar_selected(window, cx)
                                     })),
@@ -3170,7 +3174,7 @@ impl Aerie {
                                 Button::new("refresh-thumbnail")
                                     .ghost()
                                     .xsmall()
-                                    .label("Refresh thumb")
+                                    .label(tr("Refresh thumb"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_selected_thumbnail(cx)
                                     })),
@@ -3179,7 +3183,7 @@ impl Aerie {
                                 Button::new("custom-thumbnail-clipboard")
                                     .ghost()
                                     .xsmall()
-                                    .label("Clipboard thumb")
+                                    .label(tr("Clipboard thumb"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.set_custom_thumbnail_from_clipboard(cx)
                                     })),
@@ -3188,7 +3192,7 @@ impl Aerie {
                                 Button::new("custom-thumbnail-video-frame")
                                     .ghost()
                                     .xsmall()
-                                    .label("Frame thumb")
+                                    .label(tr("Frame thumb"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.set_video_frame_thumbnail(cx)
                                     })),
@@ -3198,7 +3202,7 @@ impl Aerie {
                         Button::new("duplicate-file")
                             .outline()
                             .xsmall()
-                            .label("Duplicate")
+                            .label(tr("Duplicate"))
                             .on_click(cx.listener(|this, _, _, cx| this.duplicate_selected(cx))),
                     )
                     .child(
@@ -3212,7 +3216,7 @@ impl Aerie {
                         Button::new("delete-file")
                             .danger()
                             .xsmall()
-                            .label("Delete")
+                            .label(tr("Delete"))
                             .disabled(!in_trash)
                             .on_click(cx.listener(|this, _, _, cx| this.remove_forever(cx))),
                     ),

@@ -703,7 +703,7 @@ impl Aerie {
                         )))
                         .ghost()
                         .xsmall()
-                        .label("×")
+                        .label(tr("×"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.smart_conditions.len() > 1 {
                                 this.smart_conditions.remove(condition_index);
@@ -722,7 +722,7 @@ impl Aerie {
                 )))
                 .ghost()
                 .xsmall()
-                .label("Add rule")
+                .label(tr("Add rule"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.add_smart_rule_row(condition_index, window, cx)
                 })),
@@ -800,7 +800,7 @@ impl Aerie {
                 )))
                 .ghost()
                 .xsmall()
-                .label("×")
+                .label(tr("×"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.remove_smart_rule_row(condition_index, row_index, cx)
                 })),

@@ -619,7 +619,7 @@ impl Aerie {
             return div()
                 .text_xs()
                 .text_color(rgb(th(0x969aa3, 0xaab1bc)))
-                .child("None yet")
+                .child(tr("None yet"))
                 .into_any_element();
         }
         h_flex()
@@ -1340,7 +1340,7 @@ impl Aerie {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Duplicate scan"),
+                                .child(tr("Duplicate scan")),
                         )
                         .child(div().text_xs().text_color(rgb(0x766238)).child(format!(
                             "{groups} {scan_mode} duplicate groups · choose which copies to keep"
@@ -1377,7 +1377,7 @@ impl Aerie {
                             Button::new("keep-newest-duplicates")
                                 .outline()
                                 .xsmall()
-                                .label("Keep newest")
+                                .label(tr("Keep newest"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.resolve_duplicates(true, cx)),
                                 ),
@@ -1386,7 +1386,7 @@ impl Aerie {
                             Button::new("keep-oldest-duplicates")
                                 .outline()
                                 .xsmall()
-                                .label("Keep oldest")
+                                .label(tr("Keep oldest"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| {
                                         this.resolve_duplicates(false, cx)

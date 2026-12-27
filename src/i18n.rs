@@ -114,6 +114,142 @@ pub fn tr(english: &'static str) -> &'static str {
         }
         "No assets match" => "Нет подходящих объектов",
         "All types" => "Все типы",
+        "Add URL" => "Добавить URL",
+        "Add condition group" => "Добавить группу условий",
+        "Add rule" => "Добавить правило",
+        "Apply rename" => "Применить переименование",
+        "Cancel" => "Отмена",
+        "Change" => "Изменить",
+        "Clear" => "Очистить",
+        "Clear input" => "Очистить поле",
+        "Clipboard thumb" => "Миниатюра из буфера",
+        "Copy" => "Копировать",
+        "Copy file" => "Копировать файл",
+        "Copy image" => "Копировать изображение",
+        "Copy path" => "Копировать путь",
+        "Crop 16:9" => "Кадрировать 16:9",
+        "Crop 1:1" => "Кадрировать 1:1",
+        "Delete" => "Удалить",
+        "Delete folder" => "Удалить папку",
+        "Delete smart folder" => "Удалить умную папку",
+        "Delete tag" => "Удалить тег",
+        "Dismiss" => "Скрыть",
+        "Down" => "Вниз",
+        "Duplicate" => "Дублировать",
+        "Duplicate scan" => "Поиск дубликатов",
+        "Edit" => "Редактировать",
+        "Edit selected smart folder" => "Редактировать выбранную умную папку",
+        "Export" => "Экспорт",
+        "Fit" => "По размеру",
+        "Flip H" => "Отразить горизонтально",
+        "Frame thumb" => "Кадр в миниатюру",
+        "Import images, videos, fonts and design files. Aerie copies them into an open library you control." => {
+            "Импортируйте изображения, видео, шрифты и design-файлы. Aerie копирует их в открытую библиотеку под вашим контролем."
+        }
+        "Keep newest" => "Оставить новые",
+        "Keep oldest" => "Оставить старые",
+        "Keyboard shortcuts" => "Горячие клавиши",
+        "Merge into input" => "Объединить с введённым",
+        "Missing dependencies disable only the matching preview or plugin capability; the library remains usable offline." => {
+            "Отсутствующие зависимости отключают только соответствующий preview или возможность плагина; библиотека остаётся доступной offline."
+        }
+        "Move" => "Переместить",
+        "Move down" => "Переместить вниз",
+        "Move up" => "Переместить вверх",
+        "Next" => "Далее",
+        "No comments yet" => "Комментариев пока нет",
+        "None yet" => "Пока нет",
+        "Open" => "Открыть",
+        "Palette" => "Палитра",
+        "Paste" => "Вставить",
+        "Plugin view" => "Открыть плагин",
+        "Prev" => "Назад",
+        "Protect / unlock selected folder" => "Защитить / разблокировать выбранную папку",
+        "RECENT SEARCHES" => "НЕДАВНИЕ ПОИСКИ",
+        "Redo edit" => "Повторить правку",
+        "Reference library" => "Библиотека референсов",
+        "Refresh thumb" => "Обновить миниатюру",
+        "Remove group" => "Удалить группу",
+        "Remove lock" => "Снять защиту",
+        "Rename" => "Переименовать",
+        "Rename from input" => "Переименовать из поля",
+        "Reset default" => "Сбросить по умолчанию",
+        "Rotate left" => "Повернуть влево",
+        "Rotate right" => "Повернуть вправо",
+        "Save note" => "Сохранить заметку",
+        "Save shortcut" => "Сохранить клавишу",
+        "Save tag group" => "Сохранить группу тегов",
+        "Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json." => {
+            "Выберите действие, измените синтаксис клавиши GPUI и сохраните. Изменения применяются сразу и сохраняются в shortcuts.json."
+        }
+        "Set cover" => "Сделать обложкой",
+        "Similar" => "Похожие",
+        "Star / unstar" => "В избранное / убрать",
+        "Toggle quick access" => "Быстрый доступ вкл/выкл",
+        "Undo edit" => "Отменить правку",
+        "Up" => "Вверх",
+        "Vol+" => "Громче",
+        "Vol-" => "Тише",
+        "Edit image" => "Редактировать изображение",
+        "Edit smart folder…" => "Редактировать умную папку…",
+        "Export selected…" => "Экспортировать выбранное…",
+        "Find similar" => "Найти похожие",
+        "Move to trash" => "В корзину",
+        "Open containing folder" => "Открыть содержащую папку",
+        "Open externally" => "Открыть во внешнем приложении",
+        "Pin / unpin in folder" => "Закрепить/открепить в папке",
+        "Protect / unlock…" => "Защитить / разблокировать…",
+        "Rating" => "Рейтинг",
+        "Restore" => "Восстановить",
+        "Set as folder cover" => "Сделать обложкой папки",
+        "Thumbnail" => "Миниатюра",
+        "· Clear folders" => "· Очистить папки",
+        "· Clear tags" => "· Очистить теги",
+        "· Convert image to WebP" => "· Конвертировать изображение в WebP",
+        "· Copy Eagle link" => "· Копировать ссылку Eagle",
+        "· Copy base64 data" => "· Копировать base64-данные",
+        "· Copy current frame" => "· Копировать текущий кадр",
+        "· Copy file" => "· Копировать файл",
+        "· Copy folder path" => "· Копировать путь к папке",
+        "· Copy folders" => "· Копировать папки",
+        "· Copy image" => "· Копировать изображение",
+        "· Copy name" => "· Копировать имя",
+        "· Copy path" => "· Копировать путь",
+        "· Copy tags" => "· Копировать теги",
+        "· Copy thumbnail" => "· Копировать миниатюру",
+        "· Flip horizontal" => "· Отразить горизонтально",
+        "· No rating" => "· Без рейтинга",
+        "· Paste folders" => "· Вставить папки",
+        "· Paste tags" => "· Вставить теги",
+        "· Rating 1" => "· Рейтинг 1",
+        "· Rating 2" => "· Рейтинг 2",
+        "· Rating 3" => "· Рейтинг 3",
+        "· Rating 4" => "· Рейтинг 4",
+        "· Rating 5" => "· Рейтинг 5",
+        "· Refresh thumbnail" => "· Обновить миниатюру",
+        "· Reset thumbnail" => "· Сбросить миниатюру",
+        "· Rotate left" => "· Повернуть влево",
+        "· Rotate right" => "· Повернуть вправо",
+        "· Save current frame to library" => "· Сохранить текущий кадр в библиотеку",
+        "· Use clipboard as thumbnail" => "· Использовать буфер как миниатюру",
+        "· Use current video frame" => "· Использовать текущий кадр видео",
+        "· Use image file as thumbnail" => "· Использовать файл изображения как миниатюру",
         _ => english,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn russian_translation_covers_context_and_library_controls() {
+        set_interface_language(InterfaceLanguage::Russian);
+        assert_eq!(tr("Move to trash"), "В корзину");
+        assert_eq!(tr("Refresh thumb"), "Обновить миниатюру");
+        assert_eq!(tr("Keep newest"), "Оставить новые");
+        assert_eq!(tr("RECENT SEARCHES"), "НЕДАВНИЕ ПОИСКИ");
+        set_interface_language(InterfaceLanguage::English);
+        assert_eq!(tr("Move to trash"), "Move to trash");
     }
 }

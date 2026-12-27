@@ -179,7 +179,7 @@ impl Aerie {
                     Button::new("clear-import-errors")
                         .outline()
                         .xsmall()
-                        .label("Dismiss")
+                        .label(tr("Dismiss"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.import_errors.clear();
                             cx.notify();

@@ -22,7 +22,7 @@ impl Aerie {
                 .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                 .text_sm()
                 .text_color(rgb(th(0x343943, 0xc9ced7)))
-                .child(label)
+                .child(tr(label))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.catalog_context_menu = None;
                     action(this, window, cx);
@@ -212,7 +212,7 @@ impl Aerie {
                 .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                 .text_sm()
                 .text_color(rgb(th(0x343943, 0xc9ced7)))
-                .child(label)
+                .child(tr(label))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.asset_context_menu = None;
                     this.asset_context_menu_section = None;
@@ -235,7 +235,7 @@ impl Aerie {
                     .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                     .text_sm()
                     .text_color(rgb(th(0x343943, 0xc9ced7)))
-                    .child(div().flex_1().child(label))
+                    .child(div().flex_1().child(tr(label)))
                     .child(
                         div()
                             .text_xs()
