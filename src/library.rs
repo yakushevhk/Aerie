@@ -61,8 +61,8 @@ impl ImportControl {
         )
     }
 
-    fn set_total(&self, total: usize) {
-        self.total.store(total, AtomicOrdering::Relaxed);
+    fn add_total(&self, additional: usize) {
+        self.total.fetch_add(additional, AtomicOrdering::Relaxed);
     }
 
     fn complete_one(&self) {
@@ -205,7 +205,11 @@ fn atomic_copy_file(source: &Path, target: &Path) -> Result<()> {
     copy_result
 }
 
-fn atomic_copy_file_with_sha256(source: &Path, target: &Path) -> Result<(u64, String)> {
+fn atomic_copy_file_with_sha256(
+    source: &Path,
+    target: &Path,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<(u64, String)> {
     let parent = target
         .parent()
         .ok_or_else(|| anyhow::anyhow!("atomic copy path has no parent"))?;
@@ -227,6 +231,9 @@ fn atomic_copy_file_with_sha256(source: &Path, target: &Path) -> Result<(u64, St
         let mut buffer = vec![0_u8; 1024 * 1024];
         let mut copied = 0_u64;
         loop {
+            if should_cancel() {
+                bail!("file copy cancelled");
+            }
             let read = input.read(&mut buffer)?;
             if read == 0 {
                 break;
@@ -669,8 +676,26 @@ fn extract_bounded_entry(
     entry: &mut zip::read::ZipFile<'_, fs::File>,
     output: &mut fs::File,
     max_bytes: u64,
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<u64> {
-    let written = std::io::copy(&mut entry.take(max_bytes.saturating_add(1)), output)?;
+    let mut written = 0_u64;
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        if should_cancel() {
+            bail!("archive extraction cancelled");
+        }
+        let remaining = max_bytes.saturating_add(1).saturating_sub(written);
+        if remaining == 0 {
+            break;
+        }
+        let chunk = remaining.min(buffer.len() as u64) as usize;
+        let read = entry.read(&mut buffer[..chunk])?;
+        if read == 0 {
+            break;
+        }
+        output.write_all(&buffer[..read])?;
+        written += read as u64;
+    }
     if written > max_bytes {
         bail!("archive entry exceeded its size limit while extracting");
     }
@@ -1415,6 +1440,14 @@ impl Library {
     }
 
     pub fn import_aerie_library(&mut self, root: &Path) -> Result<ImportReport> {
+        self.import_aerie_library_with_control(root, None)
+    }
+
+    fn import_aerie_library_with_control(
+        &mut self,
+        root: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<ImportReport> {
         let mut report = ImportReport::default();
         if root == self.root {
             report
@@ -1423,8 +1456,34 @@ impl Library {
             return Ok(report);
         }
         let source = Library::open(root.to_path_buf())?;
-        for source_asset in source.assets()? {
-            match self.import_file(&source_asset.managed_path) {
+        let source_assets = source.assets()?;
+        if let Some(control) = &control {
+            control.add_total(source_assets.len());
+        }
+        let source_asset_count = source_assets.len();
+        for (asset_index, source_asset) in source_assets.into_iter().enumerate() {
+            if control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+            {
+                report.cancelled = true;
+                report.skipped += source_asset_count.saturating_sub(asset_index);
+                if !report.skipped_paths.iter().any(|path| path == root) {
+                    report.skipped_paths.push(root.to_path_buf());
+                }
+                break;
+            }
+            if let Some(control) = &control {
+                control.begin_file(&source_asset.managed_path);
+            }
+            let import_result = match self.existing_asset(&source_asset.id)? {
+                Some(existing) => Ok(existing),
+                None => self.import_file_with_id(
+                    &source_asset.managed_path,
+                    Some(source_asset.id.as_str()),
+                ),
+            };
+            match import_result {
                 Ok(mut imported) => {
                     imported.name = source_asset.name.clone();
                     imported.rating = source_asset.rating;
@@ -1464,6 +1523,10 @@ impl Library {
                     ));
                 }
             }
+            if let Some(control) = &control {
+                control.finish_file(&source_asset.managed_path);
+                control.complete_one();
+            }
         }
         for entry in source.folder_entries()? {
             let _ = self.save_folder_entry(&entry);
@@ -1496,6 +1559,14 @@ impl Library {
     }
 
     pub fn import_eaglepack(&mut self, path: &Path) -> Result<ImportReport> {
+        self.import_eaglepack_with_control(path, None)
+    }
+
+    fn import_eaglepack_with_control(
+        &mut self,
+        path: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<ImportReport> {
         let mut scan_file = fs::File::open(path)?;
         scan_eaglepack_central_directory(&mut scan_file)?;
         drop(scan_file);
@@ -1523,23 +1594,65 @@ impl Library {
             }
         }
 
+        if let Some(control) = &control {
+            control.add_total(plan.entries.len());
+        }
         for planned in &plan.entries {
+            if control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+            {
+                let report = ImportReport {
+                    cancelled: true,
+                    skipped: 1,
+                    skipped_paths: vec![path.to_path_buf()],
+                    ..ImportReport::default()
+                };
+                return Ok(report);
+            }
             let mut entry = archive.by_index(planned.index)?;
             let target = images.join(&planned.name);
             if planned.is_directory {
                 fs::create_dir_all(&target)?;
+                if let Some(control) = &control {
+                    control.complete_one();
+                }
                 continue;
             }
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
             let mut output = fs::File::create(&target)?;
-            let written = extract_bounded_entry(&mut entry, &mut output, planned.size)?;
+            let extraction = extract_bounded_entry(&mut entry, &mut output, planned.size, &|| {
+                control
+                    .as_ref()
+                    .is_some_and(|control| control.is_cancelled())
+            });
+            let written = match extraction {
+                Ok(written) => written,
+                Err(_)
+                    if control
+                        .as_ref()
+                        .is_some_and(|control| control.is_cancelled()) =>
+                {
+                    let report = ImportReport {
+                        cancelled: true,
+                        skipped: 1,
+                        skipped_paths: vec![path.to_path_buf()],
+                        ..ImportReport::default()
+                    };
+                    return Ok(report);
+                }
+                Err(error) => return Err(error),
+            };
             if written != planned.size {
                 bail!(
                     "eaglepack entry {} length did not match its metadata",
                     planned.name.display()
                 );
+            }
+            if let Some(control) = &control {
+                control.complete_one();
             }
         }
 
@@ -1572,7 +1685,16 @@ impl Library {
             staging.join("metadata.json"),
             serde_json::to_vec(&library_metadata)?,
         )?;
-        self.import_eagle_library(&staging)
+        let mut report = self.import_eagle_library_with_control(&staging, control)?;
+        if report.cancelled {
+            report
+                .skipped_paths
+                .retain(|skipped| !skipped.starts_with(&staging));
+            if !report.skipped_paths.iter().any(|skipped| skipped == path) {
+                report.skipped_paths.push(path.to_path_buf());
+            }
+        }
+        Ok(report)
     }
 
     pub fn export_eagle_library(&self, assets: &[Asset], destination: &Path) -> Result<()> {
@@ -1841,6 +1963,14 @@ impl Library {
     }
 
     pub fn import_eagle_library(&mut self, root: &Path) -> Result<ImportReport> {
+        self.import_eagle_library_with_control(root, None)
+    }
+
+    fn import_eagle_library_with_control(
+        &mut self,
+        root: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<ImportReport> {
         let library_metadata_path = root.join("metadata.json");
         let library_metadata: Value =
             serde_json::from_slice(&fs::read(&library_metadata_path).with_context(|| {
@@ -1907,15 +2037,34 @@ impl Library {
                 images.display()
             );
         }
-        for entry in fs::read_dir(&images)? {
-            let entry = entry?;
-            let info_dir = entry.path();
-            if !info_dir.is_dir() || !info_dir.extension().is_some_and(|ext| ext == "info") {
-                continue;
+        let info_entries = fs::read_dir(&images)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|info_dir| {
+                info_dir.is_dir()
+                    && info_dir.extension().is_some_and(|ext| ext == "info")
+                    && info_dir.join("metadata.json").is_file()
+            })
+            .collect::<Vec<_>>();
+        if let Some(control) = &control {
+            control.add_total(info_entries.len());
+        }
+        let info_count = info_entries.len();
+        for (info_index, info_dir) in info_entries.into_iter().enumerate() {
+            if control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+            {
+                report.cancelled = true;
+                report.skipped += info_count.saturating_sub(info_index);
+                if !report.skipped_paths.iter().any(|path| path == root) {
+                    report.skipped_paths.push(root.to_path_buf());
+                }
+                break;
             }
             let metadata_path = info_dir.join("metadata.json");
-            if !metadata_path.is_file() {
-                continue;
+            if let Some(control) = &control {
+                control.begin_file(&metadata_path);
             }
             match self.import_eagle_item(&info_dir, &metadata_path, &folder_names) {
                 Ok(asset) => {
@@ -1928,6 +2077,10 @@ impl Library {
                         .errors
                         .push(format!("{}: {error:#}", metadata_path.display()));
                 }
+            }
+            if let Some(control) = &control {
+                control.finish_file(&metadata_path);
+                control.complete_one();
             }
         }
         Ok(report)
@@ -1958,7 +2111,14 @@ impl Library {
             bail!("original file missing: {}", original.display());
         }
         let requested_id = metadata.get("id").and_then(Value::as_str);
-        let mut asset = self.import_file_with_id(&original, requested_id)?;
+        let existing = match requested_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => self.existing_asset(id)?,
+            None => None,
+        };
+        let mut asset = match existing {
+            Some(asset) => asset,
+            None => self.import_file_with_id(&original, requested_id)?,
+        };
         asset.name = original_name;
         asset.notes = metadata
             .get("annotation")
@@ -2136,55 +2296,15 @@ impl Library {
         for folder in asset.folders.clone() {
             self.apply_folder_auto_tags(&folder)?;
         }
-        let asset = self
-            .assets()?
-            .into_iter()
-            .find(|candidate| candidate.id == asset.id)
-            .unwrap_or(asset);
+        let asset = self.existing_asset(&asset.id)?.unwrap_or(asset);
         Ok(asset)
     }
 
     pub fn assets(&self) -> Result<Vec<Asset>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,palette_ratios_json,attribution,license FROM assets ORDER BY imported_at DESC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(AssetRow {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                managed_path: row.get::<_, String>(2)?,
-                thumbnail_path: row.get::<_, Option<String>>(3)?,
-                original_path: row.get(4)?,
-                url: row.get(5)?,
-                extension: row.get(6)?,
-                mime: row.get(7)?,
-                size_bytes: row.get::<_, i64>(8)? as u64,
-                width: row.get::<_, Option<i64>>(9)?.map(|v| v as u32),
-                height: row.get::<_, Option<i64>>(10)?.map(|v| v as u32),
-                rating: row.get::<_, i64>(11)? as u8,
-                notes: row.get(12)?,
-                tags_json: row.get(13)?,
-                folders_json: row.get(14)?,
-                order_json: row.get(15)?,
-                pinned_json: row.get(16)?,
-                palette_json: row.get(17)?,
-                sha256: row.get(18)?,
-                imported_at: row.get(19)?,
-                modified_at: row.get(20)?,
-                trashed: row.get::<_, i64>(21)? != 0,
-                duration_seconds: row.get(22)?,
-                camera: row.get(23)?,
-                iso: row.get(24)?,
-                aperture: row.get(25)?,
-                focal_length: row.get(26)?,
-                shutter_speed: row.get(27)?,
-                captured_at: row.get(28)?,
-                bpm: row.get(29)?,
-                palette_ratios_json: row.get(30)?,
-                attribution: row.get(31)?,
-                license: row.get(32)?,
-            })
-        })?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{ASSET_SELECT} ORDER BY imported_at DESC"))?;
+        let rows = stmt.query_map([], AssetRow::from_row)?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
             .into_iter()
             .map(AssetRow::into_asset)
@@ -3437,12 +3557,21 @@ impl Library {
         let mut files = Vec::new();
         let mut report = ImportReport::default();
         for path in paths {
+            if control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+            {
+                report.cancelled = true;
+                report.skipped += 1;
+                report.skipped_paths.push(path.clone());
+                continue;
+            }
             if path.is_file()
                 && path
                     .extension()
                     .is_some_and(|extension| extension == "eaglepack")
             {
-                match self.import_eaglepack(path) {
+                match self.import_eaglepack_with_control(path, control.clone()) {
                     Ok(source_report) => merge_report(&mut report, source_report),
                     Err(error) => {
                         report.failed += 1;
@@ -3456,7 +3585,7 @@ impl Library {
                     .extension()
                     .is_some_and(|extension| extension == "library")
             {
-                match self.import_eagle_library(path) {
+                match self.import_eagle_library_with_control(path, control.clone()) {
                     Ok(source_report) => merge_report(&mut report, source_report),
                     Err(error) => {
                         report.failed += 1;
@@ -3470,7 +3599,7 @@ impl Library {
                     .extension()
                     .is_some_and(|extension| extension == "aerielib")
             {
-                match self.import_aerie_library(path) {
+                match self.import_aerie_library_with_control(path, control.clone()) {
                     Ok(source_report) => merge_report(&mut report, source_report),
                     Err(error) => {
                         report.failed += 1;
@@ -3502,7 +3631,7 @@ impl Library {
         files.sort();
         files.dedup();
         if let Some(control) = &control {
-            control.set_total(files.len());
+            control.add_total(files.len());
         }
 
         let worker_count = if files.len() >= 8 {
@@ -3528,10 +3657,19 @@ impl Library {
                 if let Some(control) = &control {
                     control.begin_file(&file);
                 }
-                match self.import_file(&file) {
+                match self.import_file_with_control(&file, control.clone()) {
                     Ok(asset) => {
                         report.imported += 1;
                         report.assets.push(asset);
+                    }
+                    Err(_)
+                        if control
+                            .as_ref()
+                            .is_some_and(|control| control.is_cancelled()) =>
+                    {
+                        report.cancelled = true;
+                        report.skipped += 1;
+                        report.skipped_paths.push(file.clone());
                     }
                     Err(error) => {
                         report.failed += 1;
@@ -3576,10 +3714,19 @@ impl Library {
                             if let Some(control) = &control {
                                 control.begin_file(file);
                             }
-                            match worker_library.import_file(file) {
+                            match worker_library.import_file_with_control(file, control.clone()) {
                                 Ok(asset) => {
                                     report.imported += 1;
                                     report.assets.push(asset);
+                                }
+                                Err(_)
+                                    if control
+                                        .as_ref()
+                                        .is_some_and(|control| control.is_cancelled()) =>
+                                {
+                                    report.cancelled = true;
+                                    report.skipped += 1;
+                                    report.skipped_paths.push(file.clone());
                                 }
                                 Err(error) => {
                                     report.failed += 1;
@@ -3773,10 +3920,35 @@ impl Library {
     }
 
     fn import_file(&mut self, source: &Path) -> Result<Asset> {
-        self.import_file_with_id(source, None)
+        self.import_file_with_control(source, None)
+    }
+
+    fn import_file_with_control(
+        &mut self,
+        source: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<Asset> {
+        self.import_file_with_id_control(source, None, control)
+    }
+
+    fn existing_asset(&self, id: &str) -> Result<Option<Asset>> {
+        let mut stmt = self.conn.prepare(&format!("{ASSET_SELECT} WHERE id=?1"))?;
+        stmt.query_row(params![id], AssetRow::from_row)
+            .optional()?
+            .map(AssetRow::into_asset)
+            .transpose()
     }
 
     fn import_file_with_id(&mut self, source: &Path, requested_id: Option<&str>) -> Result<Asset> {
+        self.import_file_with_id_control(source, requested_id, None)
+    }
+
+    fn import_file_with_id_control(
+        &mut self,
+        source: &Path,
+        requested_id: Option<&str>,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<Asset> {
         let source_size = fs::metadata(source)
             .with_context(|| format!("read metadata for {}", source.display()))?
             .len();
@@ -3830,8 +4002,12 @@ impl Library {
             .to_string();
         let guard = ImportArtifactGuard::new(&self.root, &id, &extension)?;
         let managed_path = guard.managed_path();
-        let (copied_bytes, sha256) = atomic_copy_file_with_sha256(source, &managed_path)
-            .with_context(|| format!("copy {} into the managed library", source.display()))?;
+        let (copied_bytes, sha256) = atomic_copy_file_with_sha256(source, &managed_path, &|| {
+            control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+        })
+        .with_context(|| format!("copy {} into the managed library", source.display()))?;
         if copied_bytes != source_size {
             bail!(
                 "source file changed while importing: expected {} bytes, copied {} bytes",
@@ -9055,6 +9231,8 @@ fn normalize_camera_value(value: &str) -> String {
     words.join(" ")
 }
 
+const ASSET_SELECT: &str = "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,palette_ratios_json,attribution,license FROM assets";
+
 struct AssetRow {
     id: String,
     name: String,
@@ -9092,6 +9270,44 @@ struct AssetRow {
 }
 
 impl AssetRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            managed_path: row.get::<_, String>(2)?,
+            thumbnail_path: row.get::<_, Option<String>>(3)?,
+            original_path: row.get(4)?,
+            url: row.get(5)?,
+            extension: row.get(6)?,
+            mime: row.get(7)?,
+            size_bytes: row.get::<_, i64>(8)? as u64,
+            width: row.get::<_, Option<i64>>(9)?.map(|v| v as u32),
+            height: row.get::<_, Option<i64>>(10)?.map(|v| v as u32),
+            rating: row.get::<_, i64>(11)? as u8,
+            notes: row.get(12)?,
+            tags_json: row.get(13)?,
+            folders_json: row.get(14)?,
+            order_json: row.get(15)?,
+            pinned_json: row.get(16)?,
+            palette_json: row.get(17)?,
+            sha256: row.get(18)?,
+            imported_at: row.get(19)?,
+            modified_at: row.get(20)?,
+            trashed: row.get::<_, i64>(21)? != 0,
+            duration_seconds: row.get(22)?,
+            camera: row.get(23)?,
+            iso: row.get(24)?,
+            aperture: row.get(25)?,
+            focal_length: row.get(26)?,
+            shutter_speed: row.get(27)?,
+            captured_at: row.get(28)?,
+            bpm: row.get(29)?,
+            palette_ratios_json: row.get(30)?,
+            attribution: row.get(31)?,
+            license: row.get(32)?,
+        })
+    }
+
     fn into_asset(self) -> Result<Asset> {
         Ok(Asset {
             id: self.id,
@@ -9164,7 +9380,7 @@ mod tests {
             .map(|index| (index % 251) as u8)
             .collect::<Vec<_>>();
         fs::write(&source, &bytes).unwrap();
-        let (copied, sha256) = atomic_copy_file_with_sha256(&source, &target).unwrap();
+        let (copied, sha256) = atomic_copy_file_with_sha256(&source, &target, &|| false).unwrap();
         assert_eq!(copied, bytes.len() as u64);
         assert_eq!(sha256, hex::encode(Sha256::digest(&bytes)));
         assert_eq!(fs::read(&target).unwrap(), bytes);
@@ -9175,6 +9391,29 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancelled_file_copy_leaves_no_managed_partial_object() {
+        let root = std::env::temp_dir().join(format!("aerie-copy-cancel-lib-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-copy-cancel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("large.bin");
+        fs::write(&source, vec![7_u8; 3 * 1024 * 1024]).unwrap();
+        let control = Arc::new(ImportControl::default());
+        control.cancel();
+        let mut library = Library::open(root.clone()).unwrap();
+        let error = library
+            .import_file_with_control(&source, Some(control))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("file copy cancelled"));
+        let objects = root.join("objects");
+        if objects.exists() {
+            assert_eq!(fs::read_dir(&objects).unwrap().count(), 0);
+        }
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 
     #[test]
@@ -9768,6 +10007,87 @@ mod tests {
         assert_eq!(report.skipped, 6);
         assert_eq!(report.skipped_paths.len(), 6);
         let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn eaglepack_import_is_idempotent_for_original_item_ids() {
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-pack-idem-source-{}", Uuid::new_v4()));
+        let target_root =
+            std::env::temp_dir().join(format!("aerie-pack-idem-target-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-pack-idem-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("idempotent.png");
+        image::RgbImage::from_fn(10, 10, |_x, _y| image::Rgb([10, 120, 240]))
+            .save(&seed)
+            .unwrap();
+        let mut source = Library::open(source_root.clone()).unwrap();
+        let report = source.import_paths(&[seed]).unwrap();
+        let asset = report.assets[0].clone();
+        let pack = seed_dir.join("idempotent.eaglepack");
+        source.export_eaglepack(&[asset.clone()], &pack).unwrap();
+
+        let mut target = Library::open(target_root.clone()).unwrap();
+        let control = Arc::new(ImportControl::default());
+        let first = target
+            .import_paths_with_control(&[pack.clone()], Some(control.clone()))
+            .unwrap();
+        assert_eq!(first.failed, 0, "{:?}", first.errors);
+        assert_eq!(target.assets().unwrap().len(), 1);
+        let (completed, total) = control.progress();
+        assert!(total >= 2);
+        assert_eq!(completed, total);
+        let second = target.import_paths(&[pack]).unwrap();
+        assert_eq!(second.failed, 0, "{:?}", second.errors);
+        let assets = target.assets().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].id, asset.id);
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(target_root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn cancelled_eaglepack_import_resumes_from_archive_and_cleans_staging() {
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-pack-cancel-source-{}", Uuid::new_v4()));
+        let target_root =
+            std::env::temp_dir().join(format!("aerie-pack-cancel-target-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-pack-cancel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("cancel-pack.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([200, 40, 40]))
+            .save(&seed)
+            .unwrap();
+        let mut source = Library::open(source_root.clone()).unwrap();
+        let report = source.import_paths(&[seed]).unwrap();
+        let pack = seed_dir.join("cancel.eaglepack");
+        source
+            .export_eaglepack(&[report.assets[0].clone()], &pack)
+            .unwrap();
+
+        let control = Arc::new(ImportControl::default());
+        control.cancel();
+        let mut target = Library::open(target_root.clone()).unwrap();
+        let report = target
+            .import_eaglepack_with_control(&pack, Some(control.clone()))
+            .unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped_paths, vec![pack.clone()]);
+        let (completed, total) = control.progress();
+        assert_eq!(completed, 0);
+        assert!(total > 0);
+        assert!(target.assets().unwrap().is_empty());
+        let incoming = target_root.join("incoming");
+        if incoming.exists() {
+            assert_eq!(fs::read_dir(&incoming).unwrap().count(), 0);
+        }
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);
     }
 

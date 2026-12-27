@@ -8,7 +8,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 - Native Rust/GPUI desktop interface
 - Local `.aerielib` library with SQLite metadata and FTS5 search index
-- Import files and recursive folders without moving the originals through streaming copies with disk-space preflight, live per-file progress/cancellation/resume and visible per-file error details, plus a per-library auto-import watch folder
+- Import files and recursive folders without moving the originals through streaming copies with disk-space preflight, live per-file/archive extraction progress, mid-file cancellation/resume and visible per-file error details, plus a per-library auto-import watch folder; Eaglepack/Eagle-library re-imports reuse original item IDs instead of duplicating assets
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
 - Search by filename, notes, tags, folders and extension, plus neural cross-modal `ai:` search in the desktop search field
