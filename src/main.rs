@@ -3127,7 +3127,11 @@ impl Aerie {
                             app.ai_search_results
                                 .insert(completed_query.clone(), scores);
                             app.status =
-                                format!("AI search ready · {matches} matches · {completed_query}");
+                                if aerie::neural::neural_uses_mock() {
+                                format!("AI search ready · offline deterministic mock · {matches} matches · {completed_query}")
+                            } else {
+                                format!("AI search ready · local CLIP · {matches} matches · {completed_query}")
+                            };
                         }
                         Ok(None) => {
                             app.status = "AI search model unavailable".into();
@@ -7187,6 +7191,34 @@ impl Aerie {
         .detach();
     }
 
+    fn enable_ai_model_download(&mut self, cx: &mut Context<Self>) {
+        if aerie::neural::neural_cache_ready() {
+            self.status = "Local CLIP model cache is already available · no download needed".into();
+            cx.notify();
+            return;
+        }
+        match aerie::neural::grant_neural_download_consent() {
+            Ok(()) => {
+                self.status = "AI model download consented · downloading local OpenAI CLIP ViT-B/32 text+vision ONNX models (~580 MB, MIT license, Qdrant FastEmbed Hugging Face source)…".into();
+                let task =
+                    cx.background_spawn(async move { aerie::neural::prewarm_neural_models() });
+                cx.spawn(async move |this, cx| {
+                    let ready = task.await;
+                    this.update(cx, |app, cx| {
+                        app.status = if ready {
+                            "Local CLIP models ready · neural AI search runs offline".into()
+                        } else {
+                            "CLIP download failed or incomplete · deterministic offline mock remains active".into()
+                        };
+                        cx.notify();
+                    }).ok();
+                }).detach();
+            }
+            Err(error) => self.status = format!("AI consent could not be saved: {error:#}"),
+        }
+        cx.notify();
+    }
+
     fn copy_api_pairing_code(&mut self, cx: &mut Context<Self>) {
         if let Some(code) = api::pairing_code() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
@@ -8647,6 +8679,21 @@ impl Aerie {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
                                     ),
+                            )
+                            .child(
+                                Button::new("enable-ai-model-download")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if aerie::neural::neural_cache_ready() {
+                                        "AI model: Cached"
+                                    } else if aerie::neural::neural_download_consent() {
+                                        "AI model: Download enabled"
+                                    } else {
+                                        "Enable AI model download…"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.enable_ai_model_download(cx)
+                                    })),
                             )
                             .child(
                                 Button::new("copy-api-pairing-code")

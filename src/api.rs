@@ -1,6 +1,9 @@
 use crate::library::Library;
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
-use crate::neural::{neural_image_embedding_bytes, neural_text_embedding};
+use crate::neural::{
+    active_neural_model_id, neural_cache_ready, neural_download_consent,
+    neural_image_embedding_bytes, neural_text_embedding, neural_uses_mock,
+};
 use crate::plugins::{manifest_declares_thumbnail_hook, plugin_identity, policy_for_plugin_id};
 use crate::security::{
     ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
@@ -1569,12 +1572,20 @@ async function send(){const out=document.getElementById('output');out.textConten
             "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","duration","color","shape","type","createTime","mtime","btime","timestamp","fontActivated","trashed","duplicate","createdWithinDays","modified_within_days"],
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
-        (Method::Get, "/api/v2/aiSearch/isInstalled") => Ok(
-            json!({ "installed": true, "implementation": "local CLIP neural visual/text search" }),
-        ),
-        (Method::Get, "/api/v2/aiSearch/isReady") => {
-            Ok(json!({ "ready": true, "implementation": "local CLIP neural visual/text search" }))
-        }
+        (Method::Get, "/api/v2/aiSearch/isInstalled") => Ok(json!({
+            "installed": true,
+            "implementation": active_neural_model_id(),
+            "offlineMock": neural_uses_mock(),
+            "cacheReady": neural_cache_ready(),
+            "downloadConsent": neural_download_consent(),
+        })),
+        (Method::Get, "/api/v2/aiSearch/isReady") => Ok(json!({
+            "ready": true,
+            "implementation": active_neural_model_id(),
+            "offlineMock": neural_uses_mock(),
+            "cacheReady": neural_cache_ready(),
+            "downloadConsent": neural_download_consent(),
+        })),
         (Method::Get, "/api/v2/aiSearch/isStarting")
         | (Method::Get, "/api/v2/aiSearch/isSyncing") => {
             Ok(json!({ "starting": false, "syncing": false }))
@@ -1582,7 +1593,10 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Get, "/api/v2/aiSearch/getSyncStatus") => Ok(json!({
             "state": "ready",
             "indexed": true,
-            "implementation": "local CLIP neural visual/text search"
+            "implementation": active_neural_model_id(),
+            "offlineMock": neural_uses_mock(),
+            "cacheReady": neural_cache_ready(),
+            "downloadConsent": neural_download_consent()
         })),
         (Method::Get, "/api/v2/aiSearch/checkServiceHealth") => Ok(json!({ "healthy": true })),
         (Method::Post, "/api/v2/aiSearch/searchByText") | (Method::Post, "/api/search/text") => {

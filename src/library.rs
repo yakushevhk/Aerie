@@ -2,7 +2,7 @@ use crate::model::{
     Asset, Comment, FolderEntry, QuickAccessItem, SmartCondition, SmartFolder, SmartRule, TagEntry,
     TagGroup, default_smart_folders,
 };
-use crate::neural::{CLIP_MODEL_ID, neural_image_embeddings, neural_text_embedding};
+use crate::neural::{active_neural_model_id, neural_image_embeddings, neural_text_embedding};
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
@@ -3946,7 +3946,7 @@ impl Library {
                 self.conn
                     .query_row(
                         "SELECT 1 FROM neural_embeddings WHERE asset_id=?1 AND model=?2",
-                        params![asset.id, CLIP_MODEL_ID],
+                        params![asset.id, active_neural_model_id()],
                         |_| Ok(()),
                     )
                     .optional()
@@ -3996,7 +3996,7 @@ impl Library {
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO neural_embeddings (asset_id,vector_json,model) VALUES (?1,?2,?3)",
-                params![asset_id, json, CLIP_MODEL_ID],
+                params![asset_id, json, active_neural_model_id()],
             )
             .is_ok()
     }
@@ -4006,7 +4006,7 @@ impl Library {
             .conn
             .query_row(
                 "SELECT vector_json FROM neural_embeddings WHERE asset_id=?1 AND model=?2",
-                params![asset.id, CLIP_MODEL_ID],
+                params![asset.id, active_neural_model_id()],
                 |row| row.get::<_, String>(0),
             )
             .optional()
@@ -4021,7 +4021,7 @@ impl Library {
         if let Ok(json) = serde_json::to_string(&embedding) {
             let _ = self.conn.execute(
                 "INSERT OR REPLACE INTO neural_embeddings (asset_id,vector_json,model) VALUES (?1,?2,?3)",
-                params![asset.id, json, CLIP_MODEL_ID],
+                params![asset.id, json, active_neural_model_id()],
             );
         }
         Some(embedding)
@@ -4035,7 +4035,7 @@ impl Library {
             Ok(statement) => statement,
             Err(_) => return std::collections::HashMap::new(),
         };
-        let rows = match statement.query_map(params![CLIP_MODEL_ID], |row| {
+        let rows = match statement.query_map(params![active_neural_model_id()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         }) {
             Ok(rows) => rows,
