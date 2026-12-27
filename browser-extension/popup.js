@@ -59,7 +59,7 @@ async function captureFullPage() {
         },
         args: [0, y],
       });
-      await new Promise((resolve) => setTimeout(resolve, 220));
+      await new Promise((resolve) => setTimeout(resolve, 550));
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
       captures.push({ dataUrl, y: actual?.y ?? y });
     }

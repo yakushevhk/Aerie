@@ -71,7 +71,7 @@ async function saveFullPageScreenshot(tab) {
         },
         args: [0, y],
       });
-      await delay(220);
+      await delay(550);
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
       captures.push({ dataUrl, y: actual?.y ?? y });
     }
