@@ -4852,6 +4852,56 @@ impl Aerie {
         cx.notify();
     }
 
+    fn rename_selected_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SidebarSelection::Tag(old_name) = self.selection.clone() else {
+            return;
+        };
+        let new_name = self.new_tag_input.read(cx).value().trim().to_string();
+        if new_name.is_empty() {
+            self.status = "Type the new tag name first".into();
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.rename_tag(&old_name, &new_name) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::Tag(new_name.clone());
+                    self.status = format!("Tag renamed · {new_name}");
+                    self.new_tag_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Tag rename failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn merge_selected_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SidebarSelection::Tag(source) = self.selection.clone() else {
+            return;
+        };
+        let target = self.new_tag_input.read(cx).value().trim().to_string();
+        if target.is_empty() {
+            self.status = "Type the merge target tag first".into();
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.merge_tags(&source, &target) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::Tag(target.clone());
+                    self.status = format!("Tag merged · {source} → {target}");
+                    self.new_tag_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Tag merge failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn delete_selected_tag(&mut self, cx: &mut Context<Self>) {
         let SidebarSelection::Tag(tag) = self.selection.clone() else {
             return;
@@ -5805,6 +5855,22 @@ impl Aerie {
                                         .label("Down")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_selected_tag(1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("rename-selected-tag")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Rename")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.rename_selected_tag(window, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("merge-selected-tag")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Merge into input")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.merge_selected_tag(window, cx)
                                         }))
                                         .into_any_element(),
                                     Button::new("toggle-tag-star")
