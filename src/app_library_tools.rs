@@ -1,0 +1,367 @@
+use crate::*;
+
+impl Aerie {
+    pub(crate) fn set_library_icon(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a library icon image".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            let outcome = image::open(path).and_then(|image| {
+                                image.thumbnail(512, 512).save(root.join("icon.png"))
+                            });
+                            app.status = match outcome {
+                                Ok(()) => "Library icon updated".into(),
+                                Err(error) => format!("Library icon failed: {error:#}"),
+                            };
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Library icon selection cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("File picker error: {error:#}"),
+                    Err(error) => app.status = format!("File picker channel closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn cycle_cache_budget(&mut self, cx: &mut Context<Self>) {
+        self.cache_budget_mb = match self.cache_budget_mb {
+            0..=256 => 1024,
+            257..=1024 => 4096,
+            _ => 256,
+        };
+        self.save_preferences();
+        if let Some(library) = self.library.as_ref() {
+            let reclaimed = aerie::library::enforce_cache_budget(
+                &library.root,
+                self.cache_budget_mb.saturating_mul(1024 * 1024),
+            );
+            self.status = format!(
+                "Generated cache budget · {} MiB · reclaimed {} MiB",
+                self.cache_budget_mb,
+                reclaimed / (1024 * 1024)
+            );
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn enable_ai_model_download(&mut self, cx: &mut Context<Self>) {
+        if aerie::neural::neural_cache_ready() {
+            self.status = "Local CLIP model cache is already available · no download needed".into();
+            cx.notify();
+            return;
+        }
+        match aerie::neural::grant_neural_download_consent() {
+            Ok(()) => {
+                self.status = "AI model download consented · downloading local OpenAI CLIP ViT-B/32 text+vision ONNX models (~580 MB, MIT license, Qdrant FastEmbed Hugging Face source)…".into();
+                let task =
+                    cx.background_spawn(async move { aerie::neural::prewarm_neural_models() });
+                cx.spawn(async move |this, cx| {
+                    let ready = task.await;
+                    this.update(cx, |app, cx| {
+                        app.status = if ready {
+                            "Local CLIP models ready · neural AI search runs offline".into()
+                        } else {
+                            "CLIP download failed or incomplete · deterministic offline mock remains active".into()
+                        };
+                        cx.notify();
+                    }).ok();
+                }).detach();
+            }
+            Err(error) => self.status = format!("AI consent could not be saved: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn copy_api_pairing_code(&mut self, cx: &mut Context<Self>) {
+        if let Some(code) = api::pairing_code() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+            self.status =
+                "API pairing code copied · paste it in the Aerie browser extension".into();
+        } else {
+            self.status = "API pairing code is unavailable until the local API starts".into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_local_api(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.local_api_enabled;
+        if api::set_local_api_enabled(enabled) {
+            self.local_api_enabled = enabled;
+            self.save_preferences();
+            self.status = if enabled {
+                "Local API enabled · extension and plugin access use installation-bound tokens"
+                    .into()
+            } else {
+                "Local API disabled · only minimal health and isolated plugin shell remain".into()
+            };
+        } else {
+            self.status = "Local API security state is unavailable".into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn backup_library(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose backup destination".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(parent) = paths.first().cloned() {
+                            app.status = "Backing up library…".into();
+                            cx.notify();
+                            let task = cx.background_spawn(async move {
+                                let name = root
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("library.aerielib");
+                                let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+                                let target = parent.join(format!(
+                                    "{}-{stamp}",
+                                    name.trim_end_matches(".aerielib")
+                                ));
+                                let library = Library::open(root.clone())?;
+                                library.backup_to(&target)?;
+                                anyhow::Ok(target)
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let result = task.await;
+                                this.update(cx, |app, cx| {
+                                    app.status = match result {
+                                        Ok(target) => {
+                                            format!("Library backup created · {}", target.display())
+                                        }
+                                        Err(error) => format!("Backup failed: {error:#}"),
+                                    };
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Backup cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Backup picker error: {error:#}"),
+                    Err(error) => app.status = format!("Backup picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn restore_library(&mut self, cx: &mut Context<Self>) {
+        if let Some(backup) = self.pending_restore.take() {
+            let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+                self.status = "Library is not available".into();
+                cx.notify();
+                return;
+            };
+            self.library = None;
+            self.status = format!(
+                "Restoring backup {} · current library will be replaced",
+                backup.display()
+            );
+            cx.notify();
+            let task = cx.background_spawn(async move { Library::restore_backup(&backup, &root) });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |app, cx| {
+                    app.status = match result {
+                        Ok(()) => "Library restored from verified backup".into(),
+                        Err(error) => format!("Restore failed: {error:#}"),
+                    };
+                    app.reload_assets(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        if self.library.is_none() {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose a verified Aerie backup".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first().cloned() {
+                            app.pending_restore = Some(path.clone());
+                            app.status = format!(
+                                "Destructive restore armed · click Confirm restore to replace this library with {}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Restore cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Restore picker error: {error:#}"),
+                    Err(error) => app.status = format!("Restore picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn export_selected(&mut self, cx: &mut Context<Self>) {
+        let assets: Vec<Asset> = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| self.assets.iter().find(|asset| asset.id == id).cloned())
+            .collect();
+        if assets.is_empty() {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose export folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(destination) = paths.first() {
+                            let mut exported = 0;
+                            let mut failed = 0;
+                            for asset in &assets {
+                                let target = unique_export_path(destination, &asset.name);
+                                match std::fs::copy(&asset.managed_path, target) {
+                                    Ok(_) => exported += 1,
+                                    Err(_) => failed += 1,
+                                }
+                            }
+                            let mut csv = String::from(
+                                "id,name,extension,mime,size_bytes,width,height,rating,tags,folders,notes,url,imported_at\n",
+                            );
+                            for asset in &assets {
+                                csv.push_str(&format!(
+                                    "{}\n",
+                                    [
+                                        asset.id.clone(),
+                                        asset.name.clone(),
+                                        asset.extension.clone(),
+                                        asset.mime.clone(),
+                                        asset.size_bytes.to_string(),
+                                        asset.width.map(|v| v.to_string()).unwrap_or_default(),
+                                        asset.height.map(|v| v.to_string()).unwrap_or_default(),
+                                        asset.rating.to_string(),
+                                        asset.tags.join("|"),
+                                        asset.folders.join("|"),
+                                        asset.notes.clone(),
+                                        asset.url.clone(),
+                                        asset.imported_at.to_rfc3339(),
+                                    ]
+                                    .iter()
+                                    .map(|value| csv_escape(value))
+                                    .collect::<Vec<_>>()
+                                    .join(",")
+                                ));
+                            }
+                            let metadata_written =
+                                std::fs::write(destination.join("metadata.csv"), csv).is_ok();
+                            let pack_written = app.library.as_ref().is_some_and(|library| {
+                                library
+                                    .export_eaglepack(
+                                        &assets,
+                                        &destination.join("selection.eaglepack"),
+                                    )
+                                    .is_ok()
+                            });
+                            let eagle_library_written = app.library.as_ref().is_some_and(|library| {
+                                library
+                                    .export_eagle_library(
+                                        &assets,
+                                        &destination.join("eagle-library"),
+                                    )
+                                    .is_ok()
+                            });
+                            app.status = if failed == 0 {
+                                format!(
+                                    "Exported {exported} assets{}{}{}",
+                                    if metadata_written { " + metadata.csv" } else { "" },
+                                    if pack_written { " + selection.eaglepack" } else { "" },
+                                    if eagle_library_written { " + eagle-library" } else { "" }
+                                )
+                            } else {
+                                format!("Exported {exported} assets · {failed} failed")
+                            };
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Export cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Export picker error: {error:#}"),
+                    Err(error) => app.status = format!("Export picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn remove_forever(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            let mut deleted = 0;
+            let mut failed = 0;
+            for id in &ids {
+                if let Some(asset) = self.assets.iter().find(|asset| &asset.id == id).cloned() {
+                    match library.remove_forever(&asset) {
+                        Ok(()) => deleted += 1,
+                        Err(_) => failed += 1,
+                    }
+                }
+            }
+            self.status = if failed == 0 {
+                format!("Deleted · {deleted} assets")
+            } else {
+                format!("Deleted {deleted} assets · {failed} failed")
+            };
+            self.selected_asset = None;
+            self.selected_assets.clear();
+            self.reload_assets(cx);
+        }
+        cx.notify();
+    }
+}

@@ -1,0 +1,88 @@
+use aerie::model::Asset;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::theme::th;
+
+pub(crate) fn section_label(text: &'static str) -> impl IntoElement {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(th(0x858a94, 0xa3a9b4)))
+        .child(text)
+}
+
+pub(crate) fn meta_row(label: &'static str, value: String) -> impl IntoElement {
+    h_flex()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(th(0x878c96, 0xa3a9b4)))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x343842))
+                .text_ellipsis()
+                .child(value),
+        )
+}
+
+pub(crate) fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElement {
+    let image_path = if large {
+        if asset.is_image() {
+            Some(asset.managed_path.clone())
+        } else {
+            asset.thumbnail_path.clone()
+        }
+    } else if asset.is_image() {
+        asset
+            .thumbnail_path
+            .clone()
+            .or_else(|| Some(asset.managed_path.clone()))
+    } else {
+        asset.thumbnail_path.clone()
+    };
+    if let Some(path) = image_path {
+        return div()
+            .w(width)
+            .h(height)
+            .bg(rgb(th(0xe8e9ed, 0x33363e)))
+            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+            .into_any_element();
+    }
+    let accent = match asset.kind() {
+        "Video" => 0x7357d9,
+        "Audio" => 0x209a77,
+        "Font" => 0xc16b31,
+        _ => 0x677181,
+    };
+    v_flex()
+        .w(width)
+        .h(height)
+        .bg(rgb(th(0xecedf1, 0x30343c)))
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(
+            div()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(accent))
+                .text_color(rgb(th(0xffffff, 0x24262d)))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(asset.extension.to_uppercase()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(th(0x777d88, 0x9aa1ad)))
+                .child(asset.kind()),
+        )
+        .into_any_element()
+}

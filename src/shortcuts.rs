@@ -1,3 +1,541 @@
+use gpui_kit::KeyBinding;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+pub mod actions {
+    gpui_kit::actions!(
+        aerie,
+        [
+            NextAsset,
+            PreviousAsset,
+            TogglePreview,
+            ToggleSlideshow,
+            ClosePreview,
+            TrashSelection,
+            DuplicateAsset,
+            SelectAllAssets,
+            FocusSearch,
+            FocusSearchAll,
+            RenameSelection,
+            SwitchLibraryShortcut,
+            FocusColorFilter,
+            FocusDateFilter,
+            FocusDurationFilter,
+            FocusSizeFilter,
+            FocusBpmFilter,
+            FocusCameraFilter,
+            FocusNoteFilter,
+            FocusUrlFilter,
+            FocusWidthFilter,
+            FocusHeightFilter,
+            PasteImport,
+            QuickSearchOpen,
+            ToggleFilterPanel,
+            ResetFilterPanel,
+            CopyTagsShortcut,
+            PasteTagsShortcut,
+            LayoutGridMode,
+            LayoutJustifiedMode,
+            LayoutWaterfallMode,
+            LayoutListMode,
+            ViewAllMode,
+            ViewUnfiledMode,
+            ViewUntaggedMode,
+            ViewRecentMode,
+            ViewRandomMode,
+            ViewTrashMode,
+            ZoomInShortcut,
+            ZoomOutShortcut,
+            ZoomActualSize,
+            ZoomFitShortcut,
+            ToggleGrayscalePreview,
+            PlaybackStepForward,
+            PlaybackStepBackward,
+            PlaybackVolumeUp,
+            PlaybackVolumeDown,
+            PlaybackSpeedUp,
+            PlaybackSpeedDown,
+            PreviousVideoFrame,
+            NextVideoFrame,
+            PreviousTenVideoFrames,
+            NextTenVideoFrames,
+            CopyCurrentVideoFrame,
+            SaveCurrentVideoFrame,
+            CopyPathShortcut,
+            CopyFolderPathShortcut,
+            CopyNameShortcut,
+            CopyEagleLinkShortcut,
+            CopyBase64Shortcut,
+            CopyThumbnailShortcut,
+            RefreshThumbnailShortcut,
+            ClipboardThumbnailShortcut,
+            FileThumbnailShortcut,
+            ResetThumbnailShortcut,
+            RotateImageShortcut,
+            FlipImageShortcut,
+            ExportSelectionShortcut,
+            OpenSelectedAsset,
+            OpenAssetLink,
+            RevealSelectedFile,
+            ToggleFolderLock,
+            ToggleSidebarPanel,
+            ToggleInspectorPanel,
+            ToggleAllPanels,
+            ToggleCardNames,
+            ToggleCardMetadata,
+            OpenPreferences,
+            ToggleSubfolderItems,
+            ToggleCardAnnotations,
+            TogglePreviewNavigator,
+            AddToLastFolder,
+            UndoImageEdit,
+            RedoImageEdit
+        ]
+    );
+}
+
+use actions::*;
+
+pub fn shortcut_overrides_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+        .join("aerie")
+        .join("shortcuts.json")
+}
+
+pub fn shortcut_overrides() -> HashMap<String, String> {
+    let path = shortcut_overrides_path();
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(action, key)| {
+                    key.as_str().map(|key| (action.clone(), key.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn binding<A: gpui_kit::Action>(
+    _cx: &gpui_kit::App,
+    overrides: &HashMap<String, String>,
+    action_name: &str,
+    default: &'static str,
+    action: A,
+) -> Option<KeyBinding> {
+    let configured = overrides
+        .get(action_name)
+        .cloned()
+        .unwrap_or_else(|| default.to_string());
+    if configured.trim().is_empty() {
+        return None;
+    }
+    let configured: &'static str = Box::leak(configured.into_boxed_str());
+    let keystrokes = if gpui_kit::Keystroke::parse(configured).is_ok() {
+        configured
+    } else {
+        default
+    };
+    if keystrokes.trim().is_empty() || gpui_kit::Keystroke::parse(keystrokes).is_err() {
+        return None;
+    }
+    Some(KeyBinding::new(keystrokes, action, Some("Aerie && !Input")))
+}
+
+pub fn register_key_bindings(cx: &mut gpui_kit::App) {
+    let overrides = shortcut_overrides();
+    cx.clear_key_bindings();
+    cx.bind_keys(
+        [
+            binding(cx, &overrides, "NextAsset", "right", NextAsset),
+            binding(cx, &overrides, "PreviousAsset", "left", PreviousAsset),
+            binding(cx, &overrides, "TogglePreview", "space", TogglePreview),
+            binding(cx, &overrides, "ToggleSlideshow", "f5", ToggleSlideshow),
+            binding(cx, &overrides, "ClosePreview", "escape", ClosePreview),
+            binding(cx, &overrides, "TrashSelection", "delete", TrashSelection),
+            binding(
+                cx,
+                &overrides,
+                "TrashSelection",
+                "backspace",
+                TrashSelection,
+            ),
+            binding(cx, &overrides, "DuplicateAsset", "ctrl-d", DuplicateAsset),
+            binding(cx, &overrides, "SelectAllAssets", "ctrl-a", SelectAllAssets),
+            binding(cx, &overrides, "FocusSearch", "ctrl-f", FocusSearch),
+            binding(
+                cx,
+                &overrides,
+                "FocusSearchAll",
+                "ctrl-alt-f",
+                FocusSearchAll,
+            ),
+            binding(cx, &overrides, "RenameSelection", "f2", RenameSelection),
+            binding(
+                cx,
+                &overrides,
+                "SwitchLibraryShortcut",
+                "ctrl-l",
+                SwitchLibraryShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "FocusColorFilter",
+                "alt-c",
+                FocusColorFilter,
+            ),
+            binding(cx, &overrides, "FocusDateFilter", "alt-d", FocusDateFilter),
+            binding(
+                cx,
+                &overrides,
+                "FocusDurationFilter",
+                "",
+                FocusDurationFilter,
+            ),
+            binding(cx, &overrides, "FocusSizeFilter", "", FocusSizeFilter),
+            binding(cx, &overrides, "FocusBpmFilter", "", FocusBpmFilter),
+            binding(cx, &overrides, "FocusCameraFilter", "", FocusCameraFilter),
+            binding(cx, &overrides, "FocusNoteFilter", "", FocusNoteFilter),
+            binding(cx, &overrides, "FocusUrlFilter", "", FocusUrlFilter),
+            binding(cx, &overrides, "FocusWidthFilter", "", FocusWidthFilter),
+            binding(cx, &overrides, "FocusHeightFilter", "", FocusHeightFilter),
+            binding(cx, &overrides, "QuickSearchOpen", "ctrl-j", QuickSearchOpen),
+            binding(cx, &overrides, "PasteImport", "ctrl-v", PasteImport),
+            binding(
+                cx,
+                &overrides,
+                "ToggleFilterPanel",
+                "ctrl-shift-f",
+                ToggleFilterPanel,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ResetFilterPanel",
+                "ctrl-shift-alt-f",
+                ResetFilterPanel,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "CopyTagsShortcut",
+                "ctrl-shift-c",
+                CopyTagsShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PasteTagsShortcut",
+                "ctrl-shift-v",
+                PasteTagsShortcut,
+            ),
+            binding(cx, &overrides, "LayoutGridMode", "alt-1", LayoutGridMode),
+            binding(
+                cx,
+                &overrides,
+                "LayoutJustifiedMode",
+                "alt-2",
+                LayoutJustifiedMode,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "LayoutWaterfallMode",
+                "alt-3",
+                LayoutWaterfallMode,
+            ),
+            binding(cx, &overrides, "LayoutListMode", "alt-4", LayoutListMode),
+            binding(cx, &overrides, "ViewAllMode", "ctrl-1", ViewAllMode),
+            binding(cx, &overrides, "ViewUnfiledMode", "ctrl-2", ViewUnfiledMode),
+            binding(
+                cx,
+                &overrides,
+                "ViewUntaggedMode",
+                "ctrl-3",
+                ViewUntaggedMode,
+            ),
+            binding(cx, &overrides, "ViewRecentMode", "ctrl-4", ViewRecentMode),
+            binding(cx, &overrides, "ViewRandomMode", "ctrl-5", ViewRandomMode),
+            binding(cx, &overrides, "ViewTrashMode", "ctrl-7", ViewTrashMode),
+            binding(cx, &overrides, "ZoomInShortcut", "ctrl-=", ZoomInShortcut),
+            binding(cx, &overrides, "ZoomOutShortcut", "ctrl--", ZoomOutShortcut),
+            binding(cx, &overrides, "ZoomActualSize", "ctrl-0", ZoomActualSize),
+            binding(cx, &overrides, "ZoomFitShortcut", "ctrl-9", ZoomFitShortcut),
+            binding(
+                cx,
+                &overrides,
+                "ToggleGrayscalePreview",
+                "ctrl-alt-g",
+                ToggleGrayscalePreview,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackStepForward",
+                "ctrl-right",
+                PlaybackStepForward,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackStepBackward",
+                "ctrl-left",
+                PlaybackStepBackward,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackVolumeUp",
+                "ctrl-up",
+                PlaybackVolumeUp,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackVolumeDown",
+                "ctrl-down",
+                PlaybackVolumeDown,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackSpeedUp",
+                "shift-.",
+                PlaybackSpeedUp,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PlaybackSpeedDown",
+                "shift-,",
+                PlaybackSpeedDown,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "PreviousVideoFrame",
+                "[",
+                PreviousVideoFrame,
+            ),
+            binding(cx, &overrides, "NextVideoFrame", "]", NextVideoFrame),
+            binding(
+                cx,
+                &overrides,
+                "PreviousTenVideoFrames",
+                "shift-[",
+                PreviousTenVideoFrames,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "NextTenVideoFrames",
+                "shift-]",
+                NextTenVideoFrames,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "CopyCurrentVideoFrame",
+                "shift-c",
+                CopyCurrentVideoFrame,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "SaveCurrentVideoFrame",
+                "shift-s",
+                SaveCurrentVideoFrame,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "CopyPathShortcut",
+                "ctrl-alt-c",
+                CopyPathShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "CopyFolderPathShortcut",
+                "ctrl-alt-shift-c",
+                CopyFolderPathShortcut,
+            ),
+            binding(cx, &overrides, "CopyNameShortcut", "", CopyNameShortcut),
+            binding(
+                cx,
+                &overrides,
+                "CopyEagleLinkShortcut",
+                "",
+                CopyEagleLinkShortcut,
+            ),
+            binding(cx, &overrides, "CopyBase64Shortcut", "", CopyBase64Shortcut),
+            binding(
+                cx,
+                &overrides,
+                "CopyThumbnailShortcut",
+                "",
+                CopyThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "RefreshThumbnailShortcut",
+                "ctrl-alt-r",
+                RefreshThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ClipboardThumbnailShortcut",
+                "ctrl-shift-alt-t",
+                ClipboardThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "FileThumbnailShortcut",
+                "ctrl-alt-t",
+                FileThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ResetThumbnailShortcut",
+                "",
+                ResetThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "RotateImageShortcut",
+                "shift-r",
+                RotateImageShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "FlipImageShortcut",
+                "shift-f",
+                FlipImageShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ExportSelectionShortcut",
+                "ctrl-e",
+                ExportSelectionShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "OpenSelectedAsset",
+                "shift-enter",
+                OpenSelectedAsset,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "OpenAssetLink",
+                "ctrl-shift-o",
+                OpenAssetLink,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "RevealSelectedFile",
+                "ctrl-enter",
+                RevealSelectedFile,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleFolderLock",
+                "ctrl-shift-l",
+                ToggleFolderLock,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleSidebarPanel",
+                "ctrl-alt-1",
+                ToggleSidebarPanel,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleInspectorPanel",
+                "ctrl-alt-2",
+                ToggleInspectorPanel,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleAllPanels",
+                "ctrl-alt-3",
+                ToggleAllPanels,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardNames",
+                "ctrl-alt-4",
+                ToggleCardNames,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardMetadata",
+                "ctrl-alt-5",
+                ToggleCardMetadata,
+            ),
+            binding(cx, &overrides, "OpenPreferences", "ctrl-,", OpenPreferences),
+            binding(
+                cx,
+                &overrides,
+                "ToggleSubfolderItems",
+                "ctrl-alt-7",
+                ToggleSubfolderItems,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardAnnotations",
+                "ctrl-alt-6",
+                ToggleCardAnnotations,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "TogglePreviewNavigator",
+                "ctrl-alt-8",
+                TogglePreviewNavigator,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "AddToLastFolder",
+                "shift-d",
+                AddToLastFolder,
+            ),
+            binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
+            binding(
+                cx,
+                &overrides,
+                "RedoImageEdit",
+                "ctrl-shift-z",
+                RedoImageEdit,
+            ),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+}
+
 pub struct ShortcutSpec {
     pub action: &'static str,
     pub label: &'static str,
