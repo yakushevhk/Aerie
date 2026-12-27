@@ -143,6 +143,13 @@ struct PendingCustomExport {
 }
 
 #[derive(Clone, Debug)]
+struct PendingArchiveExport {
+    assets: Vec<Asset>,
+    destination_directory: PathBuf,
+    library_root: PathBuf,
+}
+
+#[derive(Clone, Debug)]
 struct AssetDrag {
     asset_ids: Vec<String>,
     source_index: usize,
@@ -506,6 +513,8 @@ struct Aerie {
     backup_control: Option<Arc<ImportControl>>,
     export_control: Option<Arc<ExportControl>>,
     pending_custom_export: Option<PendingCustomExport>,
+    archive_export_control: Option<Arc<ImportControl>>,
+    pending_archive_export: Option<PendingArchiveExport>,
     pending_import_resume: Vec<PathBuf>,
     import_errors: Vec<String>,
     status: String,
@@ -1340,6 +1349,8 @@ impl Aerie {
             backup_control: None,
             export_control: None,
             pending_custom_export: None,
+            archive_export_control: None,
+            pending_archive_export: None,
             pending_import_resume: Vec::new(),
             import_errors: Vec::new(),
             status,

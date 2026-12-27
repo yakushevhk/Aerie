@@ -259,6 +259,145 @@ impl Aerie {
         .detach();
     }
 
+    pub(crate) fn cancel_archive_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(control) = &self.archive_export_control {
+            control.cancel();
+            self.status = tr("Cancelling Eaglepack export").into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn retry_archive_export(&mut self, cx: &mut Context<Self>) {
+        if self.archive_export_control.is_some() {
+            self.status = "An Eaglepack export is already running".into();
+            cx.notify();
+            return;
+        }
+        let Some(pending) = self.pending_archive_export.take() else {
+            return;
+        };
+        self.start_archive_export(pending, cx);
+    }
+
+    fn start_archive_export(&mut self, pending: PendingArchiveExport, cx: &mut Context<Self>) {
+        if self.archive_export_control.is_some() {
+            self.status = "An Eaglepack export is already running".into();
+            cx.notify();
+            return;
+        }
+        if pending.assets.is_empty() {
+            self.pending_archive_export = None;
+            self.status = "Eaglepack export has no selected assets".into();
+            cx.notify();
+            return;
+        }
+        let control = Arc::new(ImportControl::default());
+        let pack_path = aerie::library::unique_export_path(
+            &pending.destination_directory,
+            "selection.eaglepack",
+        );
+        let pack_name = pack_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("selection.eaglepack")
+            .to_string();
+        self.archive_export_control = Some(control.clone());
+        self.pending_archive_export = None;
+        self.status = format!(
+            "{} · {} · {}",
+            tr("Exporting Eaglepack"),
+            pending.assets.len(),
+            pack_name
+        );
+        cx.notify();
+
+        let task_control = control.clone();
+        let task_pending = pending.clone();
+        let task_pack_path = pack_path.clone();
+        let task = cx.background_spawn(async move {
+            let library = aerie::library::Library::open_read_only(task_pending.library_root)?;
+            library.export_eaglepack_with_control(
+                &task_pending.assets,
+                &task_pack_path,
+                Some(task_control),
+            )
+        });
+
+        let progress_control = control.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .archive_export_control
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &progress_control));
+                        if !active {
+                            return false;
+                        }
+                        let (completed, total) = progress_control.progress();
+                        app.status = if progress_control.is_cancelled() {
+                            format!(
+                                "{} · {completed}/{total}",
+                                tr("Cancelling Eaglepack export")
+                            )
+                        } else {
+                            format!("{} · {completed}/{total}", tr("Exporting Eaglepack"))
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let completion_pending = pending;
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |app, cx| {
+                app.archive_export_control = None;
+                let cancelled = control.is_cancelled();
+                match outcome {
+                    Ok(()) => {
+                        app.pending_archive_export = None;
+                        app.status = format!(
+                            "{} · {} · {}",
+                            tr("Eaglepack export completed"),
+                            completion_pending.assets.len(),
+                            pack_name
+                        );
+                    }
+                    Err(error) => {
+                        app.pending_archive_export = Some(completion_pending.clone());
+                        app.status = if cancelled {
+                            format!(
+                                "{} · {}",
+                                tr("Eaglepack export cancelled"),
+                                tr("Retry export")
+                            )
+                        } else {
+                            format!(
+                                "{} · {}",
+                                tr("Eaglepack export failed"),
+                                format!("{error:#}")
+                            )
+                        };
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn export_selected(&mut self, cx: &mut Context<Self>) {
         self.export_selected_with_mode(cx, SelectedExportMode::Bundle);
     }
@@ -286,6 +425,31 @@ impl Aerie {
             .filter_map(|id| self.assets.iter().find(|asset| asset.id == id).cloned())
             .collect();
         if assets.is_empty() {
+            return;
+        }
+        let harness_destination = if cfg!(debug_assertions) {
+            std::env::var("AERIE_TEST_ARCHIVE_EXPORT_DIRECTORY").ok()
+        } else {
+            None
+        };
+        if matches!(mode, SelectedExportMode::EaglepackOnly)
+            && let Some(destination) = harness_destination
+            && !destination.trim().is_empty()
+        {
+            let Some(library_root) = self.library.as_ref().map(|library| library.root.clone())
+            else {
+                self.status = "No library is open for Eaglepack export".into();
+                cx.notify();
+                return;
+            };
+            self.start_archive_export(
+                PendingArchiveExport {
+                    assets,
+                    destination_directory: PathBuf::from(destination),
+                    library_root,
+                },
+                cx,
+            );
             return;
         }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -361,6 +525,25 @@ impl Aerie {
                                 return;
                             }
 
+                            if matches!(mode, SelectedExportMode::EaglepackOnly) {
+                                let Some(library_root) =
+                                    app.library.as_ref().map(|library| library.root.clone())
+                                else {
+                                    app.status = "No library is open for Eaglepack export".into();
+                                    cx.notify();
+                                    return;
+                                };
+                                app.start_archive_export(
+                                    PendingArchiveExport {
+                                        assets: assets.clone(),
+                                        destination_directory: destination.clone(),
+                                        library_root,
+                                    },
+                                    cx,
+                                );
+                                return;
+                            }
+
                             let mut exported = 0;
                             let mut failed = 0;
                             if matches!(
@@ -384,12 +567,10 @@ impl Aerie {
                                 .and_then(|name| name.to_str())
                                 .unwrap_or("selection.eaglepack")
                                 .to_string();
-                            let pack_written = matches!(
-                                mode,
-                                SelectedExportMode::Bundle | SelectedExportMode::EaglepackOnly
-                            ) && app.library.as_ref().is_some_and(|library| {
-                                library.export_eaglepack(&assets, &pack_path).is_ok()
-                            });
+                            let pack_written = mode == SelectedExportMode::Bundle
+                                && app.library.as_ref().is_some_and(|library| {
+                                    library.export_eaglepack(&assets, &pack_path).is_ok()
+                                });
                             let eagle_library_written = mode == SelectedExportMode::Bundle
                                 && app.library.as_ref().is_some_and(|library| {
                                     library

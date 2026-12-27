@@ -370,3 +370,69 @@ The five final wide WebP outputs were additionally opened with Pillow verificati
 | Wide evidence | PASS for progress/cancelled/success |
 | Restored 74-asset regression launch | PASS at 800x600 dark and 1280x800 light — `docs/evidence/export-regression-800.png`, `docs/evidence/export-regression-1280.png` |
 | Native latency/input-to-paint | BLOCKED/UNSUPPORTED, not claimed |
+
+## Eaglepack archive export lifecycle acceptance — 2026-12-27
+
+### Scope and implementation
+
+This bounded stage closed the remaining explicit Eaglepack archive-export lifecycle gap for the existing `Export as .eaglepack` action. It did not add API capabilities, merge, deploy, force-push, or claim native input-to-paint/external-drag evidence. Raster custom export behavior was preserved and remains covered by the preceding acceptance section.
+
+| Area | Exact implementation | Result |
+| --- | --- | --- |
+| Background archive lifecycle | `PendingArchiveExport` at `src/main.rs:146` and `archive_export_control`/`pending_archive_export` at `src/main.rs:516-517` retain the selected asset snapshot, destination directory and library root. `src/app_library_tools.rs:262-399` starts export on a background executor, updates progress, exposes cancel, and keeps the complete archive job for explicit retry after cancellation or error. | PASS |
+| Read-only export connection | `Library::open_read_only` at `src/library.rs:1916` opens the existing SQLite database read-only for background archive export instead of rerunning library-open recovery/migration side effects. `read_only_library_connection_can_export_eaglepack` at `src/library.rs:11832` covers this path. | PASS |
+| Cooperative cancellation | `copy_stream_with_cancellation` at `src/library.rs:1494` checks cancellation inside streaming writes; `export_eaglepack_with_control` at `src/library.rs:2631` also checks before each asset and after ZIP finalization before publication. Cancellation can stop mid-file, but not inside the final central-directory write itself. | PASS within cooperative scope |
+| Atomic publication | The archive is written to `.aerie-writing-*` in the destination and published only through existing no-overwrite atomic publication. Cancellation/error drops the temporary file through RAII; no partial final `.eaglepack` is intentionally published. | PASS |
+| Collision and error recovery | `unique_export_path` collision recovery is regression-covered in `eaglepack_export_refuses_overwrite_and_precancelled_export_leaves_no_file`; `eaglepack_source_error_preserves_destination_and_retry_recovers` at `src/library.rs:11954` proves missing-source failure leaves no archive/temp artifacts and succeeds after the source is restored. | PASS |
+| Toolbar design | Archive cancel/retry controls use the same compact operation-control slot as raster export at `src/app_layout.rs:1530-1564`, with compact labels at narrow widths, localized Russian status, and disabled cancelling state after the cancel click. | PASS |
+| Debug harness | `AERIE_TEST_ARCHIVE_EXPORT_DIRECTORY` at `src/app_library_tools.rs:425-448` is debug-build-only and bypasses only the native portal folder-picker step after the real context-menu action. `AERIE_TEST_ARCHIVE_EXPORT_COPY_DELAY_MS` at `src/library.rs:1505-1511` is debug-build-only and was used to slow synthetic writes enough for nested-harness clicks/captures. Neither hook bypasses archive encoding, cancellation, errors, retry or publication; release builds do not use them. | PASS, harness limitation disclosed |
+
+### Regression coverage
+
+`eaglepack_cancel_during_write_retries_and_verifies_content_hash` at `src/library.rs:11852` uses a synthetic noisy image and a write-progress hook to cancel deterministically after real archive bytes have been written, proves no final/temporary archive and unchanged sentinel bytes, retries the whole archive, then verifies `pack.json`, thumbnail entry and SHA-256 equality between the archived original and managed source bytes. This test does not use the debug write-delay hook.
+
+Cancellation retry is intentionally whole-archive retry rather than remaining-file resume: one `.eaglepack` is an indivisible archive, and partially written archive members are never published as resumable state.
+
+### Native GPUI verification
+
+Real nested-Weston GPUI was used with temporary synthetic fixtures. The wide fixture was six 6000x4000 BMP images, about 68.7 MiB each, exported as one archive of about 432 MiB. The compact error/retry fixture used one such BMP. Temporary fixtures were removed afterward and the local library was restored to 74 non-trash assets/about 22 MiB.
+
+| State/journey | Viewport | Result | Evidence |
+| --- | --- | --- | --- |
+| Progress during real archive export | 1280x800 dark | PASS — toolbar/status showed localized progress `Отмена · 2/6` / `Экспорт Eaglepack · 2/6`; cancel remained reachable. | `docs/evidence/archive-progress-1280.png` |
+| User cancellation during writing | 1280x800 dark | PASS — cancel was clicked while the archive was being written; final `.eaglepack` was absent, `.aerie-writing-*` count was zero, retry appeared, and sentinel SHA-256 remained `52b13a46d7c85628721289f3506211eb987f3d857cfa3f590daeab3e75d49a95`. | `docs/evidence/archive-cancelled-1280.png` |
+| Retry after cancellation | 1280x800 dark | PASS — explicit whole-archive retry completed. The resulting archive had 19 entries, six `pack.json` images and six thumbnails; all six archived original content SHA-256 hashes matched managed source bytes; no temporary files remained and sentinel hash was unchanged. | `docs/evidence/archive-success-1280.png` |
+| Compact progress | 800x600 dark | PASS — compact `Отмена · 0/1` remained visible after search instead of clipping while archive export was active. | `docs/evidence/archive-progress-800.png` |
+| Compact cancellation | 800x600 dark | PASS — compact cancellation produced the localized cancelled/retry state; no final or temporary archive existed and sentinel SHA-256 remained `d553bcc4132270f8e257493771476145dedc3cf3c5712cf49801fd763f44fdaa`. | `docs/evidence/archive-cancelled-800.png` |
+| Error state | 800x600 dark | PASS — read-only destination produced visible localized `Ошибка Eaglepack · Permission denied` with compact retry; no final or temporary archive existed and sentinel bytes were unchanged. | `docs/evidence/archive-error-800.png` |
+| Retry/success at compact width | 800x600 dark | PASS — after chmod made the destination writable, retry completed one valid archive: 4 entries, one image, archived original SHA-256 matched source, no temp files, sentinel unchanged. | `docs/evidence/archive-success-800.png` |
+| Restored fixture regression | 800x600 dark and 1280x800 light | PASS — final binary opened the restored 74-asset fixture normally after deleting temporary fixtures. | `docs/evidence/archive-regression-800.png`, `docs/evidence/archive-regression-1280.png` |
+
+### Automated verification
+
+- `cargo fmt --check`: PASS.
+- `cargo test --locked`: PASS — 109 library tests plus 5 integration tests passed, 0 failed.
+- `cargo clippy --locked`: exit 0; warnings remain and this is not a zero-warning claim.
+
+### Limits and non-claims
+
+- Cancellation is cooperative at streaming-copy boundaries and before publication; it cannot interrupt the ZIP central-directory write or atomic publication once those very small final steps begin.
+- Retry rewrites the complete archive from the original selected asset snapshot. It is not partial member resume.
+- The `Export selected…` bundle path still performs its additional bundle/eagle-library work through the older synchronous flow; this gate covers the explicit `Export as .eaglepack` archive action.
+- The native xdg-desktop-portal folder picker itself could not be driven reliably by synthetic input in the nested harness, so the debug-only destination override was used after real UI confirmation. Archive lifecycle behavior after destination selection was real.
+- Debug write delay was used only to make the fast synthetic nested-harness export manually clickable/capturable. No timing, latency, input-to-paint, continuous-resize or external drag/drop claim is made.
+
+| Area | Status |
+| --- | --- |
+| Synthetic large archive progress | PASS |
+| User cancellation during writing | PASS |
+| No partial final archive after cancellation/error | PASS within cooperative cancellation scope |
+| State cleanup and explicit retry | PASS |
+| Archive entries and content hashes | PASS |
+| Collision recovery | PASS in regression tests |
+| Error recovery | PASS in regression tests and GPUI read-only destination journey |
+| Unrelated destination files preserved | PASS |
+| 800x600 compact evidence | PASS for progress/cancelled/error/success |
+| Wide evidence | PASS for progress/cancelled/success |
+| Raster export regression | PASS through existing test suite; raster implementation path unchanged |
+| Native latency/input-to-paint/external drag | BLOCKED/UNSUPPORTED, not claimed |

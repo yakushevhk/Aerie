@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
-use rusqlite::{Connection, OptionalExtension as _, params, params_from_iter};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params, params_from_iter};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::ffi::CString;
@@ -1495,6 +1495,7 @@ fn copy_stream_with_cancellation<R: std::io::Read, W: std::io::Write>(
     input: &mut R,
     output: &mut W,
     should_cancel: &dyn Fn() -> bool,
+    bytes_written: &dyn Fn(u64),
 ) -> Result<u64> {
     let mut buffer = vec![0_u8; 1024 * 1024];
     let mut copied = 0_u64;
@@ -1502,12 +1503,20 @@ fn copy_stream_with_cancellation<R: std::io::Read, W: std::io::Write>(
         if should_cancel() {
             bail!("export cancelled");
         }
+        if cfg!(debug_assertions)
+            && let Ok(delay_ms) = std::env::var("AERIE_TEST_ARCHIVE_EXPORT_COPY_DELAY_MS")
+            && let Ok(delay_ms) = delay_ms.parse::<u64>()
+            && delay_ms > 0
+        {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
         let read = input.read(&mut buffer)?;
         if read == 0 {
             break;
         }
         output.write_all(&buffer[..read])?;
         copied += read as u64;
+        bytes_written(copied);
     }
     Ok(copied)
 }
@@ -1904,6 +1913,15 @@ impl Library {
 
     pub fn open_default() -> Result<Self> {
         Self::open(Self::default_root())
+    }
+
+    pub fn open_read_only(root: PathBuf) -> Result<Self> {
+        let root = fs::canonicalize(&root).unwrap_or(root);
+        let database = root.join("library.db");
+        let conn = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("open library read-only {}", database.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        Ok(Self { root, conn })
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
@@ -2616,6 +2634,16 @@ impl Library {
         destination: &Path,
         control: Option<Arc<ImportControl>>,
     ) -> Result<()> {
+        self.export_eaglepack_with_control_and_write_progress(assets, destination, control, None)
+    }
+
+    fn export_eaglepack_with_control_and_write_progress(
+        &self,
+        assets: &[Asset],
+        destination: &Path,
+        control: Option<Arc<ImportControl>>,
+        write_progress: Option<&dyn Fn(u64)>,
+    ) -> Result<()> {
         if destination.exists() {
             bail!("eaglepack destination already exists");
         }
@@ -2645,6 +2673,9 @@ impl Library {
         {
             bail!("export cancelled");
         }
+        if let Some(control) = control.as_ref() {
+            control.add_total(assets.len());
+        }
         let temporary = parent.join(format!(
             ".aerie-writing-{}-{}.eaglepack",
             std::process::id(),
@@ -2655,6 +2686,11 @@ impl Library {
         let mut zip = zip::ZipWriter::new(output);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
+        let bytes_written = |copied: u64| {
+            if let Some(progress) = write_progress {
+                progress(copied);
+            }
+        };
         let entries = self.folder_entries().unwrap_or_default();
         let mut folder_ids = std::collections::HashMap::<String, String>::new();
         for asset in assets {
@@ -2674,6 +2710,12 @@ impl Library {
         }
         let mut images = Vec::new();
         for asset in assets {
+            if control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+            {
+                bail!("export cancelled");
+            }
             let mut metadata = self.source_metadata(&asset.id).unwrap_or_default();
             metadata.insert("id".into(), Value::from(asset.id.clone()));
             metadata.insert(
@@ -2800,11 +2842,16 @@ impl Library {
             let archive_name = safe_archive_file_name(asset);
             zip.start_file(format!("{prefix}/{archive_name}"), options)?;
             let mut original = fs::File::open(&asset.managed_path)?;
-            copy_stream_with_cancellation(&mut original, &mut zip, &|| {
-                control
-                    .as_ref()
-                    .is_some_and(|control| control.is_cancelled())
-            })?;
+            copy_stream_with_cancellation(
+                &mut original,
+                &mut zip,
+                &|| {
+                    control
+                        .as_ref()
+                        .is_some_and(|control| control.is_cancelled())
+                },
+                &bytes_written,
+            )?;
             if let Some(objects_directory) = asset.managed_path.parent()
                 && let Some(subtitle_path) =
                     crate::subtitles::subtitle_sidecar_path(objects_directory, &asset.id)
@@ -2817,22 +2864,35 @@ impl Library {
                 let stem = sanitize_portable_file_name(stem, "asset");
                 zip.start_file(format!("{prefix}/{stem}.{extension}"), options)?;
                 let mut subtitle = fs::File::open(&subtitle_path)?;
-                copy_stream_with_cancellation(&mut subtitle, &mut zip, &|| {
-                    control
-                        .as_ref()
-                        .is_some_and(|control| control.is_cancelled())
-                })?;
+                copy_stream_with_cancellation(
+                    &mut subtitle,
+                    &mut zip,
+                    &|| {
+                        control
+                            .as_ref()
+                            .is_some_and(|control| control.is_cancelled())
+                    },
+                    &bytes_written,
+                )?;
             }
             if let Some(thumbnail) = &asset.thumbnail_path {
                 if thumbnail.is_file() {
                     zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
                     let mut thumbnail_file = fs::File::open(thumbnail)?;
-                    copy_stream_with_cancellation(&mut thumbnail_file, &mut zip, &|| {
-                        control
-                            .as_ref()
-                            .is_some_and(|control| control.is_cancelled())
-                    })?;
+                    copy_stream_with_cancellation(
+                        &mut thumbnail_file,
+                        &mut zip,
+                        &|| {
+                            control
+                                .as_ref()
+                                .is_some_and(|control| control.is_cancelled())
+                        },
+                        &bytes_written,
+                    )?;
                 }
+            }
+            if let Some(control) = control.as_ref() {
+                control.complete_one();
             }
         }
         let folders = eagle_folder_tree(&folder_ids, &entries);
@@ -2866,6 +2926,12 @@ impl Library {
         zip.start_file("pack.json", options)?;
         zip.write_all(serde_json::to_string_pretty(&pack)?.as_bytes())?;
         drop(zip.finish()?);
+        if control
+            .as_ref()
+            .is_some_and(|control| control.is_cancelled())
+        {
+            bail!("export cancelled");
+        }
         publish_temporary_file_no_overwrite(&temporary, destination)?;
         cleanup.commit();
         Ok(())
@@ -11726,6 +11792,18 @@ mod tests {
         let original = fs::read(&pack).unwrap();
         assert!(library.export_eaglepack(&[asset.clone()], &pack).is_err());
         assert_eq!(fs::read(&pack).unwrap(), original);
+        let collision_recovery = unique_export_path(&seed_dir, "selection.eaglepack");
+        assert_eq!(
+            collision_recovery
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("selection-2.eaglepack")
+        );
+        library
+            .export_eaglepack(&[asset.clone()], &collision_recovery)
+            .unwrap();
+        assert!(collision_recovery.is_file());
+        assert_eq!(fs::read(&pack).unwrap(), original);
         let cancelled = seed_dir.join("cancelled.eaglepack");
         let control = Arc::new(ImportControl::default());
         control.cancel();
@@ -11747,6 +11825,185 @@ mod tests {
             0
         );
         let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn read_only_library_connection_can_export_eaglepack() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-readonly-{}", Uuid::new_v4()));
+        let output =
+            std::env::temp_dir().join(format!("aerie-pack-readonly-out-{}", Uuid::new_v4()));
+        fs::create_dir_all(&output).unwrap();
+        let seed = output.join("readonly.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([9, 8, 7]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed.clone()]).unwrap().assets[0].clone();
+        let read_only = Library::open_read_only(root.clone()).unwrap();
+        let pack = output.join("readonly.eaglepack");
+        read_only.export_eaglepack(&[asset], &pack).unwrap();
+        assert!(pack.is_file());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(output);
+    }
+
+    #[test]
+    fn eaglepack_cancel_during_write_retries_and_verifies_content_hash() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-cancel-{}", Uuid::new_v4()));
+        let output = std::env::temp_dir().join(format!("aerie-pack-cancel-out-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-pack-cancel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("noise.png");
+        image::RgbImage::from_fn(1536, 1536, |x, y| {
+            let value = x
+                .wrapping_mul(1_664_525)
+                .wrapping_add(y.wrapping_mul(1_013_904_223))
+                .wrapping_add(42);
+            image::Rgb([
+                (value & 0xff) as u8,
+                ((value >> 8) & 0xff) as u8,
+                ((value >> 16) & 0xff) as u8,
+            ])
+        })
+        .save(&seed)
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let (_, source_hash) = sha256_file(&asset.managed_path).unwrap();
+        let sentinel = output.join("sentinel.txt");
+        let sentinel_bytes = b"do not remove unrelated export files".to_vec();
+        fs::write(&sentinel, &sentinel_bytes).unwrap();
+        let pack = output.join("selection.eaglepack");
+        let control = Arc::new(ImportControl::default());
+        let saw_write = AtomicBool::new(false);
+        let cancel_during_write = |copied: u64| {
+            if copied > 0 {
+                saw_write.store(true, AtomicOrdering::Relaxed);
+                control.cancel();
+            }
+        };
+        let error = library
+            .export_eaglepack_with_control_and_write_progress(
+                &[asset.clone()],
+                &pack,
+                Some(control.clone()),
+                Some(&cancel_during_write),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("export cancelled"));
+        assert!(saw_write.load(AtomicOrdering::Relaxed));
+        assert!(!pack.exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        assert_eq!(control.progress(), (0, 1));
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".aerie-writing-"))
+                .count(),
+            0
+        );
+
+        let retry_control = Arc::new(ImportControl::default());
+        library
+            .export_eaglepack_with_control(&[asset.clone()], &pack, Some(retry_control.clone()))
+            .unwrap();
+        assert!(pack.is_file());
+        assert_eq!(retry_control.progress(), (1, 1));
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        let archive_file = fs::File::open(&pack).unwrap();
+        let mut archive = zip::ZipArchive::new(archive_file).unwrap();
+        let mut exported_original = Vec::new();
+        std::io::Read::read_to_end(
+            &mut archive
+                .by_name(&format!("{}.info/noise.png", asset.id))
+                .expect("exported original"),
+            &mut exported_original,
+        )
+        .unwrap();
+        assert_eq!(hex::encode(Sha256::digest(&exported_original)), source_hash);
+        assert!(archive.by_name("pack.json").is_ok());
+        assert!(
+            archive
+                .by_name(&format!("{}.info/_thumbnail.png", asset.id))
+                .is_ok()
+        );
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".aerie-writing-"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(output);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn eaglepack_source_error_preserves_destination_and_retry_recovers() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-error-{}", Uuid::new_v4()));
+        let output = std::env::temp_dir().join(format!("aerie-pack-error-out-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-pack-error-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("recover.png");
+        image::RgbImage::from_pixel(24, 24, image::Rgb([20, 120, 220]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let original_bytes = fs::read(&asset.managed_path).unwrap();
+        let sentinel = output.join("sentinel.bin");
+        let sentinel_bytes = b"sentinel".to_vec();
+        fs::write(&sentinel, &sentinel_bytes).unwrap();
+        fs::remove_file(&asset.managed_path).unwrap();
+        let pack = output.join("selection.eaglepack");
+        assert!(
+            library
+                .export_eaglepack_with_control(
+                    &[asset.clone()],
+                    &pack,
+                    Some(Arc::new(ImportControl::default())),
+                )
+                .is_err()
+        );
+        assert!(!pack.exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        fs::write(&asset.managed_path, &original_bytes).unwrap();
+        library
+            .export_eaglepack_with_control(
+                &[asset.clone()],
+                &pack,
+                Some(Arc::new(ImportControl::default())),
+            )
+            .unwrap();
+        assert!(pack.is_file());
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".aerie-writing-"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(output);
         let _ = fs::remove_dir_all(seed_dir);
     }
 

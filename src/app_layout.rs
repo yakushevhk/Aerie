@@ -1527,6 +1527,38 @@ impl Aerie {
                     .into_any_element(),
             );
         }
+        if let Some(control) = &self.archive_export_control {
+            let (completed, total) = control.progress();
+            let cancelling = control.is_cancelled();
+            operation_controls.push(
+                Button::new("cancel-archive-export")
+                    .danger()
+                    .xsmall()
+                    .label(if cancelling {
+                        tr("Cancelling").to_string()
+                    } else if total == 0 {
+                        tr(if compact { "Cancel" } else { "Cancel export" }).to_string()
+                    } else {
+                        format!(
+                            "{} · {completed}/{total}",
+                            tr(if compact { "Cancel" } else { "Cancel export" })
+                        )
+                    })
+                    .disabled(cancelling)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_archive_export(cx)))
+                    .into_any_element(),
+            );
+        }
+        if self.archive_export_control.is_none() && self.pending_archive_export.is_some() {
+            operation_controls.push(
+                Button::new("retry-archive-export")
+                    .outline()
+                    .xsmall()
+                    .label(tr(if compact { "Retry" } else { "Retry export" }))
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_archive_export(cx)))
+                    .into_any_element(),
+            );
+        }
         if self.export_control.is_none() && self.pending_custom_export.is_some() {
             operation_controls.push(
                 Button::new("retry-custom-export")
