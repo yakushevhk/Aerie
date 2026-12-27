@@ -2328,6 +2328,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         "dae" => parse_dae_wireframe(source)?,
         "fbx" => parse_fbx_wireframe(source)?,
         "ply" => parse_ply_wireframe(source)?,
+        "3mf" => parse_3mf_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2462,6 +2463,59 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                 }
             }
         }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_3mf_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let file = fs::File::open(source)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut model_name = None;
+    for index in 0..archive.len() {
+        let name = archive.by_index(index)?.name().to_string();
+        if name.ends_with(".model") {
+            model_name = Some(name);
+            break;
+        }
+    }
+    let model_name = model_name.ok_or_else(|| anyhow::anyhow!("3MF model XML not found"))?;
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name(&model_name)?, &mut xml)?;
+    let vertex_pattern = regex::Regex::new(
+        r##"<vertex[^>]+x=["']([^"']+)["'][^>]+y=["']([^"']+)["'][^>]+z=["']([^"']+)["'][^>]*/?>"##,
+    )?;
+    let vertices = vertex_pattern
+        .captures_iter(&xml)
+        .filter_map(|captures| {
+            Some([
+                captures.get(1)?.as_str().parse::<f32>().ok()?,
+                captures.get(2)?.as_str().parse::<f32>().ok()?,
+                captures.get(3)?.as_str().parse::<f32>().ok()?,
+            ])
+        })
+        .collect::<Vec<_>>();
+    let triangle_pattern = regex::Regex::new(
+        r##"<triangle[^>]+v1=["'](\d+)["'][^>]+v2=["'](\d+)["'][^>]+v3=["'](\d+)["'][^>]*/?>"##,
+    )?;
+    let mut edges = Vec::new();
+    for captures in triangle_pattern.captures_iter(&xml) {
+        let triangle = [
+            captures
+                .get(1)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+            captures
+                .get(2)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+            captures
+                .get(3)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+        ];
+        if let [Some(a), Some(b), Some(c)] = triangle {
+            edges.extend([(a, b), (b, c), (c, a)]);
+        }
+    }
+    if vertices.len() < 2 || edges.is_empty() {
+        bail!("3MF mesh is incomplete");
     }
     Ok((vertices, edges))
 }
@@ -4278,6 +4332,34 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_3mf_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-3mf-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.3mf");
+        let file = fs::File::create(&source).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("3D/3dmodel.model", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(
+            &mut archive,
+            br#"<?xml version="1.0"?><model><resources><object><mesh><vertices>
+<vertex x="-1" y="-1" z="0"/><vertex x="1" y="-1" z="0"/><vertex x="1" y="1" z="0"/><vertex x="-1" y="1" z="0"/>
+</vertices><triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="2" v3="3"/></triangles>
+</mesh></object></resources></model>"#,
+        )
+        .unwrap();
+        archive.finish().unwrap();
+        let (vertices, edges) = parse_3mf_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
