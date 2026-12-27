@@ -1,40 +1,66 @@
 use crate::library::Library;
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
 use crate::neural::{neural_image_embedding_bytes, neural_text_embedding};
+use crate::plugins::{manifest_declares_thumbnail_hook, plugin_identity, policy_for_plugin_id};
+use crate::security::{
+    ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 use std::thread;
 use tiny_http::{Method, Response, Server, StatusCode};
 
 pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
+    let security = Arc::new(RwLock::new(load_or_create()));
+    let rate_limits = Arc::new(Mutex::new(ApiRateLimiter::default()));
     for port in [41595_u16, 41695, 41795] {
         if let Ok(server) = Server::http(("127.0.0.1", port)) {
-            thread::spawn(move || serve(server, root));
+            let security = security.clone();
+            let rate_limits = rate_limits.clone();
+            thread::spawn(move || serve(server, root, port, security, rate_limits));
             return Some(port);
         }
     }
     None
 }
 
-fn serve(server: Server, root: Arc<RwLock<PathBuf>>) {
+fn serve(
+    server: Server,
+    root: Arc<RwLock<PathBuf>>,
+    port: u16,
+    security: Arc<RwLock<ApiSecurityConfig>>,
+    rate_limits: Arc<Mutex<ApiRateLimiter>>,
+) {
     for mut request in server.incoming_requests() {
-        let extension_origin = request
+        let browser_origin = request
             .headers()
             .iter()
             .find(|header| header.field.equiv("Origin"))
             .map(|header| header.value.as_str().to_string())
-            .filter(|origin| {
-                origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
-            });
-        let mut response = handle(&mut request, &root);
-        if let Some(origin) = extension_origin {
+            .filter(|origin| allowed_browser_origin(origin, port));
+        let mut response = handle(&mut request, &root, port, &security, &rate_limits);
+        if let Some(origin) = browser_origin {
             if let Ok(header) = tiny_http::Header::from_bytes(
                 &b"Access-Control-Allow-Origin"[..],
                 origin.as_bytes(),
+            ) {
+                response.add_header(header);
+            }
+            if let Ok(header) = tiny_http::Header::from_bytes(
+                &b"Access-Control-Allow-Headers"[..],
+                &b"authorization,content-type"[..],
+            ) {
+                response.add_header(header);
+            }
+            if let Ok(header) = tiny_http::Header::from_bytes(
+                &b"Access-Control-Allow-Methods"[..],
+                &b"GET,POST,OPTIONS"[..],
             ) {
                 response.add_header(header);
             }
@@ -46,29 +72,164 @@ fn serve(server: Server, root: Arc<RwLock<PathBuf>>) {
     }
 }
 
+fn is_extension_origin(origin: &str) -> bool {
+    origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
+}
+
+fn allowed_browser_origin(origin: &str, port: u16) -> bool {
+    is_extension_origin(origin)
+        || origin == format!("http://127.0.0.1:{port}")
+        || origin == format!("http://localhost:{port}")
+}
+
+fn valid_host_header(host: &str, port: u16) -> bool {
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
+fn security_error(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    json_response(
+        StatusCode(status),
+        json!({ "status": "error", "message": message }),
+    )
+}
+
+fn required_scope(method: &Method, path: &str) -> ApiScope {
+    if *method == Method::Get {
+        return ApiScope::Read;
+    }
+    let read_only_posts = [
+        "/api/v2/item/get",
+        "/api/v2/item/query",
+        "/api/item/query",
+        "/api/v2/folder/get",
+        "/api/v2/tag/get",
+        "/api/v2/smartFolder/get",
+        "/api/smartFolder/get",
+        "/api/v2/smartFolder/getItems",
+        "/api/smartFolder/getItems",
+        "/api/v2/item/editState",
+        "/api/v2/aiSearch/searchByText",
+        "/api/search/text",
+        "/api/v2/aiSearch/searchByItemId",
+        "/api/search/id",
+        "/api/v2/aiSearch/searchByBase64",
+        "/api/search/image",
+    ];
+    if read_only_posts.contains(&path) {
+        ApiScope::Read
+    } else {
+        ApiScope::Mutate
+    }
+}
+
 fn handle(
     request: &mut tiny_http::Request,
     shared_root: &Arc<RwLock<PathBuf>>,
+    port: u16,
+    security: &Arc<RwLock<ApiSecurityConfig>>,
+    rate_limits: &Arc<Mutex<ApiRateLimiter>>,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = parse_query(&url);
+    let host = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Host"))
+        .map(|header| header.value.as_str().to_string())
+        .unwrap_or_default();
+    if !valid_host_header(&host, port) {
+        return security_error(403, "unsupported local API host");
+    }
+    let origin = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Origin"))
+        .map(|header| header.value.as_str().to_string());
+    if origin
+        .as_deref()
+        .is_some_and(|origin| !allowed_browser_origin(origin, port))
+    {
+        return security_error(403, "browser origin is not allowed");
+    }
+    let plugin_static_path = path == "/plugin-host.js"
+        || path == "/plugins"
+        || path == "/plugins/"
+        || path.starts_with("/plugins/");
+    let localhost_host = host == format!("localhost:{port}");
+    if localhost_host && !plugin_static_path && path != "/api/health" {
+        return security_error(403, "API requests must use the 127.0.0.1 origin");
+    }
+    if !localhost_host && plugin_static_path {
+        return security_error(403, "plugin pages are isolated on the localhost origin");
+    }
+    if method == Method::Options {
+        return json_response(StatusCode(204), json!({}));
+    }
     let content_type = request
         .headers()
         .iter()
         .find(|header| header.field.equiv("Content-Type"))
         .map(|header| header.value.as_str().to_string())
         .unwrap_or_default();
+    let content_length = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Content-Length"))
+        .and_then(|header| header.value.as_str().parse::<u64>().ok())
+        .unwrap_or(0);
+    let max_body_bytes = if content_type.starts_with("multipart/form-data")
+        || path.contains("addFromBase64")
+        || path.contains("batchSave")
+    {
+        32 * 1024 * 1024_u64
+    } else {
+        2 * 1024 * 1024_u64
+    };
+    if content_length > max_body_bytes {
+        return security_error(413, "request body is too large");
+    }
     let mut body_bytes = Vec::new();
-    let _ = request.as_reader().read_to_end(&mut body_bytes);
+    let read_result = request
+        .as_reader()
+        .take(max_body_bytes + 1)
+        .read_to_end(&mut body_bytes);
+    if read_result.is_err() {
+        return security_error(400, "request body could not be read");
+    }
+    if body_bytes.len() as u64 > max_body_bytes {
+        return security_error(413, "request body is too large");
+    }
+    let is_json_body = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("application/json");
+    let is_multipart_body = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("multipart/form-data");
+    if method == Method::Post && !body_bytes.is_empty() && !is_json_body && !is_multipart_body {
+        return security_error(415, "unsupported request content type");
+    }
     let multipart_image = extract_multipart_image(&body_bytes, &content_type);
     let body = String::from_utf8_lossy(&body_bytes).to_string();
-    let body_json = serde_json::from_str::<Value>(&body).unwrap_or_else(|_| json!({}));
+    let body_json = if body.trim().is_empty() {
+        json!({})
+    } else if is_json_body {
+        match serde_json::from_str::<Value>(&body) {
+            Ok(value) if value.is_object() => value,
+            Ok(_) => return security_error(400, "JSON body must be an object"),
+            Err(_) => return security_error(400, "invalid JSON request body"),
+        }
+    } else {
+        json!({})
+    };
 
-    if method == Method::Options {
-        return json_response(StatusCode(204), json!({}));
-    }
     if method == Method::Get && path == "/api/status" {
         return json_response(
             StatusCode(200),
@@ -103,6 +264,121 @@ async function send(){const out=document.getElementById('output');out.textConten
             tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
                 .unwrap(),
         );
+    }
+
+    if method == Method::Post && path == "/api/v2/auth/pair" {
+        let Some(extension_origin) = origin
+            .as_deref()
+            .filter(|origin| is_extension_origin(origin))
+        else {
+            return security_error(403, "extension pairing requires a browser-extension origin");
+        };
+        let client = body_json
+            .get("client")
+            .and_then(Value::as_str)
+            .unwrap_or("browser-extension");
+        if client.len() > 80 || client.trim().is_empty() {
+            return security_error(400, "invalid pairing client");
+        }
+        let result = security.write().map_err(|_| ()).map(|mut config| {
+            let token = config.pair_extension(extension_origin);
+            let _ = save_security(&config);
+            token
+        });
+        return match result {
+            Ok(token) => json_response(
+                StatusCode(200),
+                json!({
+                    "status": "success",
+                    "data": {
+                        "token": token,
+                        "scopes": ["read", "mutate"],
+                        "tokenType": "extension",
+                        "apiVersion": 2
+                    }
+                }),
+            ),
+            Err(()) => security_error(500, "security state is unavailable"),
+        };
+    }
+
+    let public_static = method == Method::Get
+        && (path == "/plugin-host.js"
+            || path == "/plugins"
+            || path == "/plugins/"
+            || path.starts_with("/plugins/"));
+    if !public_static {
+        let required = required_scope(&method, &path);
+        let authorization = request
+            .headers()
+            .iter()
+            .find(|header| header.field.equiv("Authorization"))
+            .map(|header| header.value.as_str().to_string())
+            .unwrap_or_default();
+        let bearer = authorization
+            .split_once(char::is_whitespace)
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .map(|(_, token)| token.trim().to_string());
+        let direct = request
+            .headers()
+            .iter()
+            .find(|header| header.field.equiv("X-Aerie-Token"))
+            .map(|header| header.value.as_str().to_string());
+        let supplied = bearer.or(direct).unwrap_or_default();
+        if supplied.is_empty() {
+            return security_error(401, "local API bearer token is required");
+        }
+        let Ok(config) = security.read() else {
+            return security_error(500, "security state is unavailable");
+        };
+        if !config.enabled {
+            return security_error(403, "local API is disabled in security.json");
+        }
+        let granted = if let Some(extension_origin) = origin
+            .as_deref()
+            .filter(|origin| is_extension_origin(origin))
+        {
+            config
+                .extension_tokens
+                .get(extension_origin)
+                .filter(|paired| crate::security::token_matches(paired, &supplied))
+                .map(|_| ApiScope::Mutate)
+        } else {
+            config.master_scope(&supplied).map(|scope| {
+                if origin.as_deref().is_some_and(|origin| {
+                    !is_extension_origin(origin) && allowed_browser_origin(origin, port)
+                }) {
+                    ApiScope::Read
+                } else {
+                    scope
+                }
+            })
+        };
+        let Some(granted) = granted else {
+            return security_error(403, "local API token is invalid for this origin");
+        };
+        if granted < required {
+            return security_error(403, "local API token does not authorize mutation");
+        }
+        let limit = if required == ApiScope::Mutate {
+            120
+        } else {
+            240
+        };
+        use sha2::Digest as _;
+        let digest = sha2::Sha256::digest(supplied.as_bytes());
+        let key = format!(
+            "{}:{:x}",
+            origin.as_deref().unwrap_or("local"),
+            u64::from_be_bytes(digest[..8].try_into().unwrap_or_default())
+        );
+        let allowed = rate_limits
+            .lock()
+            .map(|mut limiter| limiter.allow(&key, limit))
+            .unwrap_or(false);
+        if !allowed {
+            return security_error(429, "local API rate limit exceeded");
+        }
     }
 
     if method == Method::Post && path == "/mcp" {
@@ -146,10 +422,13 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 
     if method == Method::Get && path == "/plugin-host.js" {
-        return text_response(
-            plugin_host_javascript(),
-            "application/javascript; charset=utf-8",
-        );
+        let mut script = plugin_host_javascript();
+        if let Ok(config) = security.read() {
+            script = script
+                .replace("__AERIE_READ_TOKEN__", &config.read_token)
+                .replace("__AERIE_API_ORIGIN__", &format!("http://127.0.0.1:{port}"));
+        }
+        return text_response(script, "application/javascript; charset=utf-8");
     }
     if method == Method::Get && path == "/api/v2/plugins" {
         return json_response(
@@ -161,7 +440,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         return text_response(plugin_index_html(), "text/html; charset=utf-8");
     }
     if method == Method::Get && path.starts_with("/plugins/") {
-        if let Some(response) = serve_plugin_file(&path) {
+        if let Some(response) = serve_plugin_file(&path, port) {
             return response;
         }
         return text_response("Plugin file not found".into(), "text/plain; charset=utf-8")
@@ -2207,14 +2486,25 @@ fn scan_plugins() -> Vec<Value> {
         };
         let directory_name = entry.file_name().to_string_lossy().to_string();
         let launch = plugin_launch_path(&manifest);
+        let id = manifest
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or(&directory_name)
+            .to_string();
+        let policy = policy_for_plugin_id(&id);
         plugins.push(json!({
-            "id": manifest.get("id").and_then(Value::as_str).unwrap_or(&directory_name),
+            "id": id,
             "directory": directory_name,
             "name": manifest.get("name").and_then(Value::as_str).unwrap_or(&directory_name),
             "version": manifest.get("version").and_then(Value::as_str).unwrap_or(""),
             "logo": manifest.get("logo").and_then(Value::as_str).unwrap_or(""),
             "launch": launch,
             "path": directory,
+            "enabled": policy.enabled,
+            "capabilities": {
+                "thumbnailHook": policy.thumbnail_hook && manifest_declares_thumbnail_hook(&manifest),
+                "readItems": policy.enabled
+            },
             "manifest": manifest,
         }));
     }
@@ -2313,7 +2603,14 @@ fn plugin_index_html() -> String {
                 html_escape(logo.trim_start_matches('/'))
             )
         };
-        let action = if launch.is_empty() {
+        let enabled = plugin
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let action = if !enabled {
+            "<span class=\"disabled\">Disabled — enable explicitly in plugin-security.json</span>"
+                .to_string()
+        } else if launch.is_empty() {
             "<span class=\"disabled\">No launchable page</span>".to_string()
         } else {
             format!(
@@ -2333,7 +2630,7 @@ fn plugin_index_html() -> String {
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>Aerie plugins</title><style>
 body{{margin:0;background:#f4f6f9;color:#20242b;font-family:system-ui,sans-serif}}main{{max-width:920px;margin:0 auto;padding:36px}}h1{{margin:0 0 8px;font-size:28px}}p{{color:#68707c}}article{{display:flex;gap:16px;align-items:center;background:white;border:1px solid #e1e5eb;border-radius:16px;padding:16px;margin:14px 0;box-shadow:0 8px 24px #1c27330a}}article div{{min-width:0}}h2{{margin:0 0 4px;font-size:17px}}article p{{margin:0 0 10px;font-size:13px}}.logo{{width:48px;height:48px;border-radius:12px;object-fit:cover}}.empty.logo{{display:flex;align-items:center;justify-content:center;background:#3975f5;color:white;font-weight:700}}a{{color:#3975f5;font-weight:600;text-decoration:none}}.disabled{{color:#9aa1ab;font-size:13px}}code{{background:#e9edf3;border-radius:6px;padding:2px 5px}}</style></head>
-<body><main><h1>Plugins</h1><p>Install Eagle-style web plugins by copying their directories into <code>{root}</code>. Aerie serves them locally and injects a compatibility host for common <code>eagle</code> APIs.</p>{cards}</main></body></html>"#
+<body><main><h1>Plugins</h1><p>Install Eagle-style web plugins by copying their directories into <code>{root}</code>. Aerie serves explicitly enabled plugins on an isolated localhost origin with read-only item access. Thumbnail hooks are disabled unless both the manifest declares <code>thumbnail-hook</code> and plugin-security.json opts in; hooks are not a filesystem or network sandbox.</p>{cards}</main></body></html>"#
     )
 }
 
@@ -2371,7 +2668,26 @@ fn safe_plugin_relative_path(parts: &[String]) -> Option<PathBuf> {
     Some(path)
 }
 
-fn serve_plugin_file(path: &str) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
+fn with_plugin_security_headers(
+    mut response: Response<std::io::Cursor<Vec<u8>>>,
+    port: u16,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let csp = format!(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:{port}; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    );
+    for (name, value) in [
+        ("Content-Security-Policy", csp.as_str()),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+    ] {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
+    }
+    response
+}
+
+fn serve_plugin_file(path: &str, port: u16) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
     let raw = path.strip_prefix("/plugins/")?;
     let segments = raw
         .split('/')
@@ -2380,6 +2696,10 @@ fn serve_plugin_file(path: &str) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
         .collect::<Vec<_>>();
     let id = segments.first()?;
     let directory = plugin_directory(id)?;
+    let plugin_id = plugin_identity(&directory);
+    if !policy_for_plugin_id(&plugin_id).enabled {
+        return None;
+    }
     let manifest = serde_json::from_str::<Value>(
         &std::fs::read_to_string(directory.join("manifest.json")).ok()?,
     )
@@ -2423,11 +2743,17 @@ fn serve_plugin_file(path: &str) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
                     html = format!("{injection}{html}");
                 }
             }
-            return Some(text_response(html, "text/html; charset=utf-8"));
+            return Some(with_plugin_security_headers(
+                text_response(html, "text/html; charset=utf-8"),
+                port,
+            ));
         }
     }
-    Some(Response::from_data(bytes).with_header(
-        tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).ok()?,
+    Some(with_plugin_security_headers(
+        Response::from_data(bytes).with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).ok()?,
+        ),
+        port,
     ))
 }
 
@@ -2463,10 +2789,13 @@ const callbacks = { create: [], run: [], show: [], hide: [], exit: [], theme: []
 const query = new URLSearchParams(location.search);
 const selectedIds = (query.get('selected') || query.get('itemId') || '').split(',').filter(Boolean);
 const pluginKey = decodeURIComponent(location.pathname.split('/')[2] || '');
+const aerieReadToken = '__AERIE_READ_TOKEN__';
+const aerieApiOrigin = '__AERIE_API_ORIGIN__';
+function aerieApiUrl(path) { return path.startsWith('http') ? path : `${aerieApiOrigin}${path}`; }
 async function request(path, options = {}) {
-  const init = { method: options.method || 'GET', headers: { 'content-type': 'application/json' } };
+  const init = { method: options.method || 'GET', headers: { 'content-type': 'application/json', authorization: `Bearer ${aerieReadToken}` } };
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
-  const response = await fetch(path, init);
+  const response = await fetch(aerieApiUrl(path), init);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.status === 'error') throw new Error(payload.message || response.statusText);
   return payload.data;
@@ -2510,7 +2839,7 @@ class PluginItem {
     this.fileURL = this.filePath ? `file://${this.filePath}` : '';
     this.thumbnailPath = raw.thumbnail_path || this.filePath;
     this.thumbnailURL = this.thumbnailPath ? `file://${this.thumbnailPath}` : '';
-    this.httpFileURL = `/api/v2/item/file?id=${encodeURIComponent(this.id)}`;
+    this.httpFileURL = aerieApiUrl(`/api/v2/item/file?id=${encodeURIComponent(this.id)}`);
     this.aiScore = raw.aiScore;
   }
   async save() {
@@ -2531,7 +2860,7 @@ class PluginItem {
   async moveToTrash() { this.isDeleted = true; return this.save(); }
   async refreshThumbnail() { return request('/api/v2/item/refreshThumbnail', { method: 'POST', body: { id: this.id } }); }
   async open() { if (this.filePath) return eagle.shell.openPath(this.filePath); }
-  async blob() { const response = await fetch(this.httpFileURL); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
+  async blob() { const response = await fetch(this.httpFileURL, { headers: { authorization: `Bearer ${aerieReadToken}` } }); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
   async arrayBuffer() { return (await this.blob()).arrayBuffer(); }
   async text() { return (await this.blob()).text(); }
   async select() { return eagle.item.select([this.id]); }

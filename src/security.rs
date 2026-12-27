@@ -1,0 +1,173 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApiSecurityConfig {
+    pub enabled: bool,
+    pub read_token: String,
+    pub mutate_token: String,
+    #[serde(default)]
+    pub extension_tokens: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ApiScope {
+    Read,
+    Mutate,
+}
+
+fn token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+pub fn security_path() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("aerie")
+        .join("security.json")
+}
+
+pub fn load_or_create() -> ApiSecurityConfig {
+    let path = security_path();
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Ok(mut config) = serde_json::from_str::<ApiSecurityConfig>(&text) {
+            if config.read_token.len() >= 32 && config.mutate_token.len() >= 32 {
+                config.extension_tokens.retain(|origin, token| {
+                    (origin.starts_with("chrome-extension://")
+                        || origin.starts_with("moz-extension://"))
+                        && token.len() >= 32
+                });
+                return config;
+            }
+        }
+    }
+    let config = ApiSecurityConfig {
+        enabled: true,
+        read_token: token(),
+        mutate_token: token(),
+        extension_tokens: BTreeMap::new(),
+    };
+    let _ = save(&config);
+    config
+}
+
+pub fn save(config: &ApiSecurityConfig) -> std::io::Result<()> {
+    let path = security_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(config)?;
+    std::fs::write(&temporary, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(temporary, path)?;
+    Ok(())
+}
+
+pub fn token_matches(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0_u8, |acc, (left, right)| acc | (left ^ right))
+        == 0
+}
+
+impl ApiSecurityConfig {
+    pub fn master_scope(&self, candidate: &str) -> Option<ApiScope> {
+        if token_matches(candidate, &self.mutate_token) {
+            Some(ApiScope::Mutate)
+        } else if token_matches(candidate, &self.read_token) {
+            Some(ApiScope::Read)
+        } else {
+            None
+        }
+    }
+
+    pub fn pair_extension(&mut self, origin: &str) -> String {
+        if let Some(existing) = self.extension_tokens.get(origin) {
+            return existing.clone();
+        }
+        let paired = token();
+        self.extension_tokens
+            .insert(origin.to_string(), paired.clone());
+        paired
+    }
+}
+
+#[derive(Default)]
+pub struct ApiRateLimiter {
+    windows: std::collections::HashMap<String, std::collections::VecDeque<std::time::Instant>>,
+}
+
+impl ApiRateLimiter {
+    pub fn allow(&mut self, key: &str, limit: usize) -> bool {
+        let now = std::time::Instant::now();
+        let cutoff = now - std::time::Duration::from_secs(60);
+        let window = self.windows.entry(key.to_string()).or_default();
+        while window.front().is_some_and(|instant| *instant < cutoff) {
+            window.pop_front();
+        }
+        if window.len() >= limit {
+            return false;
+        }
+        window.push_back(now);
+        true
+    }
+
+    pub fn prune(&mut self) {
+        let cutoff = std::time::Instant::now() - std::time::Duration::from_secs(120);
+        self.windows.retain(|_, window| {
+            while window.front().is_some_and(|instant| *instant < cutoff) {
+                window.pop_front();
+            }
+            !window.is_empty()
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_tokens_without_length_oracle_in_equal_lengths() {
+        assert!(token_matches("abc", "abc"));
+        assert!(!token_matches("abc", "abd"));
+        assert!(!token_matches("abc", "abcd"));
+    }
+
+    #[test]
+    fn extension_pairing_is_stable() {
+        let mut config = ApiSecurityConfig {
+            enabled: true,
+            read_token: "r".repeat(32),
+            mutate_token: "m".repeat(32),
+            extension_tokens: BTreeMap::new(),
+        };
+        let first = config.pair_extension("chrome-extension://fixture");
+        assert_eq!(first, config.pair_extension("chrome-extension://fixture"));
+        assert_ne!(first, config.pair_extension("chrome-extension://other"));
+    }
+
+    #[test]
+    fn rate_limiter_bounds_sliding_minute() {
+        let mut limiter = ApiRateLimiter::default();
+        assert!(limiter.allow("fixture", 2));
+        assert!(limiter.allow("fixture", 2));
+        assert!(!limiter.allow("fixture", 2));
+        assert!(limiter.allow("other", 2));
+    }
+}

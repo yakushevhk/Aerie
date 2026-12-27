@@ -5708,7 +5708,7 @@ impl Aerie {
         let links = self
             .selected_ids()
             .into_iter()
-            .map(|id| format!("http://localhost:41595/item?id={id}"))
+            .map(|id| format!("http://127.0.0.1:41595/item?id={id}"))
             .collect::<Vec<_>>();
         if links.is_empty() {
             return;
@@ -7213,7 +7213,8 @@ impl Aerie {
                                     "{}-{stamp}",
                                     name.trim_end_matches(".aerielib")
                                 ));
-                                copy_directory(&root, &target)?;
+                                let library = Library::open(root.clone())?;
+                                library.backup_to(&target)?;
                                 anyhow::Ok(target)
                             });
                             cx.spawn(async move |this, cx| {
@@ -8532,7 +8533,7 @@ impl Aerie {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(port) = this.api_port {
                                             cx.open_url(&format!(
-                                                "http://127.0.0.1:{port}/plugins/"
+                                                "http://localhost:{port}/plugins/"
                                             ));
                                         } else {
                                             this.status =
@@ -10799,7 +10800,7 @@ impl Aerie {
                                 let plugin = url_encode_component(&hook.plugin_id);
                                 let path = url_encode_path(&hook.path);
                                 cx.open_url(&format!(
-                                    "http://127.0.0.1:{port}/plugins/{plugin}/{path}?itemId={asset_id}"
+                                    "http://localhost:{port}/plugins/{plugin}/{path}?itemId={asset_id}"
                                 ));
                             }))
                     }))
@@ -14604,21 +14605,6 @@ fn main() {
             )
             .detach_and_log_err(cx);
         });
-}
-
-fn copy_directory(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(target)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let target_path = target.join(entry.file_name());
-        if source_path.is_dir() {
-            copy_directory(&source_path, &target_path)?;
-        } else {
-            std::fs::copy(&source_path, &target_path)?;
-        }
-    }
-    Ok(())
 }
 
 fn csv_escape(value: &str) -> String {

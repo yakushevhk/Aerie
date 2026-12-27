@@ -1,9 +1,57 @@
-const API = "http://127.0.0.1:41595";
+const API_PORTS = [41595, 41695, 41795];
+let apiConnectionPromise;
+
+async function connectAerie() {
+  if (apiConnectionPromise) return apiConnectionPromise;
+  apiConnectionPromise = (async () => {
+    const stored = await chrome.storage.local.get(["aerieApiBase", "aerieToken"]);
+    if (stored.aerieApiBase && stored.aerieToken) {
+      try {
+        const check = await fetch(`${stored.aerieApiBase}/api/v2/app/info`, {
+          headers: { authorization: `Bearer ${stored.aerieToken}` },
+        });
+        if (check.ok) return { base: stored.aerieApiBase, token: stored.aerieToken };
+      } catch {}
+      await chrome.storage.local.remove(["aerieApiBase", "aerieToken"]);
+    }
+    const errors = [];
+    for (const port of API_PORTS) {
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        const health = await fetch(`${base}/api/health`);
+        if (!health.ok) continue;
+        const pair = await fetch(`${base}/api/v2/auth/pair`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client: "aerie-web-capture" }),
+        });
+        const payload = await pair.json().catch(() => ({}));
+        if (!pair.ok || payload.status === "error" || !payload.data?.token) {
+          throw new Error(payload.message || `Pairing returned ${pair.status}`);
+        }
+        const connection = { base, token: payload.data.token };
+        await chrome.storage.local.set({ aerieApiBase: base, aerieToken: connection.token });
+        return connection;
+      } catch (error) {
+        errors.push(`${port}: ${error.message}`);
+      }
+    }
+    throw new Error(`Aerie app is not reachable or pairing was refused (${errors.join("; ") || "no local API"})`);
+  })().catch((error) => {
+    apiConnectionPromise = undefined;
+    throw error;
+  });
+  return apiConnectionPromise;
+}
 
 async function post(path, body) {
-  const response = await fetch(`${API}${path}`, {
+  const connection = await connectAerie();
+  const response = await fetch(`${connection.base}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${connection.token}`,
+    },
     body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => ({}));

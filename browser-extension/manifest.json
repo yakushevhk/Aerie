@@ -8,14 +8,11 @@
     "contextMenus",
     "notifications",
     "scripting",
-    "tabs"
+    "storage"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
-    "http://localhost/*",
-    "http://*/*",
-    "https://*/*",
-    "<all_urls>"
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "background.js"

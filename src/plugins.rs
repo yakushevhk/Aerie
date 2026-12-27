@@ -1,5 +1,7 @@
 use anyhow::{Context as _, Result, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -35,11 +37,112 @@ pub fn plugins_root() -> PathBuf {
         .join("plugins")
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginPolicy {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub thumbnail_hook: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PluginSettings {
+    #[serde(default)]
+    pub plugins: std::collections::BTreeMap<String, PluginPolicy>,
+}
+
+pub fn plugin_settings_path() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("aerie")
+        .join("plugin-security.json")
+}
+
+pub fn load_plugin_settings() -> PluginSettings {
+    std::fs::read_to_string(plugin_settings_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_plugin_settings(settings: &PluginSettings) -> std::io::Result<()> {
+    let path = plugin_settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_vec_pretty(settings)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(temporary, path)
+}
+
+pub fn plugin_identity(directory: &Path) -> String {
+    let directory_name = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "plugin".into());
+    std::fs::read_to_string(directory.join("manifest.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|manifest| {
+            manifest
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or(directory_name)
+}
+
+pub fn policy_for_plugin_id(plugin_id: &str) -> PluginPolicy {
+    load_plugin_settings()
+        .plugins
+        .get(plugin_id)
+        .copied()
+        .unwrap_or_default()
+}
+
+pub fn policy_for_directory(directory: &Path) -> PluginPolicy {
+    policy_for_plugin_id(&plugin_identity(directory))
+}
+
+pub fn set_plugin_policy(plugin_id: &str, policy: PluginPolicy) -> std::io::Result<()> {
+    let mut settings = load_plugin_settings();
+    settings.plugins.insert(plugin_id.to_string(), policy);
+    save_plugin_settings(&settings)
+}
+
+pub fn manifest_declares_thumbnail_hook(manifest: &Value) -> bool {
+    manifest
+        .get("aerie")
+        .and_then(|aerie| aerie.get("capabilities"))
+        .or_else(|| manifest.get("capabilities"))
+        .and_then(Value::as_array)
+        .is_some_and(|capabilities| {
+            capabilities.iter().any(|capability| {
+                capability.as_str().is_some_and(|capability| {
+                    capability == "thumbnail-hook" || capability == "thumbnailHook"
+                })
+            })
+        })
+}
+
 pub fn thumbnail_hook_for_extension(extension: &str) -> Option<ThumbnailHook> {
     thumbnail_hook_in_root(&plugins_root(), extension)
 }
 
 fn thumbnail_hook_in_root(root: &Path, extension: &str) -> Option<ThumbnailHook> {
+    thumbnail_hook_in_root_with_policy(root, extension, policy_for_directory)
+}
+
+fn thumbnail_hook_in_root_with_policy(
+    root: &Path,
+    extension: &str,
+    policy: impl Fn(&Path) -> PluginPolicy,
+) -> Option<ThumbnailHook> {
     let extension = extension.to_ascii_lowercase();
     for entry in std::fs::read_dir(root)
         .ok()?
@@ -56,6 +159,13 @@ fn thumbnail_hook_in_root(root: &Path, extension: &str) -> Option<ThumbnailHook>
         let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text) else {
             continue;
         };
+        let plugin_policy = policy(&directory);
+        if !plugin_policy.enabled
+            || !plugin_policy.thumbnail_hook
+            || !manifest_declares_thumbnail_hook(&manifest)
+        {
+            continue;
+        }
         let Some(preview) = manifest.get("preview").and_then(Value::as_object) else {
             continue;
         };
@@ -100,8 +210,10 @@ fn safe_plugin_file(directory: &Path, relative: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let path = directory.join(relative_path);
-    path.is_file().then_some(path)
+    let canonical_directory = directory.canonicalize().ok()?;
+    let canonical_file = directory.join(relative_path).canonicalize().ok()?;
+    (canonical_file.starts_with(&canonical_directory) && canonical_file.is_file())
+        .then_some(canonical_file)
 }
 
 pub fn preview_page_for_extension(extension: &str, mode: &str) -> Option<PreviewPageHook> {
@@ -109,6 +221,15 @@ pub fn preview_page_for_extension(extension: &str, mode: &str) -> Option<Preview
 }
 
 fn preview_page_in_root(root: &Path, extension: &str, mode: &str) -> Option<PreviewPageHook> {
+    preview_page_in_root_with_policy(root, extension, mode, policy_for_directory)
+}
+
+fn preview_page_in_root_with_policy(
+    root: &Path,
+    extension: &str,
+    mode: &str,
+    policy: impl Fn(&Path) -> PluginPolicy,
+) -> Option<PreviewPageHook> {
     let extension = extension.to_ascii_lowercase();
     for entry in std::fs::read_dir(root)
         .ok()?
@@ -125,6 +246,9 @@ fn preview_page_in_root(root: &Path, extension: &str, mode: &str) -> Option<Prev
         let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text) else {
             continue;
         };
+        if !policy(&directory).enabled {
+            continue;
+        }
         let Some(preview) = manifest.get("preview").and_then(Value::as_object) else {
             continue;
         };
@@ -186,6 +310,17 @@ fn run_thumbnail_hook(
     extension: &str,
     item_name: &str,
 ) -> Result<PluginThumbnailResult> {
+    run_thumbnail_hook_with_timeout(hook, source, destination, extension, item_name, 15_000)
+}
+
+fn run_thumbnail_hook_with_timeout(
+    hook: &ThumbnailHook,
+    source: &Path,
+    destination: &Path,
+    extension: &str,
+    item_name: &str,
+    timeout_ms: u64,
+) -> Result<PluginThumbnailResult> {
     let node = std::env::var_os("AERIE_NODE").unwrap_or_else(|| "node".into());
     let item = json!({
         "name": item_name,
@@ -207,7 +342,8 @@ const item = JSON.parse(itemJson);
   process.exit(1);
 });
 "#;
-    let mut child = Command::new(node)
+    let mut command = Command::new(node);
+    command
         .arg("-e")
         .arg(runner)
         .arg(&hook.script)
@@ -215,26 +351,83 @@ const item = JSON.parse(itemJson);
         .arg(destination)
         .arg(item.to_string())
         .current_dir(&hook.plugin_directory)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", &hook.plugin_directory)
+        .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt as _;
+        // SAFETY: the child only invokes the async-signal-safe setpgid syscall before exec;
+        // it does not touch memory shared with the parent.
+        command.pre_exec(|| {
+            if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
         .spawn()
         .context("start Node.js plugin thumbnail hook")?;
-    let Some(status) = child
-        .wait_timeout(Duration::from_secs(15))
+    const MAX_OUTPUT_BYTES: u64 = 64 * 1024;
+    let stdout_reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe
+                .by_ref()
+                .take(MAX_OUTPUT_BYTES + 1)
+                .read_to_end(&mut bytes);
+            bytes.truncate(MAX_OUTPUT_BYTES as usize);
+            bytes
+        })
+    });
+    let stderr_reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe
+                .by_ref()
+                .take(MAX_OUTPUT_BYTES + 1)
+                .read_to_end(&mut bytes);
+            bytes.truncate(MAX_OUTPUT_BYTES as usize);
+            bytes
+        })
+    });
+    let status = match child
+        .wait_timeout(Duration::from_millis(timeout_ms))
         .context("wait for plugin thumbnail hook")?
-    else {
-        let _ = child.kill();
-        let _ = child.wait();
-        bail!("plugin thumbnail hook timed out");
+    {
+        Some(status) => status,
+        None => {
+            #[cfg(unix)]
+            unsafe {
+                // SAFETY: the negative PID targets only the process group created for this child.
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_reader.map(std::thread::JoinHandle::join);
+            let _ = stderr_reader.map(std::thread::JoinHandle::join);
+            bail!("plugin thumbnail hook timed out");
+        }
     };
-    let output = child
-        .wait_with_output()
-        .context("read plugin thumbnail hook output")?;
+    let stdout = stdout_reader
+        .map(std::thread::JoinHandle::join)
+        .transpose()
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let stderr = stderr_reader
+        .map(std::thread::JoinHandle::join)
+        .transpose()
+        .unwrap_or_default()
+        .unwrap_or_default();
     if !status.success() {
         bail!(
             "plugin thumbnail hook failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&stderr)
                 .lines()
                 .next()
                 .unwrap_or("unknown error")
@@ -243,7 +436,7 @@ const item = JSON.parse(itemJson);
     if !destination.is_file() {
         bail!("plugin thumbnail hook did not create a thumbnail");
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout);
     let result = stdout
         .lines()
         .rev()
@@ -266,6 +459,17 @@ const item = JSON.parse(itemJson);
 mod tests {
     use super::*;
 
+    fn permissive_policy(_: &Path) -> PluginPolicy {
+        PluginPolicy {
+            enabled: true,
+            thumbnail_hook: true,
+        }
+    }
+
+    fn denied_policy(_: &Path) -> PluginPolicy {
+        PluginPolicy::default()
+    }
+
     #[test]
     fn discovers_comma_separated_preview_thumbnail_hooks() {
         let root =
@@ -274,7 +478,7 @@ mod tests {
         std::fs::create_dir_all(plugin.join("thumbnail")).unwrap();
         std::fs::write(
             plugin.join("manifest.json"),
-            r#"{"preview":{"foo, bar":{"thumbnail":{"path":"thumbnail/test.js","size":400}}}}"#,
+            r#"{"aerie":{"capabilities":["thumbnail-hook"]},"preview":{"foo, bar":{"thumbnail":{"path":"thumbnail/test.js","size":400}}}}"#,
         )
         .unwrap();
         std::fs::write(
@@ -282,10 +486,10 @@ mod tests {
             "module.exports = async () => {}",
         )
         .unwrap();
-        let hook = thumbnail_hook_in_root(&root, "bar").unwrap();
+        let hook = thumbnail_hook_in_root_with_policy(&root, "bar", permissive_policy).unwrap();
         assert_eq!(hook.size, Some(400));
         assert!(hook.script.ends_with("test.js"));
-        assert!(thumbnail_hook_in_root(&root, "baz").is_none());
+        assert!(thumbnail_hook_in_root_with_policy(&root, "baz", permissive_policy).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -301,10 +505,14 @@ mod tests {
         )
         .unwrap();
         std::fs::write(plugin.join("viewer").join("test.html"), "<html></html>").unwrap();
-        let hook = preview_page_in_root(&root, "bar", "viewer").unwrap();
+        let hook =
+            preview_page_in_root_with_policy(&root, "bar", "viewer", permissive_policy).unwrap();
         assert_eq!(hook.plugin_id, "preview-id");
         assert_eq!(hook.path, "viewer/test.html");
-        assert!(preview_page_in_root(&root, "bar", "inspector").is_none());
+        assert!(
+            preview_page_in_root_with_policy(&root, "bar", "inspector", permissive_policy)
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -321,7 +529,83 @@ mod tests {
             r#"{"preview":{"foo":{"thumbnail":{"path":"../outside.js"}}}}"#,
         )
         .unwrap();
-        assert!(thumbnail_hook_in_root(&root, "foo").is_none());
+        assert!(thumbnail_hook_in_root_with_policy(&root, "foo", permissive_policy).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn denies_hooks_without_explicit_policy_or_declared_capability() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-plugin-denied-test-{}", std::process::id()));
+        let plugin = root.join("preview-test");
+        std::fs::create_dir_all(plugin.join("thumbnail")).unwrap();
+        std::fs::write(
+            plugin.join("manifest.json"),
+            r#"{"aerie":{"capabilities":["thumbnail-hook"]},"preview":{"foo":{"thumbnail":{"path":"thumbnail/test.js"}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            plugin.join("thumbnail").join("test.js"),
+            "module.exports = async () => {}",
+        )
+        .unwrap();
+        assert!(thumbnail_hook_in_root_with_policy(&root, "foo", denied_policy).is_none());
+        std::fs::write(
+            plugin.join("manifest.json"),
+            r#"{"preview":{"foo":{"thumbnail":{"path":"thumbnail/test.js"}}}}"#,
+        )
+        .unwrap();
+        assert!(thumbnail_hook_in_root_with_policy(&root, "foo", permissive_policy).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_thumbnail_hook_symlink_escape_after_canonicalization() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-plugin-link-test-{}", std::process::id()));
+        let plugin = root.join("preview-test");
+        let outside = root.join("outside.js");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(&outside, "module.exports = async () => {}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, plugin.join("linked.js")).unwrap();
+        std::fs::write(
+            plugin.join("manifest.json"),
+            r#"{"aerie":{"capabilities":["thumbnail-hook"]},"preview":{"foo":{"thumbnail":{"path":"linked.js"}}}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        assert!(thumbnail_hook_in_root_with_policy(&root, "foo", permissive_policy).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn thumbnail_hook_timeout_kills_process_and_bounds_output() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-plugin-timeout-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            "module.exports = async () => { setInterval(() => {}, 1000); await new Promise(() => {}); };",
+        )
+        .unwrap();
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        let destination = root.join("out.png");
+        let error = run_thumbnail_hook_with_timeout(
+            &hook,
+            Path::new("missing.xtest"),
+            &destination,
+            "xtest",
+            "missing.xtest",
+            150,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("timed out"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

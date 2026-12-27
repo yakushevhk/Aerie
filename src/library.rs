@@ -11,7 +11,8 @@ use rusqlite::{Connection, OptionalExtension as _, params, params_from_iter};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{Read as _, Seek as _, SeekFrom, Write};
+use std::net::ToSocketAddrs as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use uuid::Uuid;
@@ -64,6 +65,514 @@ fn validate_catalog_table(table: &str) -> Result<()> {
     }
 }
 
+struct StagingCleanup {
+    path: PathBuf,
+}
+
+impl StagingCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl Drop for StagingCleanup {
+    fn drop(&mut self) {
+        let parent = self.path.parent().map(Path::to_path_buf);
+        let _ = fs::remove_dir_all(&self.path);
+        if let Some(parent) = parent {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
+fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("atomic write path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temporary = parent.join(format!(
+        ".aerie-tmp-{}-{}-{}",
+        std::process::id(),
+        file_name,
+        Uuid::new_v4().simple()
+    ));
+    let write_result = (|| -> Result<()> {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_data()?;
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    write_result
+}
+
+struct ImportArtifactGuard {
+    root: PathBuf,
+    id: String,
+    extension: String,
+    committed: bool,
+}
+
+impl ImportArtifactGuard {
+    fn new(root: &Path, id: &str, extension: &str) -> Result<Self> {
+        let guard = Self {
+            root: root.to_path_buf(),
+            id: id.to_string(),
+            extension: extension.to_string(),
+            committed: false,
+        };
+        atomic_write_file(
+            &guard.marker_path(),
+            serde_json::json!({
+                "kind": "import",
+                "id": id,
+                "extension": extension,
+                "createdAt": Utc::now().to_rfc3339(),
+                "ownerPid": std::process::id(),
+            })
+            .to_string()
+            .as_bytes(),
+        )?;
+        Ok(guard)
+    }
+
+    fn marker_path(&self) -> PathBuf {
+        self.root
+            .join("objects")
+            .join(format!(".pending-import-{}.json", self.id))
+    }
+
+    fn managed_path(&self) -> PathBuf {
+        self.root
+            .join("objects")
+            .join(format!("{}.{}", self.id, self.extension))
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+        let _ = fs::remove_file(self.marker_path());
+    }
+}
+
+impl Drop for ImportArtifactGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let _ = fs::remove_file(self.managed_path());
+        let _ = fs::remove_file(
+            self.root
+                .join("objects")
+                .join(format!(".incoming-import-{}.{}", self.id, self.extension)),
+        );
+        let _ = fs::remove_file(self.marker_path());
+        if let Ok(entries) = fs::read_dir(self.root.join("objects")) {
+            for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if name.starts_with(&format!("{}-material", self.id))
+                    || name.starts_with(&format!("{}-texture", self.id))
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(self.root.join("thumbnails")) {
+            for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+                if path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem == self.id)
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+fn reconcile_interrupted_imports(conn: &Connection, root: &Path) -> Result<()> {
+    for temporary in [
+        root.join("objects"),
+        root.join("thumbnails"),
+        root.join("metadata"),
+    ]
+    .into_iter()
+    .flat_map(|directory| fs::read_dir(directory).into_iter().flatten())
+    .filter_map(std::result::Result::ok)
+    .map(|entry| entry.path())
+    {
+        let Some(temp_name) = temporary
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(".aerie-tmp-"))
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let owner_pid = temp_name
+            .split('-')
+            .next()
+            .and_then(|pid| pid.parse::<u64>().ok());
+        let owner_running = owner_pid.is_some_and(|pid| {
+            pid == u64::from(std::process::id())
+                || (cfg!(unix) && std::path::Path::new("/proc").join(pid.to_string()).exists())
+        });
+        if !owner_running {
+            let _ = fs::remove_file(temporary);
+        }
+    }
+    let objects = root.join("objects");
+    let Ok(entries) = fs::read_dir(&objects) else {
+        return Ok(());
+    };
+    for marker in entries
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".pending-import-") && name.ends_with(".json"))
+        })
+    {
+        let Ok(text) = fs::read_to_string(&marker) else {
+            let _ = fs::remove_file(&marker);
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            let _ = fs::remove_file(&marker);
+            continue;
+        };
+        let Some(id) = value.get("id").and_then(Value::as_str) else {
+            let _ = fs::remove_file(&marker);
+            continue;
+        };
+        let extension = value
+            .get("extension")
+            .and_then(Value::as_str)
+            .unwrap_or("bin");
+        let owner_pid = value.get("ownerPid").and_then(Value::as_u64);
+        let owner_is_current = owner_pid == Some(u64::from(std::process::id()));
+        let owner_is_running = owner_pid.is_some_and(|pid| {
+            cfg!(unix) && std::path::Path::new("/proc").join(pid.to_string()).exists()
+        });
+        if owner_is_current || owner_is_running {
+            continue;
+        }
+        let exists = conn
+            .query_row("SELECT 1 FROM assets WHERE id=?1", params![id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !exists {
+            let _ = fs::remove_file(objects.join(format!("{id}.{extension}")));
+            let _ = fs::remove_file(objects.join(format!(".incoming-import-{id}.{extension}")));
+            if let Ok(thumbnails) = fs::read_dir(root.join("thumbnails")) {
+                for path in thumbnails.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+                    if path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| stem == id)
+                    {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(marker);
+    }
+    Ok(())
+}
+
+const EAGLEPACK_MAX_ENTRIES: usize = 20_000;
+const EAGLEPACK_MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+const EAGLEPACK_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+const EAGLEPACK_MAX_PACK_JSON_BYTES: u64 = 2 * 1024 * 1024;
+const EAGLEPACK_MAX_COMPRESSION_RATIO: u64 = 100;
+
+struct EaglepackPlanEntry {
+    index: usize,
+    name: PathBuf,
+    size: u64,
+    is_directory: bool,
+}
+
+struct EaglepackPlan {
+    entries: Vec<EaglepackPlanEntry>,
+    pack_index: usize,
+}
+
+fn strict_archive_path(raw_name: &str) -> Result<PathBuf> {
+    let path = Path::new(raw_name);
+    if raw_name.is_empty()
+        || raw_name.contains('\\')
+        || path.is_absolute()
+        || !path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        bail!("eaglepack entry has an unsafe path: {raw_name}");
+    }
+    Ok(path.to_path_buf())
+}
+
+fn scan_eaglepack_central_directory(file: &mut fs::File) -> Result<()> {
+    let file_len = file.metadata()?.len();
+    if file_len < 22 {
+        bail!("eaglepack is too short to be a zip archive");
+    }
+    let tail_len = file_len.min(66_000);
+    file.seek(SeekFrom::End(-(tail_len as i64)))?;
+    let mut tail = vec![0_u8; tail_len as usize];
+    file.read_exact(&mut tail)?;
+    let signature = 0x0605_4b50_u32.to_le_bytes();
+    let Some(eocd_position) = tail
+        .windows(4)
+        .rposition(|window| window == signature.as_slice())
+    else {
+        bail!("eaglepack zip end-of-central-directory is missing");
+    };
+    let eocd = &tail[eocd_position..];
+    if eocd.len() < 22 {
+        bail!("eaglepack zip end-of-central-directory is truncated");
+    }
+    let read_u16 = |bytes: &[u8], offset: usize| {
+        u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as usize
+    };
+    let read_u32 = |bytes: &[u8], offset: usize| {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as u64
+    };
+    let entry_count = read_u16(eocd, 10);
+    let central_size = read_u32(eocd, 12);
+    let central_offset = read_u32(eocd, 16);
+    if entry_count > EAGLEPACK_MAX_ENTRIES {
+        bail!(
+            "eaglepack has {} entries; maximum is {}",
+            entry_count,
+            EAGLEPACK_MAX_ENTRIES
+        );
+    }
+    if central_size > 16 * 1024 * 1024 || central_offset.saturating_add(central_size) > file_len {
+        bail!("eaglepack central directory is invalid or too large");
+    }
+    file.seek(SeekFrom::Start(central_offset))?;
+    let mut central = vec![0_u8; central_size as usize];
+    file.read_exact(&mut central)?;
+    let mut cursor = 0_usize;
+    let mut targets = std::collections::HashSet::new();
+    for _ in 0..entry_count {
+        if cursor + 46 > central.len()
+            || central[cursor..cursor + 4] != 0x0201_4b50_u32.to_le_bytes()
+        {
+            bail!("eaglepack central directory entry is malformed");
+        }
+        let name_len = read_u16(&central, cursor + 28);
+        let extra_len = read_u16(&central, cursor + 30);
+        let comment_len = read_u16(&central, cursor + 32);
+        let external_attributes = read_u32(&central, cursor + 38) as u32;
+        let name_start = cursor + 46;
+        let name_end = name_start
+            .checked_add(name_len)
+            .filter(|end| *end <= central.len())
+            .ok_or_else(|| anyhow::anyhow!("eaglepack entry name is truncated"))?;
+        let raw_name = String::from_utf8_lossy(&central[name_start..name_end]).to_string();
+        let path = strict_archive_path(&raw_name)?;
+        if !targets.insert(path.clone()) {
+            bail!("eaglepack repeats target {}", path.display());
+        }
+        let unix_mode = external_attributes >> 16;
+        if unix_mode & 0o170000 == 0o120000 {
+            bail!("eaglepack entry {} is a symlink", path.display());
+        }
+        cursor = name_end
+            .checked_add(extra_len)
+            .and_then(|cursor| cursor.checked_add(comment_len))
+            .filter(|cursor| *cursor <= central.len())
+            .ok_or_else(|| anyhow::anyhow!("eaglepack central directory is truncated"))?;
+    }
+    Ok(())
+}
+
+fn validate_eaglepack_archive(archive: &mut zip::ZipArchive<fs::File>) -> Result<EaglepackPlan> {
+    if archive.len() > EAGLEPACK_MAX_ENTRIES {
+        bail!(
+            "eaglepack has {} entries; maximum is {}",
+            archive.len(),
+            EAGLEPACK_MAX_ENTRIES
+        );
+    }
+    let mut entries = Vec::new();
+    let mut pack_index = None;
+    let mut total_uncompressed = 0_u64;
+    let mut targets = std::collections::HashSet::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+            bail!("eaglepack entry {index} has an unsafe path");
+        };
+        if entry.is_symlink() {
+            bail!("eaglepack entry {} is a symlink", name.display());
+        }
+        if let Some(mode) = entry.unix_mode() {
+            let kind = mode & 0o170000;
+            if kind != 0 && kind != 0o100000 && kind != 0o040000 {
+                bail!(
+                    "eaglepack entry {} uses unsupported file mode {mode:o}",
+                    name.display()
+                );
+            }
+        }
+        if !targets.insert(name.clone()) {
+            bail!("eaglepack repeats target {}", name.display());
+        }
+        let size = entry.size();
+        if size > EAGLEPACK_MAX_ENTRY_BYTES {
+            bail!(
+                "eaglepack entry {} is too large ({} bytes)",
+                name.display(),
+                size
+            );
+        }
+        let compressed = entry.compressed_size();
+        if compressed > 0
+            && size > 1024 * 1024
+            && size / compressed.max(1) > EAGLEPACK_MAX_COMPRESSION_RATIO
+        {
+            bail!(
+                "eaglepack entry {} exceeds the compression ratio limit",
+                name.display()
+            );
+        }
+        total_uncompressed = total_uncompressed.saturating_add(size);
+        if total_uncompressed > EAGLEPACK_MAX_TOTAL_BYTES {
+            bail!("eaglepack uncompressed content exceeds the size limit");
+        }
+        if name == Path::new("pack.json") {
+            if entry.is_dir() {
+                bail!("eaglepack pack.json is a directory");
+            }
+            if size > EAGLEPACK_MAX_PACK_JSON_BYTES {
+                bail!("eaglepack pack.json is too large");
+            }
+            pack_index = Some(index);
+        } else {
+            let first = name
+                .components()
+                .next()
+                .and_then(|component| component.as_os_str().to_str())
+                .unwrap_or_default();
+            if first.ends_with(".info") {
+                entries.push(EaglepackPlanEntry {
+                    index,
+                    name,
+                    size,
+                    is_directory: entry.is_dir(),
+                });
+            }
+        }
+    }
+    let Some(pack_index) = pack_index else {
+        bail!("eaglepack pack.json is missing");
+    };
+    Ok(EaglepackPlan {
+        entries,
+        pack_index,
+    })
+}
+
+fn extract_bounded_entry(
+    entry: &mut zip::read::ZipFile<'_, fs::File>,
+    output: &mut fs::File,
+    max_bytes: u64,
+) -> Result<u64> {
+    let written = std::io::copy(&mut entry.take(max_bytes.saturating_add(1)), output)?;
+    if written > max_bytes {
+        bail!("archive entry exceeded its size limit while extracting");
+    }
+    Ok(written)
+}
+
+fn cleanup_interrupted_staging(root: &Path) {
+    let incoming = root.join("incoming");
+    let Ok(entries) = fs::read_dir(&incoming) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("eaglepack-"))
+        {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+struct BackupStagingCleanup {
+    path: PathBuf,
+    committed: bool,
+}
+
+impl BackupStagingCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            committed: false,
+        }
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for BackupStagingCleanup {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn copy_backup_files(source: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(
+            name.to_str(),
+            Some("library.db" | "library.db-wal" | "library.db-shm" | "cache" | "incoming")
+        ) {
+            continue;
+        }
+        let source_path = entry.path();
+        let target_path = target.join(&name);
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            bail!("library backup refuses symlink {}", source_path.display());
+        }
+        if file_type.is_dir() {
+            copy_backup_files(&source_path, &target_path)?;
+        } else if file_type.is_file() {
+            let bytes = fs::read(&source_path)?;
+            atomic_write_file(&target_path, &bytes)?;
+        }
+    }
+    Ok(())
+}
+
 pub struct Library {
     pub root: PathBuf,
     conn: Connection,
@@ -74,6 +583,99 @@ struct ImageEditSnapshot {
     operation: String,
     asset: Asset,
     backup_path: PathBuf,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost")
+}
+
+fn is_publicly_routable_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let octets = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || octets[0] == 100 && (64..=127).contains(&octets[1])
+                || octets == [192, 0, 2, 1]
+                || octets[0] == 192 && octets[1] == 0 && octets[2] == 2
+                || octets[0] == 198 && octets[1] == 51 && octets[2] == 100
+                || octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+        }
+        std::net::IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return is_publicly_routable_ip(std::net::IpAddr::V4(mapped));
+            }
+            let segments = ip.segments();
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || segments[0] & 0xfe00 == 0xfc00
+                || segments[0] & 0xffc0 == 0xfe80)
+        }
+    }
+}
+
+fn validate_import_url(raw: &str) -> Result<url::Url> {
+    let parsed = url::Url::parse(raw).context("invalid import URL")?;
+    if parsed.username() != "" || parsed.password().is_some() {
+        bail!("import URLs must not contain credentials");
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("import URL has no host"))?;
+    let allow_loopback_fixture = std::env::var("AERIE_ALLOW_LOCAL_URL_IMPORT")
+        .ok()
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let loopback = is_loopback_host(host)
+        || host
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .is_some_and(|ip| ip.is_loopback());
+    if parsed.scheme() == "http" {
+        if !(loopback && allow_loopback_fixture) {
+            bail!("plain HTTP imports are limited to explicitly enabled local fixtures");
+        }
+    } else if parsed.scheme() != "https" {
+        bail!("only HTTPS import URLs are allowed by default");
+    }
+    if loopback {
+        if allow_loopback_fixture {
+            return Ok(parsed);
+        }
+        bail!("loopback URL imports require AERIE_ALLOW_LOCAL_URL_IMPORT");
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !is_publicly_routable_ip(ip) {
+            bail!("import URL host is not a public network address");
+        }
+        return Ok(parsed);
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .context("import URL host could not be resolved")?
+        .collect::<Vec<_>>();
+    if addresses.is_empty() {
+        bail!("import URL host did not resolve");
+    }
+    if addresses
+        .iter()
+        .any(|address| !is_publicly_routable_ip(address.ip()))
+    {
+        bail!("import URL resolves to a private or non-public network address");
+    }
+    Ok(parsed)
+}
+
+fn validate_import_redirect(current: &url::Url, location: &str) -> Result<url::Url> {
+    let redirected = current
+        .join(location)
+        .context("redirect location is invalid")?;
+    validate_import_url(redirected.as_str())
 }
 
 impl Library {
@@ -89,6 +691,7 @@ impl Library {
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
+        cleanup_interrupted_staging(&root);
         fs::create_dir_all(root.join("objects"))?;
         fs::create_dir_all(root.join("thumbnails"))?;
         fs::create_dir_all(root.join("metadata"))?;
@@ -297,7 +900,49 @@ impl Library {
         if !column_exists(&conn, "tag_groups", "position")? {
             conn.execute("ALTER TABLE tag_groups ADD COLUMN position INTEGER", [])?;
         }
+        reconcile_interrupted_imports(&conn, &root)?;
         Ok(Self { root, conn })
+    }
+
+    pub fn backup_to(&self, target: &Path) -> Result<()> {
+        if target.exists() {
+            bail!("backup destination already exists");
+        }
+        let parent = target
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("backup destination has no parent"))?;
+        fs::create_dir_all(parent)?;
+        let staging = parent.join(format!(
+            ".aerie-backup-incomplete-{}",
+            Uuid::new_v4().simple()
+        ));
+        let mut cleanup = BackupStagingCleanup::new(staging.clone());
+        copy_backup_files(&self.root, &staging)?;
+        let database = staging.join("library.db");
+        let mut destination = Connection::open(&database)?;
+        {
+            let backup = rusqlite::backup::Backup::new(&self.conn, &mut destination)?;
+            backup.run_to_completion(256, std::time::Duration::from_millis(5), None)?;
+        }
+        let integrity: String =
+            destination.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if integrity != "ok" {
+            bail!("backup database integrity check failed: {integrity}");
+        }
+        drop(destination);
+        atomic_write_file(
+            &staging.join("backup-manifest.json"),
+            serde_json::to_vec_pretty(&json!({
+                "format": "aerielib-backup-v1",
+                "createdAt": Utc::now().to_rfc3339(),
+                "sqliteBackup": "online",
+                "integrityCheck": "ok"
+            }))?
+            .as_slice(),
+        )?;
+        fs::rename(&staging, target)?;
+        cleanup.commit();
+        Ok(())
     }
 
     pub fn import_aerie_library(&mut self, root: &Path) -> Result<ImportReport> {
@@ -342,10 +987,13 @@ impl Library {
                     }
                     report.imported += 1;
                 }
-                Err(error) => report.errors.push(format!(
-                    "{}: {error:#}",
-                    source_asset.managed_path.display()
-                )),
+                Err(error) => {
+                    report.failed += 1;
+                    report.errors.push(format!(
+                        "{}: {error:#}",
+                        source_asset.managed_path.display()
+                    ));
+                }
             }
         }
         for entry in source.folder_entries()? {
@@ -379,37 +1027,37 @@ impl Library {
     }
 
     pub fn import_eaglepack(&mut self, path: &Path) -> Result<ImportReport> {
+        let mut scan_file = fs::File::open(path)?;
+        scan_eaglepack_central_directory(&mut scan_file)?;
+        drop(scan_file);
         let file = fs::File::open(path)?;
         let mut archive = zip::ZipArchive::new(file)?;
+        let plan = validate_eaglepack_archive(&mut archive)?;
         let staging = self
             .root
             .join("incoming")
             .join(format!("eaglepack-{}", Uuid::new_v4().simple()));
         let images = staging.join("images");
         fs::create_dir_all(&images)?;
-        let mut pack_json = None;
-        for index in 0..archive.len() {
-            let mut entry = archive.by_index(index)?;
-            let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
-                continue;
-            };
-            if name == Path::new("pack.json") {
-                let mut bytes = Vec::new();
-                std::io::copy(&mut entry, &mut bytes)?;
-                pack_json = Some(bytes);
-                continue;
+        let _cleanup = StagingCleanup::new(staging.clone());
+
+        let mut pack_json = Vec::new();
+        {
+            let mut entry = archive.by_index(plan.pack_index)?;
+            let expected = entry.size();
+            entry
+                .by_ref()
+                .take(EAGLEPACK_MAX_PACK_JSON_BYTES.saturating_add(1))
+                .read_to_end(&mut pack_json)?;
+            if pack_json.len() as u64 != expected {
+                bail!("eaglepack pack.json length did not match its metadata");
             }
-            let first = name
-                .components()
-                .next()
-                .and_then(|component| component.as_os_str().to_str())
-                .unwrap_or_default()
-                .to_string();
-            if !first.ends_with(".info") {
-                continue;
-            }
-            let target = images.join(&name);
-            if entry.is_dir() {
+        }
+
+        for planned in &plan.entries {
+            let mut entry = archive.by_index(planned.index)?;
+            let target = images.join(&planned.name);
+            if planned.is_directory {
                 fs::create_dir_all(&target)?;
                 continue;
             }
@@ -417,11 +1065,20 @@ impl Library {
                 fs::create_dir_all(parent)?;
             }
             let mut output = fs::File::create(&target)?;
-            std::io::copy(&mut entry, &mut output)?;
+            let written = extract_bounded_entry(&mut entry, &mut output, planned.size)?;
+            if written != planned.size {
+                bail!(
+                    "eaglepack entry {} length did not match its metadata",
+                    planned.name.display()
+                );
+            }
         }
-        let pack: Value = serde_json::from_slice(
-            &pack_json.ok_or_else(|| anyhow::anyhow!("eaglepack pack.json is missing"))?,
-        )?;
+
+        let pack: Value = serde_json::from_slice(&pack_json)
+            .context("eaglepack pack.json contains malformed metadata")?;
+        if !pack.is_object() {
+            bail!("eaglepack pack.json must contain a JSON object");
+        }
         let folder = pack.get("folder").cloned();
         let mut library_metadata = json_object_with_folder(folder);
         if let Some(tag_groups) = pack.get("tagsGroups").cloned() {
@@ -446,9 +1103,7 @@ impl Library {
             staging.join("metadata.json"),
             serde_json::to_vec(&library_metadata)?,
         )?;
-        let result = self.import_eagle_library(&staging);
-        let _ = fs::remove_dir_all(&staging);
-        result
+        self.import_eagle_library(&staging)
     }
 
     pub fn export_eagle_library(&self, assets: &[Asset], destination: &Path) -> Result<()> {
@@ -2430,7 +3085,44 @@ impl Library {
     }
 
     pub fn import_url(&mut self, url: &str) -> Result<ImportReport> {
-        let response = ureq::get(url).call()?;
+        let mut current = validate_import_url(url)?;
+        let config = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(std::time::Duration::from_secs(20)))
+            .timeout_recv_body(Some(std::time::Duration::from_secs(15)))
+            .build();
+        let agent = ureq::Agent::new_with_config(config);
+        let mut response = None;
+        for redirect_index in 0..=3 {
+            let candidate = agent.get(current.as_str()).call()?;
+            let status = candidate.status().as_u16();
+            if (300..400).contains(&status) {
+                if redirect_index == 3 {
+                    bail!("import URL exceeded the redirect limit");
+                }
+                let location = candidate
+                    .headers()
+                    .get("location")
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or_else(|| anyhow::anyhow!("redirect did not include a location"))?;
+                current = validate_import_redirect(&current, location)?;
+                continue;
+            }
+            response = Some(candidate);
+            break;
+        }
+        let mut response =
+            response.ok_or_else(|| anyhow::anyhow!("import URL did not produce a response"))?;
+        if response
+            .headers()
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|length| length > 128 * 1024 * 1024)
+        {
+            bail!("URL download is larger than 128 MiB");
+        }
         let content_type = response
             .headers()
             .get("content-type")
@@ -2441,22 +3133,28 @@ impl Library {
             .unwrap_or("application/octet-stream")
             .trim()
             .to_string();
-        let bytes = response.into_body().read_to_vec()?;
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(128 * 1024 * 1024 + 1)
+            .read_to_vec()?;
         if bytes.len() > 128 * 1024 * 1024 {
             bail!("URL download is larger than 128 MiB");
         }
         if content_type.starts_with("text/html") {
-            if let Ok(report) = self.import_webpage_capture(url) {
+            if let Ok(report) = self.import_webpage_capture(current.as_str()) {
                 return Ok(report);
             }
         }
         let extension = mime_guess::get_mime_extensions_str(&content_type)
             .and_then(|values| values.first().map(|value| value.to_string()))
             .or_else(|| {
-                url.rsplit('.')
+                current
+                    .path()
+                    .rsplit('.')
                     .next()
                     .filter(|ext| ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
-                    .map(|ext| ext.split('?').next().unwrap_or(ext).to_string())
+                    .map(str::to_string)
             })
             .unwrap_or_else(|| "bin".into());
         let temp = std::env::temp_dir().join(format!("aerie-url-{}.{}", Uuid::new_v4(), extension));
@@ -2464,7 +3162,7 @@ impl Library {
         let mut report = self.import_paths(&[temp.clone()])?;
         let _ = fs::remove_file(temp);
         for asset in &mut report.assets {
-            asset.url = url.to_string();
+            asset.url = current.to_string();
             self.update_asset(asset)?;
         }
         Ok(report)
@@ -2591,8 +3289,14 @@ impl Library {
             .and_then(|name| name.to_str())
             .unwrap_or("Untitled")
             .to_string();
-        let managed_path = self.root.join("objects").join(format!("{id}.{extension}"));
-        fs::write(&managed_path, &bytes)?;
+        let guard = ImportArtifactGuard::new(&self.root, &id, &extension)?;
+        let managed_path = guard.managed_path();
+        let incoming_path = self
+            .root
+            .join("objects")
+            .join(format!(".incoming-import-{id}.{extension}"));
+        atomic_write_file(&incoming_path, &bytes)?;
+        fs::rename(&incoming_path, &managed_path)?;
         if extension == "obj" {
             let _ = manage_obj_sidecars(source, &managed_path, &id);
         }
@@ -2905,6 +3609,7 @@ impl Library {
             trashed: false,
         };
         self.insert_asset(&asset)?;
+        guard.commit();
         self.write_sidecar(&asset)?;
         Ok(asset)
     }
@@ -3355,8 +4060,7 @@ impl Library {
             .join("metadata")
             .join(format!("{}.json", asset.id));
         let json = serde_json::to_vec_pretty(asset)?;
-        let mut file = fs::File::create(path)?;
-        file.write_all(&json)?;
+        atomic_write_file(&path, &json)?;
         Ok(())
     }
 }
@@ -7454,7 +8158,7 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
     output
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct ImportReport {
     pub imported: usize,
     pub failed: usize,
@@ -8145,6 +8849,242 @@ mod tests {
         assert_eq!(asset.shutter_speed, Some(125.0));
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(eagle);
+    }
+
+    fn finish_zip(writer: zip::ZipWriter<fs::File>) {
+        writer.finish().unwrap();
+    }
+
+    fn crc32_test(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffff_u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn push_u16(bytes: &mut Vec<u8>, value: u16) {
+        bytes.extend(value.to_le_bytes());
+    }
+
+    fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+        bytes.extend(value.to_le_bytes());
+    }
+
+    fn stored_zip_fixture(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut output = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let offset = output.len() as u32;
+            let crc = crc32_test(data);
+            push_u32(&mut output, 0x0403_4b50);
+            push_u16(&mut output, 20);
+            push_u16(&mut output, 0);
+            push_u16(&mut output, 0);
+            push_u16(&mut output, 0);
+            push_u16(&mut output, 0);
+            push_u32(&mut output, crc);
+            push_u32(&mut output, data.len() as u32);
+            push_u32(&mut output, data.len() as u32);
+            push_u16(&mut output, name.len() as u16);
+            push_u16(&mut output, 0);
+            output.extend(name.as_bytes());
+            output.extend(*data);
+
+            push_u32(&mut central, 0x0201_4b50);
+            push_u16(&mut central, 20);
+            push_u16(&mut central, 20);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u32(&mut central, crc);
+            push_u32(&mut central, data.len() as u32);
+            push_u32(&mut central, data.len() as u32);
+            push_u16(&mut central, name.len() as u16);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u16(&mut central, 0);
+            push_u32(&mut central, 0);
+            push_u32(&mut central, offset);
+            central.extend(name.as_bytes());
+        }
+        let central_offset = output.len() as u32;
+        let central_size = central.len() as u32;
+        output.extend(central);
+        push_u32(&mut output, 0x0605_4b50);
+        push_u16(&mut output, 0);
+        push_u16(&mut output, 0);
+        push_u16(&mut output, entries.len() as u16);
+        push_u16(&mut output, entries.len() as u16);
+        push_u32(&mut output, central_size);
+        push_u32(&mut output, central_offset);
+        push_u16(&mut output, 0);
+        output
+    }
+
+    #[test]
+    fn rejects_eaglepack_symlinks_and_repeated_targets_before_staging() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-attack-lib-{}", Uuid::new_v4()));
+        let archive_path =
+            std::env::temp_dir().join(format!("aerie-pack-attack-{}.eaglepack", Uuid::new_v4()));
+        {
+            let file = fs::File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("pack.json", options).unwrap();
+            writer.write_all(br#"{"folders":[]}"#).unwrap();
+            writer
+                .add_symlink("bad.info/evil", "../../outside", options)
+                .unwrap();
+            finish_zip(writer);
+        }
+        let mut library = Library::open(root.clone()).unwrap();
+        let error = library.import_eaglepack(&archive_path).unwrap_err();
+        assert!(format!("{error:#}").contains("symlink"));
+        assert!(!root.join("incoming").exists());
+
+        {
+            let bytes = stored_zip_fixture(&[
+                ("pack.json", br#"{"folders":[]}"#),
+                ("a.info/file.txt", b"one"),
+                ("a.info/file.txt", b"two"),
+            ]);
+            fs::write(&archive_path, bytes).unwrap();
+        }
+        let error = library.import_eaglepack(&archive_path).unwrap_err();
+        assert!(format!("{error:#}").contains("repeats target"));
+        assert!(!root.join("incoming").exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_file(archive_path);
+    }
+
+    #[test]
+    fn malformed_eaglepack_metadata_cleans_staging_without_importing() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-bad-lib-{}", Uuid::new_v4()));
+        let archive_path =
+            std::env::temp_dir().join(format!("aerie-pack-bad-{}.eaglepack", Uuid::new_v4()));
+        {
+            let file = fs::File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("pack.json", options).unwrap();
+            writer.write_all(b"{").unwrap();
+            writer.start_file("bad.info/file.txt", options).unwrap();
+            writer.write_all(b"benign synthetic fixture").unwrap();
+            finish_zip(writer);
+        }
+        let mut library = Library::open(root.clone()).unwrap();
+        let error = library.import_eaglepack(&archive_path).unwrap_err();
+        assert!(format!("{error:#}").contains("malformed metadata"));
+        assert_eq!(library.assets().unwrap().len(), 0);
+        assert!(!root.join("incoming").exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_file(archive_path);
+    }
+
+    #[test]
+    fn rejects_high_ratio_archive_entry_without_oversized_payload() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-ratio-lib-{}", Uuid::new_v4()));
+        let archive_path =
+            std::env::temp_dir().join(format!("aerie-pack-ratio-{}.eaglepack", Uuid::new_v4()));
+        {
+            let file = fs::File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("pack.json", options).unwrap();
+            writer.write_all(br#"{"folders":[]}"#).unwrap();
+            writer.start_file("a.info/zero.bin", options).unwrap();
+            writer.write_all(&vec![0_u8; 2 * 1024 * 1024]).unwrap();
+            finish_zip(writer);
+        }
+        let mut library = Library::open(root.clone()).unwrap();
+        let error = library.import_eaglepack(&archive_path).unwrap_err();
+        assert!(format!("{error:#}").contains("compression ratio"));
+        assert!(!root.join("incoming").exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_file(archive_path);
+    }
+
+    #[test]
+    fn reconciles_interrupted_import_artifacts_without_deleting_committed_assets() {
+        let root = std::env::temp_dir().join(format!("aerie-recovery-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("objects")).unwrap();
+        fs::create_dir_all(root.join("thumbnails")).unwrap();
+        fs::write(root.join("objects").join("orphan.png"), b"partial").unwrap();
+        fs::write(root.join("thumbnails").join("orphan.jpg"), b"partial").unwrap();
+        fs::write(
+            root.join("objects").join(".pending-import-orphan.json"),
+            r#"{"kind":"import","id":"orphan","extension":"png"}"#,
+        )
+        .unwrap();
+        let library = Library::open(root.clone()).unwrap();
+        assert!(!root.join("objects").join("orphan.png").exists());
+        assert!(!root.join("thumbnails").join("orphan.jpg").exists());
+        assert!(
+            !root
+                .join("objects")
+                .join(".pending-import-orphan.json")
+                .exists()
+        );
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn backups_use_online_sqlite_snapshot_and_open_as_library() {
+        let root = std::env::temp_dir().join(format!("aerie-backup-source-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-backup-seed-{}", Uuid::new_v4()));
+        let backup = std::env::temp_dir().join(format!("aerie-backup-target-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("backup.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([20, 200, 80]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[seed]).unwrap();
+        let asset_id = report.assets[0].id.clone();
+        library.backup_to(&backup).unwrap();
+        assert!(backup.join("backup-manifest.json").is_file());
+        assert!(backup.join("objects").is_dir());
+        let backup_library = Library::open(backup.clone()).unwrap();
+        let assets = backup_library.assets().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].id, asset_id);
+        let integrity: String = backup_library
+            .conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+        let _ = fs::remove_dir_all(backup);
+    }
+
+    #[test]
+    fn import_url_validation_rejects_internal_and_credential_urls() {
+        for raw in [
+            "https://127.0.0.1/private.png",
+            "https://192.168.1.10/private.png",
+            "https://10.0.0.4/private.png",
+            "https://user:pass@example.com/image.png",
+            "http://example.com/image.png",
+            "file:///tmp/image.png",
+        ] {
+            assert!(
+                validate_import_url(raw).is_err(),
+                "unexpectedly allowed {raw}"
+            );
+        }
     }
 
     #[test]
@@ -9449,6 +10389,10 @@ Geometry: {
 
         let mut source = Library::open(source_root.clone()).unwrap();
         let report = source.import_paths(&[seed]).unwrap();
+        assert!(
+            report.assets[0].managed_path.exists(),
+            "object missing immediately after import"
+        );
         let mut asset = report.assets[0].clone();
         asset.rating = 5;
         asset.tags = vec!["merged".into()];
@@ -9459,9 +10403,30 @@ Geometry: {
         source.update_asset(&asset).unwrap();
         source.add_comment(&asset.id, "merged comment").unwrap();
         fs::write(source_root.join("icon.png"), b"icon").unwrap();
+        assert!(
+            asset.managed_path.exists(),
+            "object missing before source close"
+        );
         drop(source);
+        assert!(
+            asset.managed_path.exists(),
+            "object missing after source close"
+        );
 
+        {
+            let check = Library::open(source_root.clone()).unwrap();
+            assert!(
+                asset.managed_path.exists(),
+                "object missing after verification reopen"
+            );
+            drop(check);
+        }
+        assert!(asset.managed_path.exists(), "object missing before merge");
         let mut target = Library::open(target_root.clone()).unwrap();
+        assert!(
+            asset.managed_path.exists(),
+            "object missing after target open"
+        );
         let merged = target.import_aerie_library(&source_root).unwrap();
         assert_eq!(merged.failed, 0, "{:?}", merged.errors);
         assert_eq!(merged.imported, 1);
