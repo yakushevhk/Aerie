@@ -7698,9 +7698,11 @@ fn legacy_office_preview_thumbnail(source: &Path, destination: &Path) -> Result<
 
 fn text_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let text = fs::read_to_string(source).unwrap_or_else(|_| "Document".to_string());
-    let excerpt = text.chars().take(1400).collect::<String>();
-    let temp = std::env::temp_dir().join(format!("aerie-text-{}.txt", Uuid::new_v4()));
-    fs::write(&temp, excerpt)?;
+    let excerpt = text
+        .chars()
+        .take(1400)
+        .collect::<String>()
+        .replace('%', "％");
     let status = std::process::Command::new("convert")
         .args([
             "-size",
@@ -7715,11 +7717,10 @@ fn text_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
             "-gravity",
             "NorthWest",
         ])
-        .arg(format!("caption:@{}", temp.display()))
+        .arg(format!("caption:{excerpt}"))
         .args(["-flatten", "-bordercolor", "#f8f9fc", "-border", "28"])
         .arg(destination)
         .status()?;
-    let _ = fs::remove_file(temp);
     if status.success() && destination.exists() {
         Ok(())
     } else {

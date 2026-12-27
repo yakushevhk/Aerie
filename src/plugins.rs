@@ -348,6 +348,17 @@ fn run_thumbnail_hook(
     run_thumbnail_hook_with_timeout(hook, source, destination, extension, item_name, 15_000)
 }
 
+fn expose_system_runtime_path(command: &mut Command, path: &str, target: &str) {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if metadata.file_type().is_symlink() {
+        command.arg("--symlink").arg(target).arg(path);
+    } else if metadata.is_dir() {
+        command.arg("--ro-bind").arg(path).arg(path);
+    }
+}
+
 fn run_thumbnail_hook_with_timeout(
     hook: &ThumbnailHook,
     source: &Path,
@@ -437,10 +448,12 @@ const item = JSON.parse(itemJson);
             .env_clear()
             .arg("--unshare-all")
             .arg("--die-with-parent")
-            .arg("--new-session")
-            .arg("--ro-bind")
-            .arg("/")
-            .arg("/")
+            .arg("--new-session");
+        command.arg("--ro-bind").arg("/usr").arg("/usr");
+        expose_system_runtime_path(&mut command, "/bin", "usr/bin");
+        expose_system_runtime_path(&mut command, "/lib", "usr/lib");
+        expose_system_runtime_path(&mut command, "/lib64", "usr/lib64");
+        command
             .arg("--tmpfs")
             .arg("/home")
             .arg("--tmpfs")
@@ -778,6 +791,7 @@ mod tests {
             r#"module.exports = async ({ dest }) => {
   const fs = require('fs');
   if (fs.existsSync('/home') && fs.readdirSync('/home').length !== 0) throw new Error('home is visible');
+  if (fs.existsSync('/etc/passwd')) throw new Error('system filesystem is visible');
   await new Promise((resolve, reject) => {
     const socket = require('net').connect(80, '1.1.1.1');
     socket.once('connect', () => reject(new Error('network is available')));
