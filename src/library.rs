@@ -4187,6 +4187,26 @@ fn parse_3mf_shaded(source: &Path) -> Result<ShadedModel> {
     Ok(shaded_model(vertices, faces))
 }
 
+fn parse_3ds_shaded(source: &Path) -> Result<ShadedModel> {
+    let (vertices, edges) = parse_3ds_wireframe(source)?;
+    let mut faces = Vec::new();
+    for chunk in edges.chunks_exact(3) {
+        if faces.len() >= 30_000 {
+            break;
+        }
+        let (a, b) = chunk[0];
+        let (b2, c) = chunk[1];
+        let (c2, a2) = chunk[2];
+        if b == b2 && c == c2 && a == a2 {
+            faces.push(shaded_face([a, b, c], [126, 150, 184]));
+        }
+    }
+    if faces.is_empty() {
+        bail!("3DS mesh has no shaded triangles");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
 fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
     let bytes = fs::read(source)?;
     let mut vertices = Vec::new();
@@ -4932,6 +4952,7 @@ fn shaded_model_preview_thumbnail(source: &Path, destination: &Path) -> Result<(
         "ply" => parse_ply_shaded(source)?,
         "dae" => parse_dae_shaded(source)?,
         "3mf" => parse_3mf_shaded(source)?,
+        "3ds" => parse_3ds_shaded(source)?,
         _ => bail!("no shaded parser for this model format"),
     };
     shaded_model_preview(&model, destination)
