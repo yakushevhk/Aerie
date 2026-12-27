@@ -2124,6 +2124,14 @@ impl Library {
         } else if matches!(asset.extension.as_str(), "sketch" | "xd") {
             design_archive_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if is_model_extension(&asset.extension) {
+            if asset.extension == "obj" {
+                if let Some(original_path) = &asset.original_path {
+                    let original = Path::new(original_path);
+                    if original.is_file() {
+                        let _ = manage_obj_sidecars(original, &asset.managed_path, &asset.id);
+                    }
+                }
+            }
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -2563,6 +2571,9 @@ impl Library {
             .to_string();
         let managed_path = self.root.join("objects").join(format!("{id}.{extension}"));
         fs::write(&managed_path, &bytes)?;
+        if extension == "obj" {
+            let _ = manage_obj_sidecars(source, &managed_path, &id);
+        }
 
         let mime = mime_guess::from_path(source)
             .first_or_octet_stream()
@@ -3604,6 +3615,158 @@ fn sample_shaded_texture(texture: &ShadedTexture, u: f32, v: f32) -> [u8; 3] {
         .unwrap_or([255, 255, 255])
 }
 
+fn safe_model_dependency_reference(reference: &str) -> Option<PathBuf> {
+    let normalized = reference.replace('\\', "/");
+    if normalized.is_empty() || normalized.contains(':') {
+        return None;
+    }
+    let path = Path::new(&normalized);
+    if path.is_absolute()
+        || !path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(path.to_path_buf())
+}
+
+fn sanitize_dependency_component(value: &str) -> String {
+    let output = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if output.is_empty() {
+        "texture".into()
+    } else {
+        output
+    }
+}
+
+fn rewrite_obj_material_archive(
+    material_path: &Path,
+    objects_root: &Path,
+    id: &str,
+    material_index: usize,
+    texture_index: &mut usize,
+) -> Result<String> {
+    let text = fs::read_to_string(material_path)?;
+    let material_root = material_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut output = String::new();
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts
+            .first()
+            .is_some_and(|part| part.eq_ignore_ascii_case("map_Kd"))
+            && parts.len() > 1
+        {
+            if let Some(reference) = parts
+                .last()
+                .and_then(|part| safe_model_dependency_reference(part))
+            {
+                let texture_path = material_root.join(&reference);
+                if texture_path.is_file()
+                    && fs::metadata(&texture_path)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0)
+                        <= 100 * 1024 * 1024
+                {
+                    *texture_index += 1;
+                    let original_name = texture_path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("texture");
+                    let extension = texture_path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(sanitize_dependency_component)
+                        .unwrap_or_else(|| "img".into());
+                    let stem = sanitize_dependency_component(
+                        original_name
+                            .strip_suffix(&format!(".{extension}"))
+                            .unwrap_or(original_name),
+                    );
+                    let managed_name = format!(
+                        "{id}-mtl{material_index}-texture{}-{stem}.{extension}",
+                        *texture_index
+                    );
+                    fs::copy(&texture_path, objects_root.join(&managed_name))?;
+                    output.push_str(&format!("map_Kd {managed_name}\n"));
+                    continue;
+                }
+            }
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    Ok(output)
+}
+
+fn manage_obj_sidecars(source: &Path, managed_path: &Path, id: &str) -> Result<()> {
+    let text = fs::read_to_string(managed_path)?;
+    let source_root = source.parent().unwrap_or_else(|| Path::new("."));
+    let objects_root = managed_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut material_names = Vec::new();
+    let mut texture_index = 0_usize;
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"mtllib") && parts.len() > 1 {
+            for reference in &parts[1..] {
+                let Some(relative) = safe_model_dependency_reference(reference) else {
+                    continue;
+                };
+                let material_path = source_root.join(relative);
+                if !material_path.is_file() {
+                    continue;
+                }
+                let material_index = material_names.len() + 1;
+                let managed_name = format!("{id}-material{material_index}.mtl");
+                let rewritten = rewrite_obj_material_archive(
+                    &material_path,
+                    objects_root,
+                    id,
+                    material_index,
+                    &mut texture_index,
+                )?;
+                fs::write(objects_root.join(&managed_name), rewritten)?;
+                material_names.push(((*reference).to_string(), managed_name));
+            }
+        }
+    }
+    if material_names.is_empty() {
+        return Ok(());
+    }
+    let mut rewritten_obj = String::new();
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"mtllib") && parts.len() > 1 {
+            let names = parts[1..]
+                .iter()
+                .filter_map(|reference| {
+                    material_names
+                        .iter()
+                        .find(|(original, _)| original == reference)
+                        .map(|(_, managed)| managed.clone())
+                })
+                .collect::<Vec<_>>();
+            if !names.is_empty() {
+                rewritten_obj.push_str(&format!("mtllib {}\n", names.join(" ")));
+                continue;
+            }
+        }
+        rewritten_obj.push_str(line);
+        rewritten_obj.push('\n');
+    }
+    fs::write(managed_path, rewritten_obj)?;
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 struct ObjMaterial {
     color: [u8; 3],
@@ -3710,13 +3873,14 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
     for line in text.lines() {
         let parts = line.split_whitespace().collect::<Vec<_>>();
         if parts.first() == Some(&"mtllib") && parts.len() > 1 {
-            let material_name = parts[1..].join(" ");
-            let material_path = source
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(material_name);
-            if material_path.is_file() {
-                materials.extend(parse_obj_materials(&material_path)?);
+            for material_name in &parts[1..] {
+                let material_path = source
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(material_name);
+                if material_path.is_file() {
+                    materials.extend(parse_obj_materials(&material_path)?);
+                }
             }
         }
     }
@@ -8652,6 +8816,48 @@ Geometry: {
         assert!(red > 100, "red pixels {red}");
         assert!(blue > 100, "blue pixels {blue}");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn imports_obj_material_and_texture_sidecars() {
+        let library_root =
+            std::env::temp_dir().join(format!("aerie-lib-obj-sidecars-{}", Uuid::new_v4()));
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-src-obj-sidecars-{}", Uuid::new_v4()));
+        fs::create_dir_all(&source_root).unwrap();
+        let mut texture_image = image::RgbImage::new(2, 2);
+        texture_image.put_pixel(0, 0, image::Rgb([255, 255, 255]));
+        texture_image.put_pixel(1, 0, image::Rgb([30, 30, 30]));
+        texture_image.put_pixel(0, 1, image::Rgb([180, 180, 180]));
+        texture_image.put_pixel(1, 1, image::Rgb([255, 255, 255]));
+        texture_image.save(source_root.join("texture.png")).unwrap();
+        fs::write(
+            source_root.join("test.mtl"),
+            "newmtl textured\nKd 1.0 1.0 1.0\nmap_Kd texture.png\n",
+        )
+        .unwrap();
+        let source_obj = source_root.join("test.obj");
+        fs::write(
+            &source_obj,
+            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl textured\nf 1/1 2/2 3/3\n",
+        )
+        .unwrap();
+        let mut library = Library::open(library_root.clone()).unwrap();
+        let report = library.import_paths(&[source_obj]).unwrap();
+        let asset = &report.assets[0];
+        let managed_obj = fs::read_to_string(&asset.managed_path).unwrap();
+        assert!(managed_obj.contains(&format!("mtllib {}-material1.mtl", asset.id)));
+        let managed_mtl = library_root
+            .join("objects")
+            .join(format!("{}-material1.mtl", asset.id));
+        assert!(managed_mtl.is_file());
+        let mtl_text = fs::read_to_string(managed_mtl).unwrap();
+        assert!(mtl_text.contains("map_Kd "), "{mtl_text}");
+        let model = parse_obj_shaded(&asset.managed_path).unwrap();
+        assert_eq!(model.textures.len(), 1);
+        assert!(asset.thumbnail_path.is_some());
+        let _ = fs::remove_dir_all(library_root);
+        let _ = fs::remove_dir_all(source_root);
     }
 
     #[test]
