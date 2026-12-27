@@ -10168,14 +10168,25 @@ impl Aerie {
         )
     }
 
-    fn pdf_preview_page(&self, asset: &Asset) -> (usize, usize) {
+    fn pdf_preview_source_path(&self, asset: &Asset) -> Option<PathBuf> {
+        if asset.extension == "pdf" {
+            return Some(asset.managed_path.clone());
+        }
+        if !aerie::library::is_office_document_extension(&asset.extension) {
+            return None;
+        }
+        let thumbnail = asset.thumbnail_path.as_ref()?;
+        aerie::library::office_pdf_for_preview(&asset.managed_path, thumbnail)
+    }
+
+    fn pdf_preview_page(&self, asset: &Asset, source: &std::path::Path) -> (usize, usize) {
         let mut state = self.pdf_preview_state.borrow_mut();
         if state.0.as_deref() != Some(asset.id.as_str()) {
             *state = (Some(asset.id.clone()), 1, None);
         }
         if state.2.is_none() {
             let pages = Command::new("pdfinfo")
-                .arg(&asset.managed_path)
+                .arg(source)
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output()
@@ -10200,7 +10211,12 @@ impl Aerie {
         (state.1, pages)
     }
 
-    fn pdf_page_image(&self, asset: &Asset, page: usize) -> Option<PathBuf> {
+    fn pdf_page_image(
+        &self,
+        asset: &Asset,
+        source: &std::path::Path,
+        page: usize,
+    ) -> Option<PathBuf> {
         let directory = asset
             .thumbnail_path
             .as_ref()
@@ -10223,7 +10239,7 @@ impl Aerie {
             .arg("-scale-to")
             .arg("1600")
             .arg("-png")
-            .arg(&asset.managed_path)
+            .arg(source)
             .arg(&prefix)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -10250,10 +10266,10 @@ impl Aerie {
         let Some(asset) = self.selected().cloned() else {
             return;
         };
-        if asset.extension != "pdf" {
+        let Some(source) = self.pdf_preview_source_path(&asset) else {
             return;
-        }
-        let (page, pages) = self.pdf_preview_page(&asset);
+        };
+        let (page, pages) = self.pdf_preview_page(&asset, &source);
         let next = (page as isize + delta).clamp(1, pages as isize) as usize;
         self.pdf_preview_state.borrow_mut().1 = next;
         cx.notify();
@@ -10864,10 +10880,10 @@ impl Aerie {
                         ),
                 )
                 .into_any_element()
-        } else if asset.extension == "pdf" {
-            let (page, page_count) = self.pdf_preview_page(&asset);
+        } else if let Some(pdf_source) = self.pdf_preview_source_path(&asset) {
+            let (page, page_count) = self.pdf_preview_page(&asset, &pdf_source);
             let image_path = self
-                .pdf_page_image(&asset, page)
+                .pdf_page_image(&asset, &pdf_source, page)
                 .or_else(|| asset.thumbnail_path.clone());
             let mut surface = div()
                 .relative()

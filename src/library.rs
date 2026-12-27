@@ -15,6 +15,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use uuid::Uuid;
+use wait_timeout::ChildExt;
 use walkdir::WalkDir;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2134,9 +2135,13 @@ impl Library {
             }
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
-            office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+            office_layout_preview_thumbnail(&asset.managed_path, &thumb_path)
+                .or_else(|_| office_preview_thumbnail(&asset.managed_path, &thumb_path))
+                .is_ok()
         } else if matches!(asset.extension.as_str(), "doc" | "xls" | "ppt") {
-            legacy_office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+            office_layout_preview_thumbnail(&asset.managed_path, &thumb_path)
+                .or_else(|_| legacy_office_preview_thumbnail(&asset.managed_path, &thumb_path))
+                .is_ok()
         } else if matches!(
             asset.extension.as_str(),
             "txt" | "md" | "csv" | "url" | "html" | "mhtml"
@@ -2722,7 +2727,10 @@ impl Library {
             }
         } else if matches!(extension.as_str(), "doc" | "xls" | "ppt") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if legacy_office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+            if office_layout_preview_thumbnail(&managed_path, &thumb_path)
+                .or_else(|_| legacy_office_preview_thumbnail(&managed_path, &thumb_path))
+                .is_ok()
+            {
                 if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
@@ -2732,7 +2740,10 @@ impl Library {
             }
         } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+            if office_layout_preview_thumbnail(&managed_path, &thumb_path)
+                .or_else(|_| office_preview_thumbnail(&managed_path, &thumb_path))
+                .is_ok()
+            {
                 if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
@@ -3492,6 +3503,101 @@ fn epub_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let image = image::load_from_memory(&bytes)?;
     write_thumbnail_and_palette(&image, destination)?;
     Ok(())
+}
+
+pub fn is_office_document_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "potx"
+    )
+}
+
+fn converted_office_pdf(source: &Path, thumbnail_destination: &Path) -> Result<PathBuf> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    if !is_office_document_extension(&extension) {
+        bail!("not an Office document");
+    }
+    let Some(id) = thumbnail_destination
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+    else {
+        bail!("thumbnail destination has no asset id");
+    };
+    let Some(thumbnails) = thumbnail_destination.parent() else {
+        bail!("thumbnail destination has no parent");
+    };
+    let cache_root = thumbnails.join("office-pdf");
+    fs::create_dir_all(&cache_root)?;
+    let target = cache_root.join(format!("{id}.pdf"));
+    let source_modified = fs::metadata(source).and_then(|meta| meta.modified()).ok();
+    let cached_modified = fs::metadata(&target).and_then(|meta| meta.modified()).ok();
+    if target.exists()
+        && source_modified.is_some_and(|source_time| {
+            cached_modified.is_some_and(|cache_time| cache_time >= source_time)
+        })
+    {
+        return Ok(target);
+    }
+    let temporary =
+        std::env::temp_dir().join(format!("aerie-office-{id}-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temporary)?;
+    let profile = temporary.join("profile");
+    let mut command = std::process::Command::new("soffice");
+    command
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            profile.display()
+        ))
+        .args(["--headless", "--convert-to", "pdf", "--outdir"])
+        .arg(&temporary)
+        .arg(source)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    let timeout = std::time::Duration::from_secs(30);
+    let status = match child.wait_timeout(timeout)? {
+        Some(status) => status,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(&temporary);
+            bail!("LibreOffice conversion timed out");
+        }
+    };
+    if !status.success() {
+        let _ = fs::remove_dir_all(&temporary);
+        bail!("LibreOffice conversion failed");
+    }
+    let mut pdfs = fs::read_dir(&temporary)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        })
+        .collect::<Vec<_>>();
+    pdfs.sort();
+    let Some(pdf) = pdfs.first() else {
+        let _ = fs::remove_dir_all(&temporary);
+        bail!("LibreOffice produced no PDF");
+    };
+    fs::copy(pdf, &target)?;
+    let _ = fs::remove_dir_all(&temporary);
+    Ok(target)
+}
+
+pub fn office_pdf_for_preview(source: &Path, thumbnail_destination: &Path) -> Option<PathBuf> {
+    converted_office_pdf(source, thumbnail_destination).ok()
+}
+
+fn office_layout_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let pdf = converted_office_pdf(source, destination)?;
+    pdf_preview_thumbnail(&pdf, destination)
 }
 
 fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -8899,6 +9005,62 @@ startxref
                 .as_ref()
                 .is_some_and(|path| path.exists())
         );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn renders_office_layout_preview_with_libreoffice() {
+        if std::process::Command::new("soffice")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("aerie-office-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-office-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("layout-test.docx");
+        let file = fs::File::create(&source).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        for (name, content) in [
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+            ),
+            (
+                "word/document.xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/><w:color w:val="CC0000"/><w:sz w:val="56"/></w:rPr><w:t>LAYOUT OFFICE TEST</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#,
+            ),
+        ] {
+            archive
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut archive, content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        let asset = &report.assets[0];
+        assert!(
+            asset
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        );
+        let pdf = root
+            .join("thumbnails/office-pdf")
+            .join(format!("{}.pdf", asset.id));
+        assert!(pdf.exists(), "converted office PDF was not cached");
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
