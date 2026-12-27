@@ -712,6 +712,7 @@ struct Aerie {
     ai_search_generation: u64,
     quick_search_open: bool,
     quick_query: String,
+    quick_history: Vec<String>,
     search_all: bool,
     quick_search_input: Entity<InputState>,
     selected_color: Option<String>,
@@ -817,6 +818,23 @@ fn load_operation_history(root: &std::path::Path) -> StoredOperationHistory {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+fn load_quick_history(root: &std::path::Path) -> Vec<String> {
+    std::fs::read(root.join("quick-search-history.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|query| !query.trim().is_empty())
+        .take(12)
+        .collect()
+}
+
+fn save_quick_history(root: &std::path::Path, history: &[String]) {
+    if let Ok(json) = serde_json::to_vec_pretty(history) {
+        let _ = std::fs::write(root.join("quick-search-history.json"), json);
+    }
 }
 
 fn auto_import_dir(library_root: &std::path::Path) -> PathBuf {
@@ -1098,6 +1116,10 @@ impl Aerie {
             .as_ref()
             .map(|library| load_operation_history(&library.root))
             .unwrap_or_default();
+        let quick_history = library
+            .as_ref()
+            .map(|library| load_quick_history(&library.root))
+            .unwrap_or_default();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -1262,6 +1284,7 @@ impl Aerie {
             ai_search_generation: 0,
             quick_search_open: false,
             quick_query: String::new(),
+            quick_history,
             search_all: preferences.search_all.unwrap_or(false),
             quick_search_input,
             selected_color: None,
@@ -2188,6 +2211,16 @@ impl Aerie {
     }
 
     fn select_quick_result(&mut self, id: String, cx: &mut Context<Self>) {
+        let query = self.quick_query.trim().to_string();
+        if !query.is_empty() {
+            self.quick_history
+                .retain(|entry| !entry.eq_ignore_ascii_case(&query));
+            self.quick_history.insert(0, query);
+            self.quick_history.truncate(12);
+            if let Some(library) = &self.library {
+                save_quick_history(&library.root, &self.quick_history);
+            }
+        }
         self.selection = SidebarSelection::All;
         self.selected_color = None;
         self.selected_asset = Some(id.clone());
@@ -2733,6 +2766,7 @@ impl Aerie {
                             .clone()
                             .unwrap_or(SidebarSelection::All);
                         let operation_history = load_operation_history(&library.root);
+                        self.quick_history = load_quick_history(&library.root);
                         self.operation_undo = operation_history.undo;
                         self.operation_redo = operation_history.redo;
                         self.library = Some(library);
@@ -4327,6 +4361,7 @@ impl Aerie {
                                     app.status =
                                         format!("Library switched · {}", library.root.display());
                                     let operation_history = load_operation_history(&library.root);
+                                    app.quick_history = load_quick_history(&library.root);
                                     app.library = Some(library);
                                     app.ai_search_results.clear();
                                     app.ai_search_pending.clear();
@@ -9890,6 +9925,68 @@ impl Aerie {
             return None;
         }
         let results = self.quick_search_results();
+        let empty_state = if self.quick_query.trim().is_empty() && !self.quick_history.is_empty() {
+            let mut rows = vec![
+                div()
+                    .px_2()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0x858b96))
+                    .child("RECENT SEARCHES")
+                    .into_any_element(),
+            ];
+            rows.extend(
+                self.quick_history
+                    .iter()
+                    .take(6)
+                    .enumerate()
+                    .map(|(index, query)| {
+                        let query_value = query.clone();
+                        h_flex()
+                            .id(SharedString::from(format!("quick-history-{index}")))
+                            .w_full()
+                            .h(px(34.0))
+                            .px_2()
+                            .rounded_md()
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(|row| row.bg(rgb(0xf1f4fa)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.quick_query = query_value.clone();
+                                this.quick_search_input.update(cx, |input, cx| {
+                                    input.set_value(query_value.clone(), window, cx)
+                                });
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_sm()
+                                    .text_ellipsis()
+                                    .child(query.clone()),
+                            )
+                            .child(div().text_xs().text_color(rgb(0x9aa1ac)).child("Enter"))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            rows
+        } else {
+            vec![
+                div()
+                    .px_2()
+                    .py_4()
+                    .text_sm()
+                    .text_color(rgb(0x858b96))
+                    .child(if self.quick_query.is_empty() {
+                        "Type to search across names, tags, folders, notes and formats"
+                    } else {
+                        "No matching assets"
+                    })
+                    .into_any_element(),
+            ]
+        };
         Some(
             div()
                 .id("quick-search-backdrop")
@@ -9916,19 +10013,7 @@ impl Aerie {
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(Input::new(&self.quick_search_input))
                         .children(if results.is_empty() {
-                            vec![
-                                div()
-                                    .px_2()
-                                    .py_4()
-                                    .text_sm()
-                                    .text_color(rgb(0x858b96))
-                                    .child(if self.quick_query.is_empty() {
-                                        "Type to search across names, tags, folders, notes and formats"
-                                    } else {
-                                        "No matching assets"
-                                    })
-                                    .into_any_element(),
-                            ]
+                            empty_state
                         } else {
                             results
                                 .iter()
