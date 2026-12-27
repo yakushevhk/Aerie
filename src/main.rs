@@ -831,6 +831,7 @@ struct Preferences {
     dark_mode: Option<bool>,
     interface_theme: Option<String>,
     preview_grayscale: Option<bool>,
+    local_api_enabled: Option<bool>,
 }
 
 impl LayoutMode {
@@ -1224,6 +1225,7 @@ struct Aerie {
     focus_handle: FocusHandle,
     library_root: Arc<RwLock<PathBuf>>,
     api_port: Option<u16>,
+    local_api_enabled: bool,
     assets: Vec<Asset>,
     smart_folders: Vec<SmartFolder>,
     selection: SidebarSelection,
@@ -1815,6 +1817,10 @@ impl Aerie {
             .as_ref()
             .map(|library| load_preferences(&library.root))
             .unwrap_or_default();
+        let local_api_enabled = preferences.local_api_enabled.unwrap_or(false);
+        if api_port.is_some() {
+            let _ = api::set_local_api_enabled(local_api_enabled);
+        }
         let initial_theme = preferences_interface_theme(&preferences);
         set_interface_theme(initial_theme);
         apply_component_theme(initial_theme.is_dark(), cx);
@@ -2019,6 +2025,7 @@ impl Aerie {
             library,
             library_root,
             api_port,
+            local_api_enabled,
             focus_handle,
             assets,
             smart_folders,
@@ -3846,6 +3853,7 @@ impl Aerie {
                 dark_mode: Some(interface_theme().is_dark()),
                 interface_theme: Some(interface_theme().name().to_ascii_uppercase()),
                 preview_grayscale: Some(self.preview_grayscale),
+                local_api_enabled: Some(self.local_api_enabled),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -7183,6 +7191,23 @@ impl Aerie {
         .detach();
     }
 
+    fn toggle_local_api(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.local_api_enabled;
+        if api::set_local_api_enabled(enabled) {
+            self.local_api_enabled = enabled;
+            self.save_preferences();
+            self.status = if enabled {
+                "Local API enabled · extension and plugin access use installation-bound tokens"
+                    .into()
+            } else {
+                "Local API disabled · only minimal health and isolated plugin shell remain".into()
+            };
+        } else {
+            self.status = "Local API security state is unavailable".into();
+        }
+        cx.notify();
+    }
+
     fn backup_library(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
             self.status = "Library is not available".into();
@@ -8524,6 +8549,19 @@ impl Aerie {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_shortcut_editor(window, cx)
                                     })),
+                            )
+                            .child(
+                                Button::new("toggle-local-api")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.local_api_enabled {
+                                        "Local API: On"
+                                    } else {
+                                        "Local API: Off"
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
+                                    ),
                             )
                             .child(
                                 Button::new("open-plugins")

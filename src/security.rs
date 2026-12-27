@@ -15,6 +15,7 @@ pub struct ApiSecurityConfig {
 pub enum ApiScope {
     Read,
     Mutate,
+    Admin,
 }
 
 fn token() -> String {
@@ -47,7 +48,7 @@ pub fn load_or_create() -> ApiSecurityConfig {
         }
     }
     let config = ApiSecurityConfig {
-        enabled: true,
+        enabled: false,
         read_token: token(),
         mutate_token: token(),
         extension_tokens: BTreeMap::new(),
@@ -88,7 +89,7 @@ pub fn token_matches(left: &str, right: &str) -> bool {
 impl ApiSecurityConfig {
     pub fn master_scope(&self, candidate: &str) -> Option<ApiScope> {
         if token_matches(candidate, &self.mutate_token) {
-            Some(ApiScope::Mutate)
+            Some(ApiScope::Admin)
         } else if token_matches(candidate, &self.read_token) {
             Some(ApiScope::Read)
         } else {

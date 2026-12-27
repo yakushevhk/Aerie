@@ -11,13 +11,34 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use tiny_http::{Method, Response, Server, StatusCode};
 
+static API_SECURITY_STATE: OnceLock<Arc<RwLock<ApiSecurityConfig>>> = OnceLock::new();
+
+pub fn set_local_api_enabled(enabled: bool) -> bool {
+    let Some(state) = API_SECURITY_STATE.get() else {
+        return false;
+    };
+    let Ok(mut config) = state.write() else {
+        return false;
+    };
+    config.enabled = enabled;
+    save_security(&config).is_ok()
+}
+
+pub fn local_api_enabled() -> bool {
+    API_SECURITY_STATE
+        .get()
+        .and_then(|state| state.read().ok().map(|config| config.enabled))
+        .unwrap_or(false)
+}
+
 pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
     let security = Arc::new(RwLock::new(load_or_create()));
+    let _ = API_SECURITY_STATE.set(security.clone());
     let rate_limits = Arc::new(Mutex::new(ApiRateLimiter::default()));
     for port in [41595_u16, 41695, 41795] {
         if let Ok(server) = Server::http(("127.0.0.1", port)) {
@@ -96,6 +117,17 @@ fn security_error(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8
 fn required_scope(method: &Method, path: &str) -> ApiScope {
     if *method == Method::Get {
         return ApiScope::Read;
+    }
+    let admin_posts = [
+        "/api/v2/item/add",
+        "/api/item/add",
+        "/api/item/addFromPath",
+        "/api/item/addFromPaths",
+        "/api/item/moveToTrash",
+        "/api/v2/plugin/open-path",
+    ];
+    if admin_posts.contains(&path) {
+        return ApiScope::Admin;
     }
     let read_only_posts = [
         "/api/v2/item/get",
@@ -358,7 +390,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             return security_error(403, "local API token is invalid for this origin");
         };
         if granted < required {
-            return security_error(403, "local API token does not authorize mutation");
+            return security_error(403, "local API token does not authorize this operation");
         }
         let limit = if required == ApiScope::Mutate {
             120
