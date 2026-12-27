@@ -84,6 +84,26 @@ fn handle(
         return json_response(StatusCode(200), json!({ "success": true }));
     }
 
+    if method == Method::Get && path == "/api/v2/playground" {
+        let html = r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Aerie API Playground</title>
+<style>body{font-family:system-ui,sans-serif;margin:32px;background:#f6f7f9;color:#20242b}main{max-width:920px;margin:auto;background:white;border:1px solid #e1e4ea;border-radius:14px;padding:24px;box-shadow:0 8px 30px #1d24330f}input,select,textarea,button{font:inherit}input,select,textarea{width:100%;box-sizing:border-box;border:1px solid #d5dae3;border-radius:8px;padding:9px;margin:5px 0 12px}button{background:#3975f5;color:white;border:0;border-radius:8px;padding:9px 16px}pre{background:#17191f;color:#d7e2ff;padding:16px;border-radius:10px;overflow:auto;min-height:160px}.grid{display:grid;grid-template-columns:150px 1fr;gap:12px}</style></head>
+<body><main><h1>Aerie API Playground</h1><p>Exercise the local Eagle-inspired HTTP API against the running library.</p><div class="grid"><div><label>Method</label><select id="method"><option>GET</option><option>POST</option></select></div><div><label>Path</label><input id="path" value="/api/v2/app/info"></div></div><label>JSON body</label><textarea id="body" rows="7">{}</textarea><button onclick="send()">Send request</button><h2>Response</h2><pre id="output">Ready.</pre><h2>Common routes</h2><pre>/api/v2/app/info
+/api/v2/library/info
+/api/v2/item/get?limit=20
+/api/v2/item/query
+/api/v2/folder/get
+/api/v2/tag/get
+/api/v2/smartFolder/get
+/api/health</pre></main><script>
+async function send(){const out=document.getElementById('output');out.textContent='Loading…';try{const method=document.getElementById('method').value;const init={method,headers:{'content-type':'application/json'}};if(method==='POST')init.body=document.getElementById('body').value;const response=await fetch(document.getElementById('path').value,init);const text=await response.text();try{out.textContent=JSON.stringify(JSON.parse(text),null,2)}catch{out.textContent=text}}catch(error){out.textContent=String(error)}}
+</script></body></html>"#;
+        return Response::from_data(html.as_bytes().to_vec()).with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                .unwrap(),
+        );
+    }
+
     if method == Method::Post && path == "/mcp" {
         let root_path = shared_root
             .read()
