@@ -520,6 +520,7 @@ struct Aerie {
     video_playing: bool,
     video_preparing: Option<String>,
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
@@ -842,6 +843,7 @@ impl Aerie {
             video_playing: false,
             video_preparing: None,
             audio_progress_bounds: Rc::new(RefCell::new(None)),
+            video_progress_bounds: Rc::new(RefCell::new(None)),
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
@@ -3544,6 +3546,26 @@ impl Aerie {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(target.min(duration)));
         } else {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(target));
+        }
+        cx.notify();
+    }
+
+    fn seek_video_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
+        if self.video_frames.len() < 2 {
+            return;
+        }
+        let Some(duration) = self
+            .selected()
+            .and_then(|asset| asset.duration_seconds)
+            .filter(|duration| *duration > 0.0)
+        else {
+            return;
+        };
+        let last = self.video_frames.len() - 1;
+        self.video_frame_index = (fraction.clamp(0.0, 1.0) * last as f64).round() as usize;
+        let position = duration * self.video_frame_index as f64 / last as f64;
+        if let Some(sink) = &self.audio_sink {
+            let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
         }
         cx.notify();
     }
@@ -6610,6 +6632,56 @@ impl Aerie {
                                 })
                                 .unwrap_or(0.0);
                             vec![
+                                {
+                                    let progress = self.video_frame_index as f32 / last as f32;
+                                    let bounds_cell = self.video_progress_bounds.clone();
+                                    let click_bounds = self.video_progress_bounds.clone();
+                                    div()
+                                        .relative()
+                                        .w(px(140.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(rgb(0xe2e5eb))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(
+                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                    let fraction = click_bounds
+                                                        .borrow()
+                                                        .map(|bounds| {
+                                                            (event.position.x.as_f32()
+                                                                - bounds.origin.x.as_f32())
+                                                                / bounds
+                                                                    .size
+                                                                    .width
+                                                                    .as_f32()
+                                                                    .max(1.0)
+                                                        })
+                                                        .unwrap_or(0.0);
+                                                    this.seek_video_fraction(fraction as f64, cx);
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px((140.0 * progress).max(2.0)))
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(rgb(0x3975f5)),
+                                        )
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    *bounds_cell.borrow_mut() = Some(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .into_any_element()
+                                },
                                 Button::new("video-seek-back")
                                     .ghost()
                                     .xsmall()
