@@ -1184,6 +1184,7 @@ struct Aerie {
     preview_grayscale_pending: Rc<RefCell<HashSet<String>>>,
     gif_preview_state: Rc<RefCell<GifPreviewState>>,
     gif_preview_pending: Rc<RefCell<HashSet<String>>>,
+    animated_probe_cache: Rc<RefCell<HashMap<String, bool>>>,
     text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
@@ -1399,17 +1400,43 @@ fn load_gif_cache(directory: &std::path::Path) -> Option<(Vec<PathBuf>, Vec<f32>
     Some((frames, delays))
 }
 
-fn extract_gif_frames(
+fn probe_animated_image(source: &std::path::Path, extension: &str) -> bool {
+    if extension.eq_ignore_ascii_case("gif") {
+        return true;
+    }
+    let Ok(bytes) = std::fs::read(source) else {
+        return false;
+    };
+    if extension.eq_ignore_ascii_case("webp") {
+        return bytes
+            .get(..131072)
+            .unwrap_or(&bytes)
+            .windows(4)
+            .any(|window| window == b"ANIM");
+    }
+    false
+}
+
+fn extract_animated_frames(
     source: &std::path::Path,
     directory: &std::path::Path,
+    extension: &str,
 ) -> anyhow::Result<(Vec<PathBuf>, Vec<f32>)> {
     let _ = std::fs::remove_dir_all(directory);
     std::fs::create_dir_all(directory)?;
     let file = std::fs::File::open(source)?;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))?;
-    let frames = decoder.into_frames().collect_frames()?;
+    let reader = std::io::BufReader::new(file);
+    let frames = if extension.eq_ignore_ascii_case("webp") {
+        image::codecs::webp::WebPDecoder::new(reader)?
+            .into_frames()
+            .collect_frames()?
+    } else {
+        image::codecs::gif::GifDecoder::new(reader)?
+            .into_frames()
+            .collect_frames()?
+    };
     if frames.is_empty() {
-        anyhow::bail!("GIF contains no frames");
+        anyhow::bail!("animation contains no frames");
     }
     let mut paths = Vec::new();
     let mut delays = Vec::new();
@@ -1765,7 +1792,7 @@ impl Aerie {
                     if this.preview_open
                         && this
                             .selected()
-                            .is_some_and(|asset| asset.extension.eq_ignore_ascii_case("gif"))
+                            .is_some_and(|asset| matches!(asset.extension.as_str(), "gif" | "webp"))
                     {
                         let selected_id = this.selected_asset.clone();
                         let mut state = this.gif_preview_state.borrow_mut();
@@ -1951,6 +1978,7 @@ impl Aerie {
             preview_grayscale_pending: Rc::new(RefCell::new(HashSet::new())),
             gif_preview_state: Rc::new(RefCell::new(GifPreviewState::default())),
             gif_preview_pending: Rc::new(RefCell::new(HashSet::new())),
+            animated_probe_cache: Rc::new(RefCell::new(HashMap::new())),
             text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
@@ -4286,14 +4314,14 @@ impl Aerie {
         if self.preview_open
             && self
                 .selected()
-                .is_some_and(|asset| asset.extension.eq_ignore_ascii_case("gif"))
+                .is_some_and(|asset| matches!(asset.extension.as_str(), "gif" | "webp"))
         {
             let mut state = self.gif_preview_state.borrow_mut();
             state.playing = !state.playing;
             self.status = if state.playing {
-                "GIF playback resumed".into()
+                "Animation playback resumed".into()
             } else {
-                "GIF playback paused".into()
+                "Animation playback paused".into()
             };
             drop(state);
             cx.notify();
@@ -6518,7 +6546,7 @@ impl Aerie {
         let Some(asset) = self.selected().cloned() else {
             return;
         };
-        if asset.extension.eq_ignore_ascii_case("gif") {
+        if matches!(asset.extension.as_str(), "gif" | "webp") {
             let mut state = self.gif_preview_state.borrow_mut();
             if state.asset_id.as_deref() != Some(asset.id.as_str()) || state.frames.is_empty() {
                 return;
@@ -6528,7 +6556,7 @@ impl Aerie {
             let index = (state.index as isize + frames).clamp(0, last) as usize;
             state.index = index;
             state.elapsed_ms = 0.0;
-            self.status = format!("GIF frame {} · {}", index + 1, asset.name);
+            self.status = format!("Animation frame {} · {}", index + 1, asset.name);
             drop(state);
             cx.notify();
             return;
@@ -10802,7 +10830,20 @@ impl Aerie {
     }
 
     fn gif_preview_frame_path(&self, asset: &Asset, cx: &mut Context<Self>) -> Option<PathBuf> {
-        if !asset.extension.eq_ignore_ascii_case("gif") {
+        if !matches!(asset.extension.as_str(), "gif" | "webp") {
+            return None;
+        }
+        let probe_key = format!("{}:{}", asset.id, asset.sha256);
+        let animated = if let Some(animated) = self.animated_probe_cache.borrow().get(&probe_key) {
+            *animated
+        } else {
+            let animated = probe_animated_image(&asset.managed_path, &asset.extension);
+            self.animated_probe_cache
+                .borrow_mut()
+                .insert(probe_key, animated);
+            animated
+        };
+        if !animated {
             return None;
         }
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
@@ -10843,7 +10884,11 @@ impl Aerie {
         }
         let source = asset.managed_path.clone();
         let asset_id = asset.id.clone();
-        let task = cx.background_spawn(async move { extract_gif_frames(&source, &directory) });
+        let extension = asset.extension.clone();
+        let task =
+            cx.background_spawn(
+                async move { extract_animated_frames(&source, &directory, &extension) },
+            );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |app, cx| {
@@ -10859,7 +10904,7 @@ impl Aerie {
                             state.playing = true;
                         }
                     }
-                    Err(error) => app.status = format!("GIF decode failed: {error:#}"),
+                    Err(error) => app.status = format!("Animation decode failed: {error:#}"),
                 }
                 cx.notify();
             })
