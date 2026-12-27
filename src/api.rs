@@ -2,6 +2,8 @@ use crate::library::Library;
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -759,10 +761,10 @@ fn handle(
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
         (Method::Get, "/api/v2/aiSearch/isInstalled") => {
-            Ok(json!({ "installed": true, "implementation": "local heuristic visual/text search" }))
+            Ok(json!({ "installed": true, "implementation": "local embedding visual/text search" }))
         }
         (Method::Get, "/api/v2/aiSearch/isReady") => {
-            Ok(json!({ "ready": true, "implementation": "local heuristic visual/text search" }))
+            Ok(json!({ "ready": true, "implementation": "local embedding visual/text search" }))
         }
         (Method::Get, "/api/v2/aiSearch/isStarting")
         | (Method::Get, "/api/v2/aiSearch/isSyncing") => {
@@ -771,7 +773,7 @@ fn handle(
         (Method::Get, "/api/v2/aiSearch/getSyncStatus") => Ok(json!({
             "state": "ready",
             "indexed": true,
-            "implementation": "local heuristic visual/text search"
+            "implementation": "local embedding visual/text search"
         })),
         (Method::Get, "/api/v2/aiSearch/checkServiceHealth") => Ok(json!({ "healthy": true })),
         (Method::Post, "/api/v2/aiSearch/searchByText") => with_library(root, |library| {
@@ -781,12 +783,32 @@ fn handle(
             } else {
                 needle
             };
-            let assets = library
+            let query_embedding = text_embedding(&needle);
+            let mut ranked = library
                 .assets()?
                 .into_iter()
-                .filter(|asset| !asset.trashed && asset_matches_text(asset, &needle))
+                .filter(|asset| !asset.trashed)
+                .map(|asset| {
+                    let semantic = cosine_similarity(
+                        &query_embedding,
+                        &text_embedding(&asset_embedding_text(&asset)),
+                    );
+                    let lexical = if asset_matches_text(&asset, &needle) {
+                        0.35
+                    } else {
+                        0.0
+                    };
+                    let color = color_query_score(&needle, &asset.palette);
+                    (semantic + lexical + color, asset)
+                })
+                .filter(|(score, _)| *score > 0.08)
                 .collect::<Vec<_>>();
-            paginate(assets, &query, &body_json)
+            ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            paginate(
+                ranked.into_iter().map(|(_, asset)| asset).collect(),
+                &query,
+                &body_json,
+            )
         }),
         (Method::Post, "/api/v2/aiSearch/searchByItemId") => with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
@@ -804,11 +826,26 @@ fn handle(
                 .into_iter()
                 .filter(|asset| !asset.trashed && asset.id != reference.id)
                 .map(|asset| {
-                    let distance = palette_distance(&reference.palette, &asset.palette)
+                    let text_distance = 1.0
+                        - cosine_similarity(
+                            &text_embedding(&asset_embedding_text(&reference)),
+                            &text_embedding(&asset_embedding_text(&asset)),
+                        );
+                    let visual_distance = match (
+                        asset_visual_embedding(&reference),
+                        asset_visual_embedding(&asset),
+                    ) {
+                        (Some(reference), Some(asset)) => {
+                            (1.0 - cosine_similarity(&reference, &asset)) * 120.0
+                        }
+                        _ => palette_distance(&reference.palette, &asset.palette) * 0.45,
+                    };
+                    let distance = visual_distance
+                        + text_distance * 45.0
                         + if asset.kind() == reference.kind() {
                             0.0
                         } else {
-                            80.0
+                            55.0
                         };
                     (distance, asset)
                 })
@@ -831,12 +868,23 @@ fn handle(
                 .decode(encoded.trim())
                 .map_err(|error| anyhow::anyhow!("invalid base64 image: {error}"))?;
             let image = image::load_from_memory(&bytes)?;
+            let query_embedding = visual_embedding(&image);
             let palette = crate::library::palette_from_image(&image);
             let assets = library.assets()?;
             let mut ranked = assets
                 .into_iter()
                 .filter(|asset| !asset.trashed)
-                .map(|asset| (palette_distance(&palette, &asset.palette), asset))
+                .map(|asset| {
+                    let embedding_distance = asset_visual_embedding(&asset)
+                        .map(|embedding| {
+                            (1.0 - cosine_similarity(&query_embedding, &embedding)) * 160.0
+                        })
+                        .unwrap_or(120.0);
+                    (
+                        embedding_distance + palette_distance(&palette, &asset.palette) * 0.25,
+                        asset,
+                    )
+                })
                 .collect::<Vec<_>>();
             ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             paginate(
@@ -1101,6 +1149,215 @@ fn asset_matches_text(asset: &Asset, query: &str) -> bool {
                 .iter()
                 .any(|folder| folder.to_lowercase().contains(token))
     })
+}
+
+fn tokenize_embedding_text(text: &str) -> Vec<String> {
+    let mut tokens = text
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| token.len() > 1)
+        .map(|token| token.to_lowercase())
+        .collect::<Vec<_>>();
+    let mut expanded = Vec::new();
+    for token in &tokens {
+        let synonyms: &[&str] = match token.as_str() {
+            "image" | "picture" | "photo" | "photograph" => &["image", "picture", "photo"],
+            "video" | "movie" | "clip" => &["video", "movie", "clip"],
+            "audio" | "sound" | "music" | "song" => &["audio", "sound", "music"],
+            "font" | "typeface" | "lettering" => &["font", "typeface"],
+            "document" | "doc" | "file" => &["document", "file"],
+            "color" | "colour" => &["color", "colour"],
+            "red" | "crimson" | "scarlet" => &["red"],
+            "blue" | "azure" | "navy" => &["blue"],
+            "green" | "emerald" | "lime" => &["green"],
+            "yellow" | "gold" | "amber" => &["yellow"],
+            "purple" | "violet" | "magenta" => &["purple"],
+            "orange" | "coral" => &["orange"],
+            "black" | "dark" => &["black", "dark"],
+            "white" | "light" => &["white", "light"],
+            "screenshot" | "screen" | "capture" => &["screenshot", "capture"],
+            "reference" | "inspiration" | "moodboard" => &["reference", "inspiration"],
+            _ => &[],
+        };
+        expanded.extend(synonyms.iter().map(|token| token.to_string()));
+    }
+    tokens.extend(expanded);
+    tokens
+}
+
+fn text_embedding(text: &str) -> Vec<f32> {
+    const DIMENSIONS: usize = 128;
+    let mut embedding = vec![0.0_f32; DIMENSIONS];
+    for token in tokenize_embedding_text(text) {
+        let mut hasher = DefaultHasher::new();
+        token.hash(&mut hasher);
+        let hash = hasher.finish();
+        let index = (hash as usize) % DIMENSIONS;
+        let sign = if hash & 0x8000 == 0 { 1.0 } else { -1.0 };
+        embedding[index] += sign;
+        if token.len() > 4 {
+            let singular = token.trim_end_matches('s');
+            let mut hasher = DefaultHasher::new();
+            singular.hash(&mut hasher);
+            let hash = hasher.finish();
+            embedding[(hash as usize) % DIMENSIONS] += 0.45;
+        }
+    }
+    normalize_embedding(embedding)
+}
+
+fn color_query_score(query: &str, palette: &[String]) -> f32 {
+    let tokens = tokenize_embedding_text(query);
+    let mut best = 0.0_f32;
+    for token in tokens {
+        let target = match token.as_str() {
+            "red" => Some((0.0, 30.0, true)),
+            "orange" => Some((30.0, 55.0, false)),
+            "yellow" => Some((55.0, 85.0, false)),
+            "green" => Some((85.0, 170.0, false)),
+            "blue" => Some((170.0, 260.0, false)),
+            "purple" => Some((260.0, 330.0, false)),
+            _ => None,
+        };
+        let Some((minimum, maximum, wraps)) = target else {
+            if matches!(token.as_str(), "black" | "white" | "dark" | "light") {
+                for color in palette {
+                    if let Some((red, green, blue)) = parse_hex_rgb(color) {
+                        let brightness = (red + green + blue) / 3.0;
+                        let score = match token.as_str() {
+                            "black" | "dark" if brightness < 80.0 => 0.22,
+                            "white" | "light" if brightness > 190.0 => 0.22,
+                            _ => 0.0,
+                        };
+                        best = best.max(score);
+                    }
+                }
+            }
+            continue;
+        };
+        for color in palette {
+            let Some((red, green, blue)) = parse_hex_rgb(color) else {
+                continue;
+            };
+            let max = red.max(green).max(blue);
+            let min = red.min(green).min(blue);
+            let chroma = max - min;
+            if chroma < 24.0 {
+                continue;
+            }
+            let hue = if max == red {
+                60.0 * (((green - blue) / chroma) % 6.0)
+            } else if max == green {
+                60.0 * ((blue - red) / chroma + 2.0)
+            } else {
+                60.0 * ((red - green) / chroma + 4.0)
+            };
+            let hue = if hue < 0.0 { hue + 360.0 } else { hue };
+            let matches = if wraps {
+                hue <= maximum || hue >= 330.0
+            } else {
+                hue >= minimum && hue < maximum
+            };
+            if matches {
+                best = best.max(0.24);
+            }
+        }
+    }
+    best
+}
+
+fn parse_hex_rgb(value: &str) -> Option<(f32, f32, f32)> {
+    let value = value.trim_start_matches('#');
+    if value.len() < 6 {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&value[0..2], 16).ok()? as f32,
+        u8::from_str_radix(&value[2..4], 16).ok()? as f32,
+        u8::from_str_radix(&value[4..6], 16).ok()? as f32,
+    ))
+}
+
+fn asset_embedding_text(asset: &Asset) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {}",
+        asset.name,
+        asset.notes,
+        asset.url,
+        asset.extension,
+        asset.kind(),
+        asset.camera.clone().unwrap_or_default(),
+        asset.tags.join(" "),
+        asset.folders.join(" ")
+    )
+}
+
+fn normalize_embedding(mut embedding: Vec<f32>) -> Vec<f32> {
+    let magnitude = embedding
+        .iter()
+        .map(|value| value * value)
+        .sum::<f32>()
+        .sqrt();
+    if magnitude > 0.0 {
+        for value in &mut embedding {
+            *value /= magnitude;
+        }
+    }
+    embedding
+}
+
+fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
+    left.iter()
+        .zip(right.iter())
+        .map(|(left, right)| left * right)
+        .sum()
+}
+
+fn visual_embedding(image: &image::DynamicImage) -> Vec<f32> {
+    let small = image::DynamicImage::ImageRgba8(image::imageops::resize(
+        image,
+        4,
+        4,
+        image::imageops::FilterType::Triangle,
+    ))
+    .to_rgb8();
+    let mut embedding = Vec::with_capacity(64);
+    let mut brightness_values = Vec::new();
+    let mut red_green = 0.0;
+    let mut blue_yellow = 0.0;
+    for pixel in small.pixels() {
+        let [red, green, blue] = pixel.0;
+        embedding.push(red as f32 / 255.0);
+        embedding.push(green as f32 / 255.0);
+        embedding.push(blue as f32 / 255.0);
+        brightness_values.push((red as f32 + green as f32 + blue as f32) / (3.0 * 255.0));
+        red_green += (red as f32 - green as f32) / 255.0;
+        blue_yellow += (blue as f32 - (red as f32 + green as f32) / 2.0) / 255.0;
+    }
+    let mean = brightness_values.iter().sum::<f32>() / brightness_values.len() as f32;
+    let contrast = (brightness_values
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<f32>()
+        / brightness_values.len() as f32)
+        .sqrt();
+    embedding.push(mean);
+    embedding.push(contrast);
+    embedding.push(red_green / 16.0);
+    embedding.push(blue_yellow / 16.0);
+    embedding.push(image.width() as f32 / image.height().max(1) as f32 / 4.0);
+    while embedding.len() < 64 {
+        embedding.push(0.0);
+    }
+    normalize_embedding(embedding)
+}
+
+fn asset_visual_embedding(asset: &Asset) -> Option<Vec<f32>> {
+    let path = asset
+        .thumbnail_path
+        .clone()
+        .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))?;
+    let image = image::open(path).ok()?;
+    Some(visual_embedding(&image))
 }
 
 fn palette_distance(a: &[String], b: &[String]) -> f32 {

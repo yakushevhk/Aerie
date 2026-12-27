@@ -23,7 +23,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Folder/tag catalogs, nested folder display, batch rename and duplicate resolution
 - Comments with inspector add/edit/delete UI, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
-- Local heuristic text/visual similarity search endpoints
+- Local vector-embedding text/visual similarity search endpoints
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/Office text previews plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals, tags, folder hierarchy, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
@@ -84,7 +84,7 @@ The JSON sidecars are redundant exports of database metadata intended for sync, 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are true embedding-based semantic search, legacy Office/FBX/COLLADA rendering, deeper plugin hooks, embedded media playback, true grid virtualization and the deepest application-specific Eagle state compatibility.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are neural semantic models, legacy Office/FBX/COLLADA rendering, deeper plugin hooks, embedded media playback, true grid virtualization and the deepest application-specific Eagle state compatibility.
 
 ## License
 
