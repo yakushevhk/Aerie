@@ -324,6 +324,7 @@ struct Preferences {
     sort_mode: Option<SortMode>,
     kind_filter: Option<KindFilter>,
     minimum_rating: Option<u8>,
+    exact_rating: Option<u8>,
     card_width: Option<f32>,
     layout_mode: Option<LayoutMode>,
     show_sidebar: Option<bool>,
@@ -753,6 +754,7 @@ struct Aerie {
     sort_mode: SortMode,
     kind_filter: KindFilter,
     minimum_rating: u8,
+    exact_rating: Option<u8>,
     card_width: f32,
     waterfall_list_state: gpui::ListState,
     waterfall_layout_signature: Cell<u64>,
@@ -1393,6 +1395,7 @@ impl Aerie {
             sort_mode: preferences.sort_mode.unwrap_or(SortMode::Newest),
             kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
             minimum_rating: preferences.minimum_rating.unwrap_or(0),
+            exact_rating: preferences.exact_rating,
             card_width: preferences.card_width.unwrap_or(176.0),
             waterfall_list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(560.0)),
             waterfall_layout_signature: Cell::new(0),
@@ -2055,7 +2058,12 @@ impl Aerie {
                     || self.matches_sidebar(asset, &duplicate_hashes, &similar_duplicate_ids)
             })
             .filter(|asset| self.kind_filter.matches(asset))
-            .filter(|asset| asset.rating >= self.minimum_rating)
+            .filter(|asset| {
+                self.exact_rating
+                    .map_or(asset.rating >= self.minimum_rating, |rating| {
+                        asset.rating == rating
+                    })
+            })
             .filter(|asset| self.matches_query(asset))
             .filter(|asset| {
                 self.selected_color.as_ref().is_none_or(|color| {
@@ -2909,6 +2917,7 @@ impl Aerie {
                         self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
                         self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
                         self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
+                        self.exact_rating = preferences.exact_rating;
                         self.card_width = preferences.card_width.unwrap_or(176.0);
                         self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
                         self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
@@ -3130,6 +3139,7 @@ impl Aerie {
                 sort_mode: Some(self.sort_mode),
                 kind_filter: Some(self.kind_filter),
                 minimum_rating: Some(self.minimum_rating),
+                exact_rating: self.exact_rating,
                 card_width: Some(self.card_width),
                 layout_mode: Some(self.layout_mode),
                 show_sidebar: Some(self.show_sidebar),
@@ -4571,6 +4581,7 @@ impl Aerie {
                                     app.kind_filter =
                                         preferences.kind_filter.unwrap_or(KindFilter::All);
                                     app.minimum_rating = preferences.minimum_rating.unwrap_or(0);
+                                    app.exact_rating = preferences.exact_rating;
                                     app.card_width = preferences.card_width.unwrap_or(176.0);
                                     app.layout_mode =
                                         preferences.layout_mode.unwrap_or(LayoutMode::Grid);
@@ -7817,6 +7828,29 @@ impl Aerie {
                                     1 => 3,
                                     3 => 5,
                                     _ => 0,
+                                };
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("cycle-exact-rating")
+                            .outline()
+                            .xsmall()
+                            .label(
+                                self.exact_rating
+                                    .map(|rating| format!("Rating ={rating}"))
+                                    .unwrap_or_else(|| "Exact rating".into()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.exact_rating = match this.exact_rating {
+                                    None => Some(0),
+                                    Some(0) => Some(1),
+                                    Some(1) => Some(2),
+                                    Some(2) => Some(3),
+                                    Some(3) => Some(4),
+                                    Some(4) => Some(5),
+                                    _ => None,
                                 };
                                 this.save_preferences();
                                 cx.notify();
