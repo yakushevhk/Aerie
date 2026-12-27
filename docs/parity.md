@@ -29,7 +29,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
 | Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume, seek and volume through `rodio`; video still uses external `ffplay` and there is no rich timeline transport yet |
-| RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
+| RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus catdoc/xls2csv/catppt legacy Office text extraction and ImageMagick RAW/design fallbacks |
 | 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
 | Image conversion | Implemented | Raster assets can be converted in place to WebP/PNG/JPEG through UI and API |

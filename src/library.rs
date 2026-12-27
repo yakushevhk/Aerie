@@ -1439,6 +1439,8 @@ impl Library {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if matches!(asset.extension.as_str(), "doc" | "xls" | "ppt") {
+            legacy_office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "txt" | "md" | "csv") {
             text_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else {
@@ -1864,6 +1866,14 @@ impl Library {
         } else if matches!(extension.as_str(), "obj" | "stl" | "glb") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        } else if matches!(extension.as_str(), "doc" | "xls" | "ppt") {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if legacy_office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
                     palette = palette_from_image(&image);
                     thumbnail_path = Some(thumb_path);
@@ -2579,6 +2589,37 @@ fn office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let image = image::load_from_memory(&bytes)?;
     image.thumbnail(560, 560).save(destination)?;
     Ok(())
+}
+
+fn legacy_office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let program = match source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "doc" => "catdoc",
+        "xls" => "xls2csv",
+        "ppt" => "catppt",
+        _ => bail!("unsupported legacy office format"),
+    };
+    let output = std::process::Command::new(program).arg(source).output()?;
+    let text = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(90)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !output.status.success() || text.trim().is_empty() {
+        bail!("{program} could not extract legacy office text");
+    }
+    let temp = std::env::temp_dir().join(format!("aerie-office-text-{}.txt", Uuid::new_v4()));
+    fs::write(&temp, text)?;
+    let result = text_preview_thumbnail(&temp, destination);
+    let _ = fs::remove_file(temp);
+    result
 }
 
 fn text_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -3833,6 +3874,26 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn extracts_legacy_doc_text_preview() {
+        let root = std::env::temp_dir().join(format!("aerie-doc-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-doc-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("legacy.doc");
+        fs::write(&source, "Hello legacy document\nsecond line\n").unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert!(
+            report.assets[0]
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
