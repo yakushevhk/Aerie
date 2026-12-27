@@ -1611,6 +1611,8 @@ impl Library {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "epub" {
             epub_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if matches!(asset.extension.as_str(), "sketch" | "xd") {
+            design_archive_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if is_model_extension(&asset.extension) {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
@@ -2065,6 +2067,14 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
+        } else if matches!(extension.as_str(), "sketch" | "xd") {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
         } else if is_model_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
@@ -2381,6 +2391,45 @@ fn font_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     } else {
         bail!("ImageMagick could not create a font preview")
     }
+}
+
+fn design_archive_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let file = fs::File::open(source)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut best: Option<(usize, String)> = None;
+    for index in 0..archive.len() {
+        let original_name = archive.by_index(index)?.name().to_string();
+        let name = original_name.to_lowercase();
+        if !matches!(
+            name.rsplit('.').next(),
+            Some("jpg" | "jpeg" | "png" | "gif" | "webp")
+        ) {
+            continue;
+        }
+        let score = if name.contains("preview") {
+            0
+        } else if name.contains("thumbnail") {
+            1
+        } else if name.contains("cover") {
+            2
+        } else {
+            3
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score < *best_score)
+        {
+            best = Some((score, original_name));
+        }
+    }
+    let Some((_, name)) = best else {
+        bail!("design archive preview image not found");
+    };
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
+    let image = image::load_from_memory(&bytes)?;
+    write_thumbnail_and_palette(&image, destination)?;
+    Ok(())
 }
 
 fn epub_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -5299,6 +5348,39 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn extracts_sketch_archive_preview() {
+        let root = std::env::temp_dir().join(format!("aerie-sketch-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-sketch-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("design.sketch");
+        let file = fs::File::create(&source).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file(
+                "previews/preview.png",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        let mut png = Vec::new();
+        image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([220, 80, 120]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        std::io::Write::write_all(&mut archive, &png).unwrap();
+        archive.finish().unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert!(
+            report.assets[0]
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
