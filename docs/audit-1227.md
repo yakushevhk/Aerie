@@ -199,3 +199,71 @@ Committed evidence files use `responsive-{size}-{theme}.png` for scale 1 and `re
 | First-frame/input-to-paint p95/p99 | BLOCKED/UNSUPPORTED, not fabricated |
 | Full accessibility semantics/focus trap | PARTIAL/UNSUPPORTED |
 | Hosted CI | PASS for exact implementation head `d4a61057bdcd26ac91112c8d287040abab8b2d59`: [run 52134886217](https://github.com/yakushevhk/Aerie/actions/runs/52134886217); PASS for closeout head `f7f88ef9184fee4fc01e455ee047d6b811371d79`: [run 52135016513](https://github.com/yakushevhk/Aerie/actions/runs/52135016513) |
+
+## Owner full-audit acceptance — 2026-12-27
+
+### Exact starting state
+
+The audit started from clean branch `main`, with local `HEAD` and `origin/main` both at `547068e3d6deddc36dd63621dc485a9c41f1b241`. No reset, merge, force-push or deployment was performed. The resulting implementation commits are `887e007ca26db607dbc950fbcafbb660e9bd278f`, `90b6840ba2862d28abbd05ea785c72a2e97b2a1e` and `63963c95cc4411e7d523aff6a37940ee4c6e96c5`.
+
+### P0/P1/P2 findings and verification
+
+| Priority | Finding | File:line at final implementation | Result / before-after test |
+| --- | --- | --- | --- |
+| P0 | Portable library references and fail-closed legacy migration | `src/library.rs:25-128`, `src/library.rs:1798-1838`, `src/library.rs:2077` | PASS — no regression found. `portable_backup_restore_rebases_paths_and_preserves_source_sentinel` (`src/library.rs:11306`) passed. |
+| P0 | Backup staging/manifest/restore consistency | `src/library.rs:1267-1572`, `src/library.rs:2081-2205` | PASS — no regression found. `backup_rejects_nested_destination_and_restore_rejects_tampered_manifest_bytes` (`src/library.rs:11449`) passed. |
+| P0 | Filename traversal and archive overwrite/cancellation protections | `src/library.rs:177-218`, `src/library.rs:2556-2780`, `src/library.rs:2965`, `src/library.rs:3135` | PASS — `eagle_import_rejects_traversal_original_names` (`src/library.rs:11490`) and `eaglepack_export_refuses_overwrite_and_precancelled_export_leaves_no_file` (`src/library.rs:11534`) passed. |
+| P0 | Subtitle import/replacement rollback and lifecycle | `src/library.rs:3135-3172`, `src/library.rs:3868-3876`, `src/library.rs:5829`, `src/subtitles.rs:13-139` | PASS — existing strict parser and replacement/import regression tests pass in the full suite; malformed/large/cancellation cases were not expanded in this bounded gate. |
+| P1 | Compact layout lost access to folders, tags and smart navigation | fixed around `src/main.rs:453`, `src/main.rs:1282`, `src/main.rs:1635`, `src/app_layout.rs:53`, `src/app_layout.rs:225`, `src/app_layout.rs:284`, `src/app_layout.rs:3933`, `src/app_keyboard_actions.rs:743` | FIXED — before: 800px compact rail exposed only primary rows and no folder/tag routes. After: menu opens a scrollable drawer; manual native GPUI test opened the drawer, scrolled to folders/tags, selected Architecture, closed the drawer automatically and showed the 10-item folder view. Escape also closed it. Evidence: `docs/evidence/audit-800-compact-navigation-scrolled.png`, `docs/evidence/audit-800-compact-navigation-folder-selected.png`. |
+| P1 | Empty filtered/smart-folder state misleadingly showed first-run import CTA | fixed around `src/app_layout.rs:2450-2510` | FIXED — before: an empty smart folder was indistinguishable from an empty library, and Clear search/filters cleared the visible input without clearing the internal query. After: it shows localized “Nothing found” recovery copy plus Clear search/filters and Show all. Manual native GPUI tests at 1280x800 used both Clear search/filters and Show all; each returned the 74-asset grid. Evidence: `docs/evidence/audit-empty-filtered-final.png`, `docs/evidence/audit-clear-search-fixed.png`. |
+| P1 | Search-scope toolbar status was still hardcoded English | fixed in `src/app_layout.rs` near the compact toolbar status | FIXED in `90b6840` — the existing RU/EN translations are now used. |
+| P1 | Per-render full-library filtering/cloning and waterfall recompute | open at `src/main.rs:1455`, `src/app_library_state.rs:221-410`, `src/app_layout.rs:2577`, `src/app_layout.rs:2657` | PARTIAL/OPEN — confirmed by source inspection, not fixed in this bounded gate because correct cache invalidation is not yet designed. Existing release benchmarks remain in this report, but they are not real input-to-paint measurements. |
+| P1 | Accessibility/focus semantics incomplete | related keyboard entry points `src/app_keyboard_actions.rs:733-793`; modal/drawer rendering in `src/app_layout.rs:3933-3990`, `src/app_overlays.rs:27-65` | PARTIAL/OPEN — keyboard commands and Escape exist, but there is no complete focus trap/order or semantic-label audit. Compact-rail tooltips are present but abbreviated visible labels remain. |
+| P1 | In-progress export cancellation UI | export execution around `src/app_asset_operations.rs:695-824`; cancellation helpers only close the dialog at `src/app_asset_operations.rs:710` | BLOCKED/OPEN — pre-cancelled library export is tested, but cancelling an already-running custom export from the UI is not implemented. This is an explicit remaining gap. |
+| P1 | Loading/error/disconnected visual matrix | import error surface exists at `src/app_import.rs:134` | PARTIAL/OPEN — import errors have a UI surface, but this gate did not produce a systematic visual loading/error/disconnected matrix. |
+| P2 | Dynamic continuous resize, drag/drop and native Unicode text input | external drop hook `src/main.rs:1560-1563`; manual reorder drop hooks in `src/app_layout.rs` | PARTIAL/OPEN — implementation exists, but nested-Weston automation did not provide trustworthy continuous native resize or external file drag/drop evidence. Unicode injection through the automation tool is also unreliable, so it is not counted as an app failure. |
+
+### Automated verification at final implementation
+
+- `cargo fmt --check`: PASS.
+- `cargo test --locked`: PASS — 103 library tests and 5 binary tests, 0 failed.
+- `cargo clippy --locked --all-targets`: exit 0; warnings remain and are not claimed as zero-warning.
+- Targeted security regressions listed above: PASS.
+- Hosted CI for `887e007ca26db607dbc950fbcafbb660e9bd278f`: [run 52137021159](https://github.com/yakushevhk/Aerie/actions/runs/52137021159): PASS.
+- Hosted CI for `90b6840ba2862d28abbd05ea785c72a2e97b2a1e`: [run 52137132731](https://github.com/yakushevhk/Aerie/actions/runs/52137132731): PASS.
+- Hosted CI for `63963c95cc4411e7d523aff6a37940ee4c6e96c5`: [run 52137564694](https://github.com/yakushevhk/Aerie/actions/runs/52137564694): PASS.
+
+### Native manual verification in this gate
+
+| Journey/control | Result | Evidence / limitation |
+| --- | --- | --- |
+| Compact navigation open, scroll, select folder, auto-close, Escape close | PASS | Real nested-Weston GPUI at 800x600 dark; evidence PNGs listed above. |
+| Filtered/smart empty state, Clear search/filters and Show all recovery | PASS | Real nested-Weston GPUI at 1280x800 light; `docs/evidence/audit-empty-filtered-final.png`, `docs/evidence/audit-clear-search-fixed.png`; both recovery actions restored the 74-asset grid. |
+| Wide composition regression | PASS | Real 1280x800 light capture after changes: wide sidebar/grid composition remained intact; `docs/evidence/audit-1280-light-regression.png`. |
+| Search/filter apply/remove/reset, multi-select, narrow inspector, duplicate state and toolbar overflow | PASS from the immediately preceding verified composition gate | Existing evidence under `docs/evidence/interactions-*`; unchanged by this stage except compact navigation/empty-state localization. Additional native check in this stage: Ctrl+F focused search and typing `wave` filtered to six matching assets with the selected inspector visible (`docs/evidence/audit-ctrlf-search-wave.png`). |
+| Drag/drop | PARTIAL | Internal reorder and external-path drop handlers exist, but this gate lacks trusted native end-to-end drag evidence. |
+| Loading/error/disconnected states | PARTIAL | Import error surface exists; full visual matrix missing. |
+| Keyboard/accessibility | PARTIAL | Ctrl+F and root-context Escape work, but while search input remains focused repeated Escape did not clear the selection until focus was moved back to the grid; no complete focus/semantics audit. |
+| Dynamic continuous resize | BLOCKED | Kiosk-style nested Weston fixtures are fixed-size; continuous native resize was not trustworthy. |
+| Real input-to-paint p95/p99 | BLOCKED/UNSUPPORTED | No reliable GPUI presentation-timestamp harness exists yet. API readiness and benchmark numbers in this document are not input-to-paint measurements. |
+| Unicode typing | PARTIAL/UNVERIFIED | Automation text injection is not trustworthy for Cyrillic input; this is not counted as an application failure. |
+
+### Concise status table
+
+| Area | Status |
+| --- | --- |
+| Exact source/git verification | PASS |
+| P0 portable/backup/export safety regressions | PASS |
+| Compact navigation regression | PASS after fix |
+| Filtered empty-state regression | PASS after fix |
+| Wide-layout regression check | PASS |
+| Search/selection/filter/inspector core interactions | PASS/PARTIAL — verified in prior gate; Unicode input not proven |
+| Performance/render caching | PARTIAL |
+| Accessibility/focus semantics | PARTIAL — concrete input-focused Escape/focus restoration gap observed |
+| Loading/error/disconnected matrix | PARTIAL |
+| Drag/drop and continuous resize | PARTIAL/BLOCKED |
+| Real input-to-paint p95/p99 | BLOCKED/UNSUPPORTED |
+| In-progress export cancellation UI | BLOCKED/OPEN |
+| Known current FAIL items | None in the manually tested paths; before-state compact-navigation and empty-state failures were fixed and verified |
+
+This is not a full Eagle parity declaration. It is a bounded owner full-audit stage with verified fixes and explicit remaining gaps.
