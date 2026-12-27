@@ -26,7 +26,7 @@
   "commands": {
     "capture-visible-area": {
       "suggested_key": {
-        "default": "Alt+Shift+A"
+        "default": "Alt+Shift+E"
       },
       "description": "Capture the visible tab into Aerie"
     }

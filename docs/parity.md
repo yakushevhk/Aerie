@@ -25,7 +25,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and virtualized list layouts implemented |
 | Keyboard shortcuts | Partial | Eagle-inspired navigation, layout, panel, filter, zoom, random/view and organization shortcuts; customizable shortcut editor remains missing |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
-| Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs |
+| Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
 | Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume through `rodio`; video still uses external `ffplay` and there is no seek/volume transport yet |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
