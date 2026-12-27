@@ -3634,6 +3634,25 @@ impl Aerie {
         self.video_preparing = None;
     }
 
+    fn playback_position_seconds(&self, asset: &Asset) -> Option<f64> {
+        if self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+            return None;
+        }
+        if asset.is_audio() {
+            return self
+                .audio_sink
+                .as_ref()
+                .map(|sink| sink.get_pos().as_secs_f64());
+        }
+        if asset.is_video() && self.video_frames.len() > 1 {
+            let last = self.video_frames.len() - 1;
+            return asset
+                .duration_seconds
+                .map(|duration| duration * self.video_frame_index as f64 / last as f64);
+        }
+        None
+    }
+
     fn add_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.comment_input.read(cx).value().trim().to_string();
         let Some(asset) = self.selected().cloned() else {
@@ -3647,13 +3666,10 @@ impl Aerie {
                 library.update_comment(&comment_id, &text).map(|_| ())
             } else {
                 library.add_comment(&asset.id, &text).and_then(|comment| {
-                    if asset.is_audio() && self.playback_asset.as_deref() == Some(asset.id.as_str())
-                    {
-                        if let Some(sink) = &self.audio_sink {
-                            let mut timed = comment;
-                            timed.duration = Some(sink.get_pos().as_secs_f64());
-                            library.save_comment(&timed)?;
-                        }
+                    if let Some(position) = self.playback_position_seconds(&asset) {
+                        let mut timed = comment;
+                        timed.duration = Some(position);
+                        library.save_comment(&timed)?;
                     }
                     Ok(())
                 })
