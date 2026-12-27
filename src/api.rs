@@ -407,6 +407,26 @@ fn handle(
             }
             Ok(json!(library.refresh_thumbnail(&id)?))
         }),
+        (Method::Post, "/api/v2/item/convert") | (Method::Post, "/api/item/convert") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing asset id");
+                }
+                let target = string_arg(&query, &body_json, "format");
+                let target = if target.is_empty() {
+                    string_arg(&query, &body_json, "target")
+                } else {
+                    target
+                };
+                let target = if target.is_empty() {
+                    "webp".into()
+                } else {
+                    target
+                };
+                Ok(json!(library.convert_image(&id, &target)?))
+            })
+        }
         (Method::Post, "/api/v2/item/setCustomThumbnail")
         | (Method::Post, "/api/item/setCustomThumbnail") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
@@ -506,7 +526,32 @@ fn handle(
             } else {
                 new_name
             };
-            library.rename_folder(&old_name, &new_name)?;
+            if !new_name.is_empty() && new_name != old_name {
+                library.rename_folder(&old_name, &new_name)?;
+            }
+            if let Some(tags) = body_json.get("tags").and_then(Value::as_array) {
+                let folder_name = if new_name.is_empty() {
+                    old_name
+                } else {
+                    new_name
+                };
+                let mut entry = library
+                    .folder_entries()?
+                    .into_iter()
+                    .find(|entry| entry.name == folder_name)
+                    .unwrap_or(crate::model::FolderEntry {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        name: folder_name,
+                        parent: None,
+                        tags: Vec::new(),
+                    });
+                entry.tags = tags
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                library.save_folder_entry(&entry)?;
+            }
             Ok(json!({ "updated": true }))
         }),
         (Method::Get, "/api/v2/tag/getRecentTags") | (Method::Get, "/api/tag/listRecent") => {
@@ -1425,6 +1470,7 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "id": entry.id,
                 "name": entry.name,
                 "parent": entry.parent,
+                "tags": entry.tags,
                 "count": count,
             })
         })

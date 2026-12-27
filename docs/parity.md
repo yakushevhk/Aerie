@@ -10,7 +10,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Video thumbnails | Implemented | FFmpeg frame extraction and FFprobe dimensions |
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
-| Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, folder/tag catalogs and renaming |
+| Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, folder/tag catalogs, folder auto-tags and renaming |
 | Comments | Implemented | API-backed item comments with inspector add/edit/delete UI |
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
@@ -29,6 +29,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
 | 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
+| Image conversion | Partial | Raster assets can be converted in place to WebP/PNG/JPEG; no crop/rotate editing UI yet |
 | Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip |
 | Plugin API/MCP | Partial | Streamable-HTTP MCP endpoint exposes library search/import/update/info tools; browser/plugin manifest hooks remain missing |
 | AI semantic search | Partial | Compact local vector embeddings with synonym/color-aware text ranking and visual embeddings; no neural CLIP-class model yet |

@@ -241,6 +241,8 @@ pub struct FolderEntry {
     pub id: String,
     pub name: String,
     pub parent: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

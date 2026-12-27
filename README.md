@@ -18,9 +18,9 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall, justified and list layouts with persistent view preferences
 - Keyboard navigation, quick preview, clipboard import and drag-and-drop import
-- Batch export and removable tag/folder badges
+- Batch export, image-to-WebP conversion and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
-- Folder/tag catalogs, nested folder display, batch rename and duplicate resolution
+- Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and duplicate resolution
 - Comments with inspector add/edit/delete UI, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local vector-embedding text/visual similarity search endpoints

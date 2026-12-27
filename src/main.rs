@@ -386,8 +386,9 @@ impl Aerie {
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
         let rename_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
-        let new_folder_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Folder or old -> new"));
+        let new_folder_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Folder, old -> new, or folder :: auto-tags")
+        });
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
@@ -1223,6 +1224,10 @@ impl Aerie {
                 asset.folders.sort();
             }
         });
+        if let Some(library) = self.library.as_mut() {
+            let _ = library.apply_folder_auto_tags(&folder);
+        }
+        self.reload_assets(cx);
     }
 
     fn rename_selected(&mut self, cx: &mut Context<Self>) {
@@ -1509,6 +1514,28 @@ impl Aerie {
                 )
                 .into_any_element(),
         )
+    }
+
+    fn convert_selected_images(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let mut converted = 0;
+        let mut errors = Vec::new();
+        for id in ids {
+            match library.convert_image(&id, "webp") {
+                Ok(_) => converted += 1,
+                Err(error) => errors.push(format!("{error:#}")),
+            }
+        }
+        self.status = if errors.is_empty() {
+            format!("Converted {converted} image(s) to WebP")
+        } else {
+            format!("Converted {converted}; {} failed", errors.len())
+        };
+        self.reload_assets(cx);
+        cx.notify();
     }
 
     fn toggle_font_activation(&mut self, cx: &mut Context<Self>) {
@@ -2003,6 +2030,45 @@ impl Aerie {
     fn create_folder_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_folder_input.read(cx).value().trim().to_string();
         if name.is_empty() {
+            return;
+        }
+        if let Some((folder_name, tag_text)) = name.split_once("::") {
+            if let Some(library) = self.library.as_mut() {
+                let folder_name = folder_name.trim().trim_matches('/').to_string();
+                let mut entry = library
+                    .folder_entries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|entry| entry.name == folder_name)
+                    .unwrap_or_else(|| aerie::model::FolderEntry {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        name: folder_name.clone(),
+                        parent: folder_name
+                            .rsplit_once('/')
+                            .map(|(parent, _)| parent.to_string()),
+                        tags: Vec::new(),
+                    });
+                entry.tags = tag_text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                match library.save_folder_entry(&entry) {
+                    Ok(()) => {
+                        self.status = format!(
+                            "Folder auto-tags saved · {} · {}",
+                            entry.name,
+                            entry.tags.join(", ")
+                        );
+                        self.new_folder_input
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.reload_assets(cx);
+                    }
+                    Err(error) => self.status = format!("Folder auto-tags failed: {error:#}"),
+                }
+            }
+            cx.notify();
             return;
         }
         if let Some((old_name, new_name)) = name.split_once("->") {
@@ -3673,6 +3739,7 @@ impl Aerie {
             .child(
                 h_flex()
                     .gap_2()
+                    .flex_wrap()
                     .child(
                         Button::new("export-file")
                             .outline()
@@ -3711,6 +3778,20 @@ impl Aerie {
                                     "Play"
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(if asset.is_image() {
+                        vec![
+                            Button::new("convert-webp")
+                                .outline()
+                                .xsmall()
+                                .label("WebP")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.convert_selected_images(cx)),
+                                )
                                 .into_any_element(),
                         ]
                     } else {

@@ -83,7 +83,8 @@ impl Library {
             CREATE TABLE IF NOT EXISTS folder_entries (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
-                parent TEXT
+                parent TEXT,
+                tags_json TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS tag_entries (
                 name TEXT PRIMARY KEY,
@@ -342,6 +343,9 @@ impl Library {
         let mut folder_names = std::collections::HashMap::new();
         if let Some(folders) = library_metadata.get("folders").and_then(Value::as_array) {
             collect_eagle_folder_names(folders, &mut folder_names, "");
+            for entry in collect_eagle_folder_entries(folders, "") {
+                let _ = self.save_folder_entry(&entry);
+            }
         }
         if let Some(smart_folders) = library_metadata
             .get("smartFolders")
@@ -484,6 +488,14 @@ impl Library {
             asset.modified_at = DateTime::from_timestamp_millis(modification_time);
         }
         self.update_asset(&asset)?;
+        for folder in asset.folders.clone() {
+            self.apply_folder_auto_tags(&folder)?;
+        }
+        let asset = self
+            .assets()?
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap_or(asset);
         Ok(asset)
     }
 
@@ -565,12 +577,13 @@ impl Library {
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,parent FROM folder_entries ORDER BY name")?;
+            .prepare("SELECT id,name,parent,tags_json FROM folder_entries ORDER BY name")?;
         let rows = stmt.query_map([], |row| {
             Ok(FolderEntry {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 parent: row.get(2)?,
+                tags: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -589,10 +602,59 @@ impl Library {
                 id: stable_catalog_id("folder", &name),
                 parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
                 name,
+                tags: Vec::new(),
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
+    }
+
+    pub fn save_folder_entry(&mut self, entry: &FolderEntry) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json",
+            params![
+                entry.id,
+                entry.name,
+                entry.parent,
+                serde_json::to_string(&entry.tags)?,
+            ],
+        )?;
+        self.apply_folder_auto_tags(&entry.name)
+    }
+
+    pub fn apply_folder_auto_tags(&mut self, folder_name: &str) -> Result<()> {
+        let entries = self.folder_entries()?;
+        let mut inherited_tags = Vec::new();
+        for entry in entries.iter().filter(|entry| {
+            folder_name == entry.name || folder_name.starts_with(&format!("{}/", entry.name))
+        }) {
+            inherited_tags.extend(entry.tags.iter().cloned());
+        }
+        inherited_tags.sort();
+        inherited_tags.dedup();
+        if inherited_tags.is_empty() {
+            return Ok(());
+        }
+        let mut assets = self.assets()?;
+        for asset in assets.iter_mut().filter(|asset| !asset.trashed) {
+            let contained = asset.folders.iter().any(|folder| {
+                folder == folder_name || folder.starts_with(&format!("{folder_name}/"))
+            });
+            if !contained {
+                continue;
+            }
+            let original_len = asset.tags.len();
+            for tag in &inherited_tags {
+                if !asset.tags.iter().any(|existing| existing == tag) {
+                    asset.tags.push(tag.clone());
+                }
+            }
+            if asset.tags.len() != original_len {
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn create_folder(&mut self, name: &str, parent: Option<&str>) -> Result<FolderEntry> {
@@ -600,18 +662,29 @@ impl Library {
         if clean.is_empty() {
             bail!("folder name is empty");
         }
-        let full_name = parent
-            .filter(|parent| !parent.trim().is_empty())
-            .map(|parent| format!("{}/{clean}", parent.trim().trim_matches('/')))
+        let explicit_parent = parent
+            .map(str::trim)
+            .filter(|parent| !parent.is_empty())
+            .map(|parent| parent.trim_matches('/').to_string());
+        let derived_parent = explicit_parent.clone().or_else(|| {
+            clean
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.trim_matches('/').to_string())
+                .filter(|parent| !parent.is_empty())
+        });
+        let full_name = explicit_parent
+            .as_ref()
+            .map(|parent| format!("{parent}/{clean}"))
             .unwrap_or_else(|| clean.to_string());
         let entry = FolderEntry {
             id: Uuid::new_v4().simple().to_string(),
             name: full_name,
-            parent: parent.map(str::to_string),
+            parent: derived_parent,
+            tags: Vec::new(),
         };
         self.conn.execute(
-            "INSERT OR IGNORE INTO folder_entries (id,name,parent) VALUES (?1,?2,?3)",
-            params![entry.id, entry.name, entry.parent],
+            "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
+            params![entry.id, entry.name, entry.parent, "[]"],
         )?;
         Ok(entry)
     }
@@ -794,6 +867,66 @@ impl Library {
         asset.thumbnail_path = Some(target.clone());
         if let Ok(image) = image::open(&target) {
             asset.palette = palette_from_image(&image);
+        }
+        self.update_asset(&asset)?;
+        Ok(asset)
+    }
+
+    pub fn convert_image(&mut self, id: &str, target_extension: &str) -> Result<Asset> {
+        let target_extension = target_extension.trim_start_matches('.').to_lowercase();
+        if !matches!(target_extension.as_str(), "webp" | "png" | "jpg" | "jpeg") {
+            bail!("supported conversion targets: webp, png, jpg");
+        }
+        let target_extension = if target_extension == "jpeg" {
+            "jpg".to_string()
+        } else {
+            target_extension
+        };
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        if !is_raster_extension(&asset.extension) {
+            bail!("only raster images can be converted");
+        }
+        if asset.extension == target_extension {
+            return Ok(asset);
+        }
+        let image = image::open(&asset.managed_path)?;
+        let old_path = asset.managed_path.clone();
+        let converted_path = self
+            .root
+            .join("objects")
+            .join(format!("{}.{target_extension}", asset.id));
+        image.save(&converted_path)?;
+        let bytes = fs::read(&converted_path)?;
+        asset.sha256 = hex::encode(Sha256::digest(&bytes));
+        asset.size_bytes = bytes.len() as u64;
+        asset.width = Some(image.width());
+        asset.height = Some(image.height());
+        asset.managed_path = converted_path;
+        asset.extension = target_extension.clone();
+        asset.mime = mime_guess::from_ext(&target_extension)
+            .first_or_octet_stream()
+            .to_string();
+        if let Some(stem) = Path::new(&asset.name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+        {
+            asset.name = format!("{stem}.{target_extension}");
+        }
+        asset.modified_at = Some(Utc::now());
+        if old_path != asset.managed_path {
+            let _ = fs::remove_file(old_path);
+        }
+        let thumbnail_path = self
+            .root
+            .join("thumbnails")
+            .join(format!("{}.jpg", asset.id));
+        if let Ok(colors) = write_thumbnail_and_palette(&image, &thumbnail_path) {
+            asset.palette = colors;
+            asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
         Ok(asset)
@@ -1361,7 +1494,7 @@ impl Library {
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21 WHERE id=?1",
+            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
             params![
                 asset.id,
                 asset.name,
@@ -1384,6 +1517,12 @@ impl Library {
                 asset.captured_at.map(|value| value.to_rfc3339()),
                 asset.bpm,
                 asset.modified_at.map(|value| value.to_rfc3339()),
+                asset.original_path,
+                asset.managed_path.display().to_string(),
+                asset.extension,
+                asset.mime,
+                asset.size_bytes as i64,
+                asset.sha256,
             ],
         )?;
         self.conn
@@ -2525,6 +2664,47 @@ fn collect_eagle_folder_names(
     }
 }
 
+fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEntry> {
+    let mut output = Vec::new();
+    for folder in folders {
+        let mut child_prefix = prefix.to_string();
+        if let (Some(id), Some(name)) = (
+            folder.get("id").and_then(Value::as_str),
+            folder.get("name").and_then(Value::as_str),
+        ) {
+            let display = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            output.push(FolderEntry {
+                id: id.to_string(),
+                name: display.clone(),
+                parent: if prefix.is_empty() {
+                    None
+                } else {
+                    Some(prefix.to_string())
+                },
+                tags: folder
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|tags| {
+                        tags.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
+            child_prefix = display;
+        }
+        if let Some(children) = folder.get("children").and_then(Value::as_array) {
+            output.extend(collect_eagle_folder_entries(children, &child_prefix));
+        }
+    }
+    output
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct ImportReport {
     pub imported: usize,
@@ -2726,7 +2906,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
@@ -2743,7 +2923,9 @@ mod tests {
         assert_eq!(report.imported, 1);
         let asset = &report.assets[0];
         assert_eq!(asset.name, "reference.png");
-        assert_eq!(asset.tags, vec!["red", "print"]);
+        assert!(asset.tags.contains(&"red".to_string()));
+        assert!(asset.tags.contains(&"print".to_string()));
+        assert!(asset.tags.contains(&"folder-auto".to_string()));
         assert_eq!(asset.folders, vec!["Inspiration"]);
         assert_eq!(asset.rating, 4);
         assert_eq!(asset.notes, "client reference");
@@ -2875,6 +3057,66 @@ mod tests {
         output.extend(b"BIN\0");
         output.extend(binary);
         output
+    }
+
+    #[test]
+    fn applies_folder_auto_tags_to_contained_assets() {
+        let root = std::env::temp_dir().join(format!("aerie-autotag-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-autotag-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("tagged.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([80, 120, 200]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let mut asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        asset.folders = vec!["Projects/Print".into()];
+        library.update_asset(&asset).unwrap();
+        library
+            .save_folder_entry(&FolderEntry {
+                id: "folder-test".into(),
+                name: "Projects/Print".into(),
+                parent: Some("Projects".into()),
+                tags: vec!["print-ready".into()],
+            })
+            .unwrap();
+        let persisted = &library.assets().unwrap()[0];
+        assert!(persisted.tags.contains(&"print-ready".to_string()));
+        let entry = library
+            .folder_entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == "Projects/Print")
+            .unwrap();
+        assert_eq!(entry.tags, vec!["print-ready"]);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn converts_raster_image_to_webp() {
+        let root = std::env::temp_dir().join(format!("aerie-webp-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-webp-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("convert.png");
+        image::RgbImage::from_fn(20, 20, |x, _y| image::Rgb([x as u8 * 8, 80, 160]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let converted = library.convert_image(&asset.id, "webp").unwrap();
+        assert_eq!(converted.extension, "webp");
+        assert!(converted.name.ends_with(".webp"));
+        assert!(converted.managed_path.exists());
+        assert!(
+            converted
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|p| p.exists())
+        );
+        assert_eq!(library.assets().unwrap()[0].extension, "webp");
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 
     #[test]
