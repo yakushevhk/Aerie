@@ -3357,6 +3357,73 @@ impl Aerie {
         cx.notify();
     }
 
+    fn refresh_selected_thumbnail(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if let Some(library) = self.library.as_mut() {
+            let mut refreshed = 0;
+            for id in ids {
+                if library.refresh_thumbnail(&id).is_ok() {
+                    refreshed += 1;
+                }
+            }
+            self.status = format!("Refreshed {refreshed} thumbnails");
+        }
+        self.reload_assets(cx);
+        cx.notify();
+    }
+
+    fn set_custom_thumbnail_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let Some(item) = cx.read_from_clipboard() else {
+            self.status = "Clipboard is empty".into();
+            cx.notify();
+            return;
+        };
+        let image = item.entries.iter().find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(image.clone()),
+            _ => None,
+        });
+        let Some(image) = image else {
+            self.status = "Clipboard has no image".into();
+            cx.notify();
+            return;
+        };
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return;
+        };
+        let extension = match image.format {
+            gpui::ImageFormat::Png => "png",
+            gpui::ImageFormat::Jpeg => "jpg",
+            gpui::ImageFormat::Webp => "webp",
+            gpui::ImageFormat::Gif => "gif",
+            gpui::ImageFormat::Bmp => "bmp",
+            gpui::ImageFormat::Tiff => "tiff",
+            gpui::ImageFormat::Ico => "ico",
+            _ => "png",
+        };
+        let temporary = root
+            .join("thumbnails")
+            .join(format!("clipboard-custom-{}.{}", asset.id, extension));
+        if let Err(error) = std::fs::write(&temporary, &image.bytes) {
+            self.status = format!("Custom thumbnail failed: {error:#}");
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.set_custom_thumbnail(&asset.id, &temporary) {
+                Ok(_) => {
+                    self.status = format!("Custom thumbnail set · {}", asset.name);
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Custom thumbnail failed: {error:#}"),
+            }
+        }
+        let _ = std::fs::remove_file(temporary);
+        cx.notify();
+    }
+
     fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -7486,6 +7553,28 @@ impl Aerie {
                                     .label("Similar")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.find_similar_selected(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("refresh-thumbnail")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Refresh thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_selected_thumbnail(cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("custom-thumbnail-clipboard")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clipboard thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_custom_thumbnail_from_clipboard(cx)
                                     })),
                             ),
                     )
