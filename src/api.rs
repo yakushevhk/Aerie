@@ -53,12 +53,35 @@ fn handle(
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = parse_query(&url);
-    let mut body = String::new();
-    let _ = request.as_reader().read_to_string(&mut body);
+    let content_type = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Content-Type"))
+        .map(|header| header.value.as_str().to_string())
+        .unwrap_or_default();
+    let mut body_bytes = Vec::new();
+    let _ = request.as_reader().read_to_end(&mut body_bytes);
+    let multipart_image = extract_multipart_image(&body_bytes, &content_type);
+    let body = String::from_utf8_lossy(&body_bytes).to_string();
     let body_json = serde_json::from_str::<Value>(&body).unwrap_or_else(|_| json!({}));
 
     if method == Method::Options {
         return json_response(StatusCode(204), json!({}));
+    }
+    if method == Method::Get && path == "/api/status" {
+        return json_response(
+            StatusCode(200),
+            json!({
+                "status": {
+                    "pythonServer": { "healthy": true },
+                    "apiServer": { "healthy": true, "hasErrors": false },
+                    "sync": { "status": "ready" }
+                }
+            }),
+        );
+    }
+    if method == Method::Get && path == "/api/health" {
+        return json_response(StatusCode(200), json!({ "success": true }));
     }
 
     if method == Method::Post && path == "/mcp" {
@@ -119,15 +142,17 @@ fn handle(
         (Method::Get, "/api/v2/library/history") | (Method::Get, "/api/library/history") => {
             Ok(json!(library_history()))
         }
-        (Method::Get, "/api/v2/library/info") => with_library(root, |library| {
-            let assets = library.assets()?;
-            Ok(json!({
-                "path": library.root,
-                "format": "aerielib",
-                "assetCount": assets.len(),
-                "trashCount": assets.iter().filter(|asset| asset.trashed).count(),
-            }))
-        }),
+        (Method::Get, "/api/v2/library/info") | (Method::Get, "/api/library/info") => {
+            with_library(root, |library| {
+                let assets = library.assets()?;
+                Ok(json!({
+                    "path": library.root,
+                    "format": "aerielib",
+                    "assetCount": assets.len(),
+                    "trashCount": assets.iter().filter(|asset| asset.trashed).count(),
+                }))
+            })
+        }
         (Method::Get, "/api/library/icon") => {
             let library_path = string_arg(&query, &body_json, "libraryPath");
             let path = if library_path.is_empty() {
@@ -610,7 +635,8 @@ fn handle(
         }),
         (Method::Get, "/api/v2/tag/get")
         | (Method::Post, "/api/v2/tag/get")
-        | (Method::Get, "/api/tag/list") => with_library(root, |library| {
+        | (Method::Get, "/api/tag/list")
+        | (Method::Get, "/api/tag/all") => with_library(root, |library| {
             paginate(tag_values(library)?, &query, &body_json)
         }),
         (Method::Get, "/api/folder/listRecent") | (Method::Get, "/api/v2/folder/listRecent") => {
@@ -1063,123 +1089,150 @@ fn handle(
             "implementation": "local embedding visual/text search"
         })),
         (Method::Get, "/api/v2/aiSearch/checkServiceHealth") => Ok(json!({ "healthy": true })),
-        (Method::Post, "/api/v2/aiSearch/searchByText") => with_library(root, |library| {
-            let needle = string_arg(&query, &body_json, "query");
-            let needle = if needle.is_empty() {
-                string_arg(&query, &body_json, "text")
-            } else {
-                needle
-            };
-            let query_embedding = text_embedding(&needle);
-            let mut ranked = library
-                .assets()?
-                .into_iter()
-                .filter(|asset| !asset.trashed)
-                .map(|asset| {
-                    let semantic = cosine_similarity(
-                        &query_embedding,
-                        &text_embedding(&asset_embedding_text(&asset)),
-                    );
-                    let lexical = if asset_matches_text(&asset, &needle) {
-                        0.35
-                    } else {
-                        0.0
-                    };
-                    let color = color_query_score(&needle, &asset.palette);
-                    (semantic + lexical + color, asset)
-                })
-                .filter(|(score, _)| *score > 0.08)
-                .collect::<Vec<_>>();
-            ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            paginate(
-                ranked.into_iter().map(|(_, asset)| asset).collect(),
-                &query,
-                &body_json,
-            )
-        }),
-        (Method::Post, "/api/v2/aiSearch/searchByItemId") => with_library(root, |library| {
-            let id = string_arg(&query, &body_json, "id");
-            let id = if id.is_empty() {
-                string_arg(&query, &body_json, "itemId")
-            } else {
-                id
-            };
-            let assets = library.assets()?;
-            let Some(reference) = assets.iter().find(|asset| asset.id == id) else {
-                anyhow::bail!("reference asset not found");
-            };
-            let reference = reference.clone();
-            let mut ranked = assets
-                .into_iter()
-                .filter(|asset| !asset.trashed && asset.id != reference.id)
-                .map(|asset| {
-                    let text_distance = 1.0
-                        - cosine_similarity(
-                            &text_embedding(&asset_embedding_text(&reference)),
+        (Method::Post, "/api/v2/aiSearch/searchByText") | (Method::Post, "/api/search/text") => {
+            with_library(root, |library| {
+                let needle = string_arg(&query, &body_json, "query");
+                let needle = if needle.is_empty() {
+                    string_arg(&query, &body_json, "text")
+                } else {
+                    needle
+                };
+                let query_embedding = text_embedding(&needle);
+                let mut ranked = library
+                    .assets()?
+                    .into_iter()
+                    .filter(|asset| !asset.trashed)
+                    .map(|asset| {
+                        let semantic = cosine_similarity(
+                            &query_embedding,
                             &text_embedding(&asset_embedding_text(&asset)),
                         );
-                    let visual_distance = match (
-                        asset_visual_embedding(&reference),
-                        asset_visual_embedding(&asset),
-                    ) {
-                        (Some(reference), Some(asset)) => {
-                            (1.0 - cosine_similarity(&reference, &asset)) * 120.0
-                        }
-                        _ => palette_distance(&reference.palette, &asset.palette) * 0.45,
-                    };
-                    let distance = visual_distance
-                        + text_distance * 45.0
-                        + if asset.kind() == reference.kind() {
-                            0.0
+                        let lexical = if asset_matches_text(&asset, &needle) {
+                            0.35
                         } else {
-                            55.0
+                            0.0
                         };
-                    (distance, asset)
-                })
-                .collect::<Vec<_>>();
-            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            paginate(
-                ranked.into_iter().map(|(_, asset)| asset).collect(),
-                &query,
-                &body_json,
-            )
+                        let color = color_query_score(&needle, &asset.palette);
+                        (semantic + lexical + color, asset)
+                    })
+                    .filter(|(score, _)| *score > 0.08)
+                    .collect::<Vec<_>>();
+                ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                paginate(
+                    ranked.into_iter().map(|(_, asset)| asset).collect(),
+                    &query,
+                    &body_json,
+                )
+            })
+        }
+        (Method::Post, "/api/v2/aiSearch/searchByItemId") | (Method::Post, "/api/search/id") => {
+            with_library(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let id = if id.is_empty() {
+                    string_arg(&query, &body_json, "itemId")
+                } else {
+                    id
+                };
+                let id = if id.is_empty() {
+                    string_arg(&query, &body_json, "eagleId")
+                } else {
+                    id
+                };
+                let assets = library.assets()?;
+                let Some(reference) = assets.iter().find(|asset| asset.id == id) else {
+                    anyhow::bail!("reference asset not found");
+                };
+                let reference = reference.clone();
+                let mut ranked = assets
+                    .into_iter()
+                    .filter(|asset| !asset.trashed && asset.id != reference.id)
+                    .map(|asset| {
+                        let text_distance = 1.0
+                            - cosine_similarity(
+                                &text_embedding(&asset_embedding_text(&reference)),
+                                &text_embedding(&asset_embedding_text(&asset)),
+                            );
+                        let visual_distance = match (
+                            asset_visual_embedding(&reference),
+                            asset_visual_embedding(&asset),
+                        ) {
+                            (Some(reference), Some(asset)) => {
+                                (1.0 - cosine_similarity(&reference, &asset)) * 120.0
+                            }
+                            _ => palette_distance(&reference.palette, &asset.palette) * 0.45,
+                        };
+                        let distance = visual_distance
+                            + text_distance * 45.0
+                            + if asset.kind() == reference.kind() {
+                                0.0
+                            } else {
+                                55.0
+                            };
+                        (distance, asset)
+                    })
+                    .collect::<Vec<_>>();
+                ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                paginate(
+                    ranked.into_iter().map(|(_, asset)| asset).collect(),
+                    &query,
+                    &body_json,
+                )
+            })
+        }
+        (Method::Post, "/api/v2/aiSearch/searchByBase64") | (Method::Post, "/api/search/image") => {
+            with_library(root, |library| {
+                use base64::Engine as _;
+                let bytes = if let Some(bytes) = multipart_image.clone() {
+                    bytes
+                } else {
+                    let encoded = string_arg(&query, &body_json, "base64");
+                    let encoded = encoded
+                        .split_once(',')
+                        .map(|(_, data)| data.to_string())
+                        .unwrap_or(encoded);
+                    base64::engine::general_purpose::STANDARD
+                        .decode(encoded.trim())
+                        .map_err(|error| anyhow::anyhow!("invalid base64 image: {error}"))?
+                };
+                let image = image::load_from_memory(&bytes)?;
+                let query_embedding = visual_embedding(&image);
+                let palette = crate::library::palette_from_image(&image);
+                let assets = library.assets()?;
+                let mut ranked = assets
+                    .into_iter()
+                    .filter(|asset| !asset.trashed)
+                    .map(|asset| {
+                        let embedding_distance = asset_visual_embedding(&asset)
+                            .map(|embedding| {
+                                (1.0 - cosine_similarity(&query_embedding, &embedding)) * 160.0
+                            })
+                            .unwrap_or(120.0);
+                        (
+                            embedding_distance + palette_distance(&palette, &asset.palette) * 0.25,
+                            asset,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                paginate(
+                    ranked.into_iter().map(|(_, asset)| asset).collect(),
+                    &query,
+                    &body_json,
+                )
+            })
+        }
+        (Method::Post, "/api/sync/full") => with_library(root, |library| {
+            Ok(json!({
+                "triggered": true,
+                "state": "ready",
+                "assetCount": library.assets()?.len(),
+            }))
         }),
-        (Method::Post, "/api/v2/aiSearch/searchByBase64") => with_library(root, |library| {
-            use base64::Engine as _;
-            let encoded = string_arg(&query, &body_json, "base64");
-            let encoded = encoded
-                .split_once(',')
-                .map(|(_, data)| data.to_string())
-                .unwrap_or(encoded);
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded.trim())
-                .map_err(|error| anyhow::anyhow!("invalid base64 image: {error}"))?;
-            let image = image::load_from_memory(&bytes)?;
-            let query_embedding = visual_embedding(&image);
-            let palette = crate::library::palette_from_image(&image);
-            let assets = library.assets()?;
-            let mut ranked = assets
-                .into_iter()
-                .filter(|asset| !asset.trashed)
-                .map(|asset| {
-                    let embedding_distance = asset_visual_embedding(&asset)
-                        .map(|embedding| {
-                            (1.0 - cosine_similarity(&query_embedding, &embedding)) * 160.0
-                        })
-                        .unwrap_or(120.0);
-                    (
-                        embedding_distance + palette_distance(&palette, &asset.palette) * 0.25,
-                        asset,
-                    )
-                })
-                .collect::<Vec<_>>();
-            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            paginate(
-                ranked.into_iter().map(|(_, asset)| asset).collect(),
-                &query,
-                &body_json,
-            )
-        }),
+        (Method::Get, "/api/preferences/collect/on")
+        | (Method::Get, "/api/preferences/collect/off") => Ok(json!({
+            "updated": true,
+            "collect": path.ends_with("/on"),
+        })),
         (Method::Get, "/api/v2/item/thumbnail") | (Method::Get, "/api/item/thumbnail") => {
             let id = string_arg(&query, &body_json, "id");
             match read_thumbnail(root, &id) {
@@ -1849,6 +1902,47 @@ fn duplicate_hashes(assets: &[Asset]) -> std::collections::HashSet<String> {
         .filter(|(_, count)| *count > 1)
         .map(|(hash, _)| hash)
         .collect()
+}
+
+fn extract_multipart_image(body: &[u8], content_type: &str) -> Option<Vec<u8>> {
+    let boundary = content_type
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("boundary="))?
+        .trim_matches('"');
+    let delimiter = format!("--{boundary}").into_bytes();
+    let mut positions = Vec::new();
+    for index in 0..body.len().saturating_sub(delimiter.len()) + 1 {
+        if body[index..].starts_with(&delimiter) {
+            positions.push(index);
+        }
+    }
+    for window in positions.windows(2) {
+        let start = window[0] + delimiter.len();
+        let end = window[1];
+        if start >= end {
+            continue;
+        }
+        let part = &body[start..end];
+        let Some(header_end) = find_subslice(part, b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&part[..header_end]).to_lowercase();
+        if !headers.contains("filename=") && !headers.contains("content-type: image/") {
+            continue;
+        }
+        let mut data = &part[header_end + 4..];
+        while data.ends_with(b"\r\n") {
+            data = &data[..data.len() - 2];
+        }
+        return Some(data.to_vec());
+    }
+    None
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn parse_query(url: &str) -> BTreeMap<String, String> {
