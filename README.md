@@ -8,7 +8,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 - Native Rust/GPUI desktop interface
 - Local `.aerielib` library with SQLite metadata and FTS5 search index
-- Import files and recursive folders without moving the originals, plus a per-library auto-import watch folder
+- Import files and recursive folders without moving the originals through streaming copies with disk-space preflight, live per-file progress/cancellation/resume and visible per-file error details, plus a per-library auto-import watch folder
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
 - Search by filename, notes, tags, folders and extension, plus neural cross-modal `ai:` search in the desktop search field
@@ -133,7 +133,7 @@ Generated preview caches (video streams, animation frames, grayscale images and 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, exhaustive per-route API schemas, interactive plugin/API mutation approval and deeper sandbox resource confinement, deeper import/archive progress and cancellation, comprehensive localization/accessibility and reducer-level tests around the extracted GPUI modules.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, exhaustive per-route API schemas, interactive plugin/API mutation approval and deeper sandbox resource confinement, archive-level progress and cancellation, comprehensive localization/accessibility and reducer-level tests around the extracted GPUI modules.
 
 ## Platforms, dependencies and quality gate
 

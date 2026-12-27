@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension as _, params, params_from_iter};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::ffi::CString;
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom, Write};
 use std::net::ToSocketAddrs as _;
@@ -41,6 +42,7 @@ pub struct ImportControl {
     cancelled: AtomicBool,
     completed: AtomicUsize,
     total: AtomicUsize,
+    active: Mutex<Vec<String>>,
 }
 
 impl ImportControl {
@@ -65,6 +67,33 @@ impl ImportControl {
 
     fn complete_one(&self) {
         self.completed.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    fn begin_file(&self, path: &Path) {
+        if let Ok(mut active) = self.active.lock() {
+            active.push(path.display().to_string());
+        }
+    }
+
+    fn finish_file(&self, path: &Path) {
+        if let Ok(mut active) = self.active.lock() {
+            let display = path.display().to_string();
+            if let Some(index) = active.iter().position(|current| *current == display) {
+                active.remove(index);
+            }
+        }
+    }
+
+    pub fn active_summary(&self) -> Option<String> {
+        let active = self.active.lock().ok()?;
+        if active.is_empty() {
+            return None;
+        }
+        let mut summary = active.first()?.clone();
+        if active.len() > 1 {
+            summary.push_str(&format!(" +{} more", active.len() - 1));
+        }
+        Some(summary)
     }
 }
 
@@ -174,6 +203,87 @@ fn atomic_copy_file(source: &Path, target: &Path) -> Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     copy_result
+}
+
+fn atomic_copy_file_with_sha256(source: &Path, target: &Path) -> Result<(u64, String)> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("atomic copy path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temporary = parent.join(format!(
+        ".aerie-tmp-{}-{}-{}",
+        std::process::id(),
+        file_name,
+        Uuid::new_v4().simple()
+    ));
+    let copy_result = (|| -> Result<(u64, String)> {
+        let mut input = fs::File::open(source)?;
+        let mut output = fs::File::create(&temporary)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0_u8; 1024 * 1024];
+        let mut copied = 0_u64;
+        loop {
+            let read = input.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            output.write_all(&buffer[..read])?;
+            copied += read as u64;
+        }
+        output.sync_data()?;
+        fs::rename(&temporary, target)?;
+        Ok((copied, hex::encode(hasher.finalize())))
+    })();
+    if copy_result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    copy_result
+}
+
+#[cfg(unix)]
+fn available_disk_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a valid NUL-terminated CString and `stats` points to
+    // writable statvfs storage that is read only after a successful call.
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs initialized the storage when it returned success.
+    let stats = unsafe { stats.assume_init() };
+    u64::from(stats.f_bavail).checked_mul(u64::from(stats.f_frsize))
+}
+
+#[cfg(not(unix))]
+fn available_disk_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+fn validate_copy_disk_budget(source_bytes: u64, available_bytes: u64) -> Result<()> {
+    const COPY_HEADROOM_BYTES: u64 = 16 * 1024 * 1024;
+    let required = source_bytes.saturating_add(COPY_HEADROOM_BYTES);
+    if available_bytes < required {
+        bail!(
+            "insufficient disk space in library: need {} bytes total ({} copy bytes plus working space), only {} bytes available",
+            required,
+            source_bytes,
+            available_bytes
+        );
+    }
+    Ok(())
+}
+
+fn ensure_copy_disk_budget(library_root: &Path, source_bytes: u64) -> Result<()> {
+    if let Some(available) = available_disk_bytes(library_root) {
+        validate_copy_disk_budget(source_bytes, available)?;
+    }
+    Ok(())
 }
 
 struct ImportArtifactGuard {
@@ -3415,6 +3525,9 @@ impl Library {
                     report.skipped_paths.push(file.clone());
                     continue;
                 }
+                if let Some(control) = &control {
+                    control.begin_file(&file);
+                }
                 match self.import_file(&file) {
                     Ok(asset) => {
                         report.imported += 1;
@@ -3424,6 +3537,9 @@ impl Library {
                         report.failed += 1;
                         report.errors.push(format!("{}: {error:#}", file.display()));
                     }
+                }
+                if let Some(control) = &control {
+                    control.finish_file(&file);
                 }
                 if let Some(control) = &control {
                     control.complete_one();
@@ -3457,6 +3573,9 @@ impl Library {
                                 report.skipped_paths.push(file.clone());
                                 continue;
                             }
+                            if let Some(control) = &control {
+                                control.begin_file(file);
+                            }
                             match worker_library.import_file(file) {
                                 Ok(asset) => {
                                     report.imported += 1;
@@ -3468,6 +3587,7 @@ impl Library {
                                 }
                             }
                             if let Some(control) = &control {
+                                control.finish_file(file);
                                 control.complete_one();
                             }
                         }
@@ -3657,11 +3777,13 @@ impl Library {
     }
 
     fn import_file_with_id(&mut self, source: &Path, requested_id: Option<&str>) -> Result<Asset> {
-        let bytes = fs::read(source).with_context(|| format!("read {}", source.display()))?;
-        if bytes.is_empty() {
+        let source_size = fs::metadata(source)
+            .with_context(|| format!("read metadata for {}", source.display()))?
+            .len();
+        if source_size == 0 {
             bail!("empty files are not imported");
         }
-        let sha256 = hex::encode(Sha256::digest(&bytes));
+        ensure_copy_disk_budget(&self.root, source_size)?;
         let requested_id = requested_id
             .map(str::trim)
             .filter(|id| !id.is_empty() && id.len() <= 128)
@@ -3708,12 +3830,15 @@ impl Library {
             .to_string();
         let guard = ImportArtifactGuard::new(&self.root, &id, &extension)?;
         let managed_path = guard.managed_path();
-        let incoming_path = self
-            .root
-            .join("objects")
-            .join(format!(".incoming-import-{id}.{extension}"));
-        atomic_write_file(&incoming_path, &bytes)?;
-        fs::rename(&incoming_path, &managed_path)?;
+        let (copied_bytes, sha256) = atomic_copy_file_with_sha256(source, &managed_path)
+            .with_context(|| format!("copy {} into the managed library", source.display()))?;
+        if copied_bytes != source_size {
+            bail!(
+                "source file changed while importing: expected {} bytes, copied {} bytes",
+                source_size,
+                copied_bytes
+            );
+        }
         if extension == "obj" {
             let _ = manage_obj_sidecars(source, &managed_path, &id);
         }
@@ -4003,7 +4128,7 @@ impl Library {
             license: None,
             extension: extension.clone(),
             mime,
-            size_bytes: bytes.len() as u64,
+            size_bytes: copied_bytes,
             duration_seconds,
             camera: exif.camera,
             iso: exif.iso,
@@ -9021,6 +9146,36 @@ impl AssetRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_disk_budget_reports_insufficient_space_before_copying() {
+        let error = validate_copy_disk_budget(1024, 1024).unwrap_err();
+        assert!(error.to_string().contains("insufficient disk space"));
+        assert!(validate_copy_disk_budget(1024, 17 * 1024 * 1024).is_ok());
+    }
+
+    #[test]
+    fn atomic_copy_file_with_sha256_streams_content() {
+        let root = std::env::temp_dir().join(format!("aerie-copy-hash-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.bin");
+        let target = root.join("target.bin");
+        let bytes = (0..3 * 1024 * 1024)
+            .map(|index| (index % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&source, &bytes).unwrap();
+        let (copied, sha256) = atomic_copy_file_with_sha256(&source, &target).unwrap();
+        assert_eq!(copied, bytes.len() as u64);
+        assert_eq!(sha256, hex::encode(Sha256::digest(&bytes)));
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        let leftovers = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".aerie-tmp-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn migrates_legacy_comments_for_rectangle_annotations() {

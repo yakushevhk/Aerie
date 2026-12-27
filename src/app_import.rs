@@ -49,6 +49,7 @@ impl Aerie {
         }
         let control = Arc::new(ImportControl::default());
         self.import_control = Some(control.clone());
+        self.import_errors.clear();
         self.status = format!("Importing {} paths…", paths.len());
         cx.notify();
         let task_control = control.clone();
@@ -74,6 +75,8 @@ impl Aerie {
                         let (completed, total) = progress_control.progress();
                         app.status = if total == 0 {
                             "Preparing import…".to_string()
+                        } else if let Some(active) = progress_control.active_summary() {
+                            format!("Importing · {completed}/{total} files · {active}")
                         } else {
                             format!("Importing · {completed}/{total} files")
                         };
@@ -98,6 +101,7 @@ impl Aerie {
                         } else {
                             Vec::new()
                         };
+                        app.import_errors = report.errors.iter().take(20).cloned().collect();
                         app.status = if report.cancelled {
                             format!(
                                 "Import cancelled · {} imported · {} skipped",
@@ -125,6 +129,64 @@ impl Aerie {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn import_error_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.import_errors.is_empty() {
+            return None;
+        }
+        let count = self.import_errors.len();
+        let details = self
+            .import_errors
+            .iter()
+            .take(3)
+            .map(|error| {
+                if error.chars().count() > 180 {
+                    format!("{}…", error.chars().take(177).collect::<String>())
+                } else {
+                    error.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        Some(
+            h_flex()
+                .mx_5()
+                .mb_2()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(th(0xfff0ed, 0x552c28)))
+                .border_1()
+                .border_color(rgb(th(0xe5a59d, 0x7a453f)))
+                .items_center()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("Import finished with {count} error(s)")),
+                        )
+                        .children(details.into_iter().map(|detail| {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x7a453f, 0xf0b7b0)))
+                                .child(detail)
+                        })),
+                )
+                .child(
+                    Button::new("clear-import-errors")
+                        .outline()
+                        .xsmall()
+                        .label("Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.import_errors.clear();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn cancel_import(&mut self, cx: &mut Context<Self>) {
