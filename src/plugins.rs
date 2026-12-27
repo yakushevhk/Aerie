@@ -106,8 +106,12 @@ pub fn load_plugin_settings() -> PluginSettings {
 }
 
 fn migrate_legacy_policy_identities(settings: &mut PluginSettings) -> bool {
+    migrate_legacy_policy_identities_in_root(settings, &plugins_root())
+}
+
+fn migrate_legacy_policy_identities_in_root(settings: &mut PluginSettings, root: &Path) -> bool {
     let mut migrated = false;
-    let Ok(entries) = std::fs::read_dir(plugins_root()) else {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return false;
     };
     let mut legacy_identities = Vec::new();
@@ -826,6 +830,50 @@ mod tests {
         .unwrap();
         #[cfg(unix)]
         assert!(thumbnail_hook_in_root_with_policy(&root, "foo", permissive_policy).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn migrates_legacy_manifest_policy_ids_to_directory_keys() {
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-policy-migration-test-{}",
+            std::process::id()
+        ));
+        for directory in ["alpha", "beta"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+            std::fs::write(
+                root.join(directory).join("manifest.json"),
+                r#"{"id":"shared-manifest-id"}"#,
+            )
+            .unwrap();
+        }
+        let mut settings = PluginSettings::default();
+        settings.plugins.insert(
+            "shared-manifest-id".into(),
+            PluginPolicy {
+                enabled: true,
+                thumbnail_hook: true,
+            },
+        );
+        settings
+            .plugins
+            .insert("alpha".into(), PluginPolicy::default());
+        assert!(migrate_legacy_policy_identities_in_root(
+            &mut settings,
+            &root
+        ));
+        assert!(!settings.plugins.contains_key("shared-manifest-id"));
+        assert_eq!(
+            settings.plugins.get("alpha"),
+            Some(&PluginPolicy::default())
+        );
+        assert_eq!(
+            settings.plugins.get("beta"),
+            Some(&PluginPolicy {
+                enabled: true,
+                thumbnail_hook: true,
+            })
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
