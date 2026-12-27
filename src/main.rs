@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -156,6 +156,7 @@ enum InterfaceTheme {
     Dark = 3,
     Blue = 4,
     Purple = 5,
+    Auto = 6,
 }
 
 impl InterfaceTheme {
@@ -167,6 +168,7 @@ impl InterfaceTheme {
             "DARK" => Some(Self::Dark),
             "BLUE" => Some(Self::Blue),
             "PURPLE" => Some(Self::Purple),
+            "AUTO" => Some(Self::Auto),
             _ => None,
         }
     }
@@ -179,6 +181,7 @@ impl InterfaceTheme {
             Self::Dark => "Dark",
             Self::Blue => "Blue",
             Self::Purple => "Purple",
+            Self::Auto => "Auto",
         }
     }
 
@@ -189,16 +192,29 @@ impl InterfaceTheme {
             Self::Gray => Self::Dark,
             Self::Dark => Self::Blue,
             Self::Blue => Self::Purple,
-            Self::Purple => Self::Light,
+            Self::Purple => Self::Auto,
+            Self::Auto => Self::Light,
         }
     }
 
     fn is_dark(self) -> bool {
-        !matches!(self, Self::Light | Self::LightGray)
+        match self {
+            Self::Light | Self::LightGray => false,
+            Self::Gray | Self::Dark | Self::Blue | Self::Purple => true,
+            Self::Auto => UI_SYSTEM_DARK.load(Ordering::Relaxed),
+        }
     }
 }
 
+fn window_dark(appearance: gpui::WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
+}
+
 static UI_THEME: AtomicU8 = AtomicU8::new(InterfaceTheme::Light as u8);
+static UI_SYSTEM_DARK: AtomicBool = AtomicBool::new(false);
 
 fn interface_theme() -> InterfaceTheme {
     match UI_THEME.load(Ordering::Relaxed) {
@@ -207,7 +223,20 @@ fn interface_theme() -> InterfaceTheme {
         3 => InterfaceTheme::Dark,
         4 => InterfaceTheme::Blue,
         5 => InterfaceTheme::Purple,
+        6 => InterfaceTheme::Auto,
         _ => InterfaceTheme::Light,
+    }
+}
+
+fn effective_interface_theme() -> InterfaceTheme {
+    if interface_theme() == InterfaceTheme::Auto {
+        if UI_SYSTEM_DARK.load(Ordering::Relaxed) {
+            InterfaceTheme::Gray
+        } else {
+            InterfaceTheme::Light
+        }
+    } else {
+        interface_theme()
     }
 }
 
@@ -256,7 +285,7 @@ fn mix_color(color: u32, target: u32, amount: f32) -> u32 {
 }
 
 fn th(light: u32, dark: u32) -> u32 {
-    match interface_theme() {
+    match effective_interface_theme() {
         InterfaceTheme::Light => light,
         InterfaceTheme::LightGray if color_luminance(light) > 0.55 => {
             mix_color(light, 0xe5e5e5, 0.32)
@@ -269,6 +298,8 @@ fn th(light: u32, dark: u32) -> u32 {
         InterfaceTheme::Blue => dark,
         InterfaceTheme::Purple if color_luminance(dark) < 0.45 => mix_color(dark, 0x343141, 0.58),
         InterfaceTheme::Purple => dark,
+        InterfaceTheme::Auto if UI_SYSTEM_DARK.load(Ordering::Relaxed) => dark,
+        InterfaceTheme::Auto => light,
     }
 }
 
@@ -1123,6 +1154,7 @@ fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
 
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        UI_SYSTEM_DARK.store(window_dark(window.appearance()), Ordering::Relaxed);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let search_input = cx.new(|cx| {
@@ -1316,6 +1348,15 @@ impl Aerie {
                     cx.notify();
                 }
             });
+
+        let appearance_entity = cx.entity();
+        let appearance_events = window.observe_window_appearance(move |window, cx| {
+            UI_SYSTEM_DARK.store(window_dark(window.appearance()), Ordering::Relaxed);
+            if interface_theme() == InterfaceTheme::Auto {
+                apply_component_theme(interface_theme().is_dark(), cx);
+                appearance_entity.update(cx, |_, cx| cx.notify());
+            }
+        });
 
         let initial_root = Library::default_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
@@ -1653,6 +1694,7 @@ impl Aerie {
             shortcut_input,
             shortcut_status: String::new(),
             _subscriptions: vec![
+                appearance_events,
                 search_events,
                 quick_search_events,
                 color_filter_events,
