@@ -4458,12 +4458,11 @@ fn xml_document_text(xml: &str, extension: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
-        .split_whitespace()
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
-        .replace(" \n ", "\n")
-        .replace(" \n", "\n")
-        .replace("\n ", "\n")
+        .join("\n")
 }
 
 fn legacy_office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -6848,6 +6847,13 @@ mod tests {
             .unwrap();
         std::io::Write::write_all(&mut archive, &png).unwrap();
         archive.finish().unwrap();
+        assert_eq!(
+            xml_document_text(
+                r#"<w:document><w:p><w:r><w:t>First paragraph</w:t></w:r></w:p><w:p><w:r><w:t>Second paragraph</w:t></w:r></w:p></w:document>"#,
+                "docx"
+            ),
+            "First paragraph\nSecond paragraph"
+        );
         let mut library = Library::open(root.clone()).unwrap();
         let report = library.import_paths(&[source]).unwrap();
         assert_eq!(report.failed, 0, "{:?}", report.errors);
