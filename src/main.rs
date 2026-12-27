@@ -33,6 +33,7 @@ actions!(
         SelectAllAssets,
         FocusSearch,
         PasteImport,
+        QuickSearchOpen,
         ToggleFilterPanel,
         ResetFilterPanel,
         CopyTagsShortcut,
@@ -349,6 +350,9 @@ struct Aerie {
     visible_limit: usize,
     layout_mode: LayoutMode,
     query: String,
+    quick_search_open: bool,
+    quick_query: String,
+    quick_search_input: Entity<InputState>,
     selected_color: Option<String>,
     filter_panel_open: bool,
     shape_filter: ShapeFilter,
@@ -401,6 +405,8 @@ impl Aerie {
         window.focus(&focus_handle, cx);
         let search_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("Search references, tags, formats…"));
+        let quick_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Quick search all assets…"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
         let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add folder"));
         let notes_input =
@@ -447,6 +453,19 @@ impl Aerie {
                 cx.notify();
             }
         });
+        let quick_search_events =
+            cx.subscribe(&quick_search_input, |this, input, event, cx| match event {
+                InputEvent::Change => {
+                    this.quick_query = input.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some(asset) = this.quick_search_results().first().cloned() {
+                        this.select_quick_result(asset.id, cx);
+                    }
+                }
+                _ => {}
+            });
         let duration_filter_events =
             cx.subscribe(&duration_filter_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -535,6 +554,9 @@ impl Aerie {
             visible_limit: 160,
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
+            quick_search_open: false,
+            quick_query: String::new(),
+            quick_search_input,
             selected_color: None,
             filter_panel_open: false,
             shape_filter: ShapeFilter::Any,
@@ -580,6 +602,7 @@ impl Aerie {
             password_status: String::new(),
             _subscriptions: vec![
                 search_events,
+                quick_search_events,
                 duration_filter_events,
                 size_filter_events,
                 bpm_filter_events,
@@ -718,6 +741,73 @@ impl Aerie {
                         })
             }
         }
+    }
+
+    fn quick_search_results(&self) -> Vec<Asset> {
+        let query = self.quick_query.trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let locked_folders = self.locked_folder_names();
+        let mut assets = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed)
+            .filter(|asset| {
+                !asset.folders.iter().any(|folder| {
+                    locked_folders
+                        .iter()
+                        .any(|locked| folder == locked || folder.starts_with(&format!("{locked}/")))
+                })
+            })
+            .filter(|asset| {
+                asset.name.to_lowercase().contains(&query)
+                    || asset.notes.to_lowercase().contains(&query)
+                    || asset.extension.to_lowercase() == query
+                    || asset
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_lowercase().contains(&query))
+                    || asset
+                        .folders
+                        .iter()
+                        .any(|folder| folder.to_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assets.sort_by_key(|asset| {
+            if asset.name.to_lowercase().starts_with(&query) {
+                0
+            } else if asset.name.to_lowercase().contains(&query) {
+                1
+            } else {
+                2
+            }
+        });
+        assets.truncate(10);
+        assets
+    }
+
+    fn select_quick_result(&mut self, id: String, cx: &mut Context<Self>) {
+        self.selection = SidebarSelection::All;
+        self.selected_color = None;
+        self.selected_asset = Some(id.clone());
+        self.selected_assets.clear();
+        self.selected_assets.insert(id);
+        self.quick_search_open = false;
+        cx.notify();
+    }
+
+    fn on_quick_search_open(
+        &mut self,
+        _: &QuickSearchOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quick_search_open = true;
+        let handle = self.quick_search_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
     }
 
     fn matches_query(&self, asset: &Asset) -> bool {
@@ -4783,6 +4873,111 @@ impl Aerie {
             .into_any_element()
     }
 
+    fn quick_search_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.quick_search_open {
+            return None;
+        }
+        let results = self.quick_search_results();
+        Some(
+            div()
+                .id("quick-search-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .pt(px(92.0))
+                .bg(rgb(0x000000).opacity(0.38))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.quick_search_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("quick-search-panel")
+                        .w(px(560.0))
+                        .max_h(px(520.0))
+                        .gap_2()
+                        .p_3()
+                        .rounded_xl()
+                        .bg(rgb(0xffffff))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(Input::new(&self.quick_search_input))
+                        .children(if results.is_empty() {
+                            vec![
+                                div()
+                                    .px_2()
+                                    .py_4()
+                                    .text_sm()
+                                    .text_color(rgb(0x858b96))
+                                    .child(if self.quick_query.is_empty() {
+                                        "Type to search across names, tags, folders, notes and formats"
+                                    } else {
+                                        "No matching assets"
+                                    })
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            results
+                                .iter()
+                                .enumerate()
+                                .map(|(index, asset)| {
+                                    let id = asset.id.clone();
+                                    h_flex()
+                                        .id(SharedString::from(format!("quick-result-{index}")))
+                                        .w_full()
+                                        .h(px(42.0))
+                                        .px_2()
+                                        .rounded_md()
+                                        .items_center()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .hover(|row| row.bg(rgb(0xf1f4fa)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.select_quick_result(id.clone(), cx)
+                                        }))
+                                        .child(
+                                            div()
+                                                .size(px(28.0))
+                                                .rounded_md()
+                                                .bg(rgb(0xedf0f5))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .text_color(rgb(0x626975))
+                                                .child(asset.extension.to_uppercase()),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .text_ellipsis()
+                                                        .child(asset.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(0x858b96))
+                                                        .text_ellipsis()
+                                                        .child(format!(
+                                                            "{} · {}",
+                                                            asset.kind(),
+                                                            asset.tags.join(", ")
+                                                        )),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                ),
+        )
+    }
+
     fn password_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let folder = self.password_folder.clone()?;
         let entry = self.library.as_ref().and_then(|library| {
@@ -5053,6 +5248,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(Self::on_focus_search))
             .on_action(cx.listener(Self::on_paste_import))
+            .on_action(cx.listener(Self::on_quick_search_open))
             .on_action(cx.listener(Self::on_toggle_filter_panel))
             .on_action(cx.listener(Self::on_reset_filter_panel))
             .on_action(cx.listener(Self::on_copy_tags_shortcut))
@@ -5129,6 +5325,7 @@ impl Render for Aerie {
                         ),
                     ),
             )
+            .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(cx))
             .children(self.password_overlay(cx))
     }
@@ -5148,6 +5345,7 @@ fn main() {
                 KeyBinding::new("backspace", TrashSelection, None),
                 KeyBinding::new("ctrl-a", SelectAllAssets, None),
                 KeyBinding::new("ctrl-f", FocusSearch, None),
+                KeyBinding::new("ctrl-j", QuickSearchOpen, None),
                 KeyBinding::new("ctrl-v", PasteImport, None),
                 KeyBinding::new("ctrl-shift-f", ToggleFilterPanel, None),
                 KeyBinding::new("ctrl-shift-alt-f", ResetFilterPanel, None),

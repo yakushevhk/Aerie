@@ -24,7 +24,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Import Eagle `.library` | Partial | Originals, core metadata, folder hierarchy, nested smart conditions, EXIF/audio metadata and trash state imported; original IDs and some application-specific ordering/state are not preserved exactly |
 | Smart folders | Implemented | Visual nested-condition editor with TRUE/FALSE groups, parent selection/editing, Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
 | List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and virtualized list layouts implemented |
-| Keyboard shortcuts | Partial | Eagle-inspired navigation, layout, panel, filter, zoom, random/view and organization shortcuts; customizable shortcut editor remains missing |
+| Keyboard shortcuts | Partial | Eagle-inspired navigation, layout, panel, filter, zoom, random/view and organization shortcuts; customizable shortcut editor remains missing; Ctrl+J quick-search palette with keyboard/click result selection is implemented |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
