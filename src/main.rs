@@ -388,6 +388,7 @@ struct Aerie {
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
     password_input: Entity<InputState>,
+    new_password_input: Entity<InputState>,
     password_status: String,
     _subscriptions: Vec<Subscription>,
 }
@@ -423,7 +424,10 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
         let password_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Folder password"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Current folder password"));
+        let new_password_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("New password (for protecting/changing)")
+        });
         let duration_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
         let size_filter_input =
@@ -566,6 +570,7 @@ impl Aerie {
             unlocked_folders: HashSet::new(),
             password_folder: None,
             password_input,
+            new_password_input,
             password_status: String::new(),
             _subscriptions: vec![
                 search_events,
@@ -836,7 +841,13 @@ impl Aerie {
         let Some(folder) = self.password_folder.clone() else {
             return;
         };
-        let password = self.password_input.read(cx).value();
+        let current_password = self.password_input.read(cx).value();
+        let new_password = self.new_password_input.read(cx).value();
+        let password = if new_password.trim().is_empty() {
+            current_password.clone()
+        } else {
+            new_password
+        };
         let Some(library) = &self.library else {
             return;
         };
@@ -878,7 +889,7 @@ impl Aerie {
                 .ok()
                 .and_then(|bytes| String::from_utf8(bytes).ok())
                 .as_deref()
-                == Some(password.as_str())
+                == Some(current_password.as_str())
         }) {
             self.unlocked_folders.insert(folder.clone());
             self.password_folder = None;
@@ -889,6 +900,59 @@ impl Aerie {
                 .password_tips
                 .map(|tips| format!("Wrong password · hint: {tips}"))
                 .unwrap_or_else(|| "Wrong password".into());
+        }
+        cx.notify();
+    }
+
+    fn change_folder_password(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.password_folder.clone() else {
+            return;
+        };
+        let current = self.password_input.read(cx).value();
+        let new_password = self.new_password_input.read(cx).value();
+        if new_password.trim().is_empty() {
+            self.password_status = "Enter a new password".into();
+            cx.notify();
+            return;
+        }
+        let Some(entry) = self.library.as_ref().and_then(|library| {
+            library
+                .folder_entries()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|entry| entry.name == folder)
+        }) else {
+            return;
+        };
+        let valid = entry.password.as_deref().is_some_and(|stored| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(stored)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .as_deref()
+                == Some(current.as_str())
+        });
+        if !valid {
+            self.password_status = "Current password is wrong".into();
+            cx.notify();
+            return;
+        }
+        use base64::Engine as _;
+        let mut entry = entry;
+        entry.password =
+            Some(base64::engine::general_purpose::STANDARD.encode(new_password.as_bytes()));
+        if let Some(library) = self.library.as_mut() {
+            match library.save_folder_entry(&entry) {
+                Ok(_) => {
+                    self.unlocked_folders.remove(&folder);
+                    self.password_folder = None;
+                    self.password_status.clear();
+                    self.status = format!("Folder password changed · {folder}");
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.password_status = format!("Change failed: {error:#}"),
+            }
         }
         cx.notify();
     }
@@ -4527,6 +4591,7 @@ impl Aerie {
                                 .child(folder.clone()),
                         )
                         .child(Input::new(&self.password_input).small())
+                        .child(Input::new(&self.new_password_input).small())
                         .child(
                             div()
                                 .text_xs()
@@ -4557,6 +4622,14 @@ impl Aerie {
                                 )
                                 .children(if protected {
                                     vec![
+                                        Button::new("password-change")
+                                            .outline()
+                                            .xsmall()
+                                            .label("Change")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.change_folder_password(cx)
+                                            }))
+                                            .into_any_element(),
                                         Button::new("password-reset")
                                             .outline()
                                             .xsmall()

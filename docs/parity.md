@@ -10,7 +10,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Video thumbnails | Implemented | FFmpeg frame extraction and FFprobe dimensions |
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
-| Folder passwords | Partial | Eagle-compatible password/passwordTips metadata imports/exports; UI can protect, unlock and remove locks, but change-password flow and stronger encrypted protection remain missing |
+| Folder passwords | Partial | Eagle-compatible password/passwordTips metadata imports/exports; UI can protect, unlock and remove locks, stronger encrypted protection remains missing |
 | Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, copy/paste/clear organization workflows, folder/tag catalogs, folder auto-tags and renaming |
 | Comments | Partial | API-backed item comments with inspector add/edit/delete UI; Eagle rectangular/video annotation metadata is imported/exported and rectangles render in quick preview, but interactive drawing/resizing is still missing |
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
