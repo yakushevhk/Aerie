@@ -5372,7 +5372,7 @@ impl Aerie {
                 let target_art_height = (self.card_width * 0.68).clamp(96.0, 176.0);
                 let mut rows: Vec<Vec<(usize, Asset, f32)>> = vec![Vec::new()];
                 let mut row_ratio = 0.0_f32;
-                for (index, asset) in visible_assets.iter().cloned().enumerate() {
+                for (index, asset) in assets.iter().cloned().enumerate() {
                     let ratio = match (asset.width, asset.height) {
                         (Some(width), Some(height)) if width > 0 && height > 0 => {
                             (width as f32 / height as f32).clamp(0.45, 3.2)
@@ -5388,27 +5388,52 @@ impl Aerie {
                     row_ratio += ratio;
                     rows.last_mut().unwrap().push((index, asset, ratio));
                 }
-                scroll
-                    .child(v_flex().gap_4().children(
-                        rows.into_iter().filter(|row| !row.is_empty()).map(|row| {
-                            let total_ratio: f32 = row.iter().map(|(_, _, ratio)| ratio).sum();
-                            h_flex()
-                                .w_full()
-                                .gap_4()
-                                .children(row.into_iter().map(|(index, asset, ratio)| {
-                                    self.asset_card_layout(
-                                        asset,
-                                        index,
-                                        px(target_art_height * ratio),
-                                        px(target_art_height),
-                                        Some(ratio / total_ratio),
-                                        cx,
-                                    )
-                                }))
-                                .into_any_element()
-                        }),
-                    ))
-                    .children(self.load_more_button(hidden_count, cx))
+                rows.retain(|row| !row.is_empty());
+                let row_height = target_art_height + 108.0;
+                let row_count = rows.len();
+                div()
+                    .size_full()
+                    .p_5()
+                    .child(
+                        uniform_list(
+                            "asset-justified-rows",
+                            row_count,
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|row_index| {
+                                        rows.get(row_index).map(|row| {
+                                            let total_ratio: f32 =
+                                                row.iter().map(|(_, _, ratio)| ratio).sum();
+                                            let row_width = (available_width - 40.0).max(240.0);
+                                            let gap_width =
+                                                16.0 * row.len().saturating_sub(1) as f32;
+                                            h_flex()
+                                                .id(("asset-justified-row", row_index))
+                                                .h(px(row_height))
+                                                .w_full()
+                                                .gap_4()
+                                                .children(row.iter().cloned().map(
+                                                    |(index, asset, ratio)| {
+                                                        this.asset_card_layout(
+                                                            asset,
+                                                            index,
+                                                            px(((row_width - gap_width) * ratio
+                                                                / total_ratio)
+                                                                .max(32.0)),
+                                                            px(target_art_height),
+                                                            None,
+                                                            cx,
+                                                        )
+                                                    },
+                                                ))
+                                                .into_any_element()
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
                     .into_any_element()
             }
             LayoutMode::List => {
