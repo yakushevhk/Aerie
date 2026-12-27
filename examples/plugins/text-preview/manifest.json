@@ -1,0 +1,21 @@
+{
+  "id": "aerie-text-preview",
+  "version": "1.0.0",
+  "platform": "all",
+  "arch": "all",
+  "name": "Text Preview",
+  "logo": "logo.svg",
+  "keywords": ["text", "markdown", "csv"],
+  "preview": {
+    "txt,md,csv,log,json": {
+      "viewer": {
+        "path": "viewer.html"
+      },
+      "inspector": {
+        "path": "inspector.html",
+        "height": 120,
+        "multiSelect": false
+      }
+    }
+  }
+}

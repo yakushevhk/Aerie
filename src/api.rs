@@ -174,6 +174,44 @@ async function send(){const out=document.getElementById('output');out.textConten
         .unwrap_or_else(|_| Library::default_root());
     let root = &root_path;
 
+    if method == Method::Get && (path == "/api/v2/item/file" || path == "/api/item/file") {
+        let result = with_library(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            let asset = library
+                .assets()?
+                .into_iter()
+                .find(|asset| asset.id == id)
+                .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+            let objects_root = library.root.join("objects").canonicalize()?;
+            let file = asset.managed_path.canonicalize()?;
+            if !file.starts_with(&objects_root) {
+                anyhow::bail!("asset file is outside the managed object store");
+            }
+            let bytes = std::fs::read(&file)?;
+            Ok((asset, bytes))
+        });
+        return match result {
+            Ok((asset, bytes)) => {
+                let content_type = if asset.mime.is_empty() {
+                    mime_guess::from_path(&asset.managed_path)
+                        .first_or_octet_stream()
+                        .essence_str()
+                        .to_string()
+                } else {
+                    asset.mime
+                };
+                Response::from_data(bytes).with_header(
+                    tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes())
+                        .unwrap(),
+                )
+            }
+            Err(error) => json_response(
+                StatusCode(404),
+                json!({ "status": "error", "message": format!("{error:#}") }),
+            ),
+        };
+    }
+
     let result = match (method.clone(), path.as_str()) {
         (Method::Get, "/")
         | (Method::Get, "/api/v2/app/info")
@@ -2395,6 +2433,7 @@ class PluginItem {
     this.fileURL = this.filePath ? `file://${this.filePath}` : '';
     this.thumbnailPath = raw.thumbnail_path || this.filePath;
     this.thumbnailURL = this.thumbnailPath ? `file://${this.thumbnailPath}` : '';
+    this.httpFileURL = `/api/v2/item/file?id=${encodeURIComponent(this.id)}`;
     this.aiScore = raw.aiScore;
   }
   async save() {
@@ -2415,6 +2454,9 @@ class PluginItem {
   async moveToTrash() { this.isDeleted = true; return this.save(); }
   async refreshThumbnail() { return request('/api/v2/item/refreshThumbnail', { method: 'POST', body: { id: this.id } }); }
   async open() { if (this.filePath) return eagle.shell.openPath(this.filePath); }
+  async blob() { const response = await fetch(this.httpFileURL); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
+  async arrayBuffer() { return (await this.blob()).arrayBuffer(); }
+  async text() { return (await this.blob()).text(); }
   async select() { return eagle.item.select([this.id]); }
 }
 async function convertItems(items) {

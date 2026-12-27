@@ -88,17 +88,18 @@ curl -X POST http://127.0.0.1:41595/api/v2/item/update \
   -d '{"id":"asset-id","rating":5,"tags":["moodboard"],"folders":["project"]}'
 ```
 
-Implemented route groups include app/library info/history/switch, item get/query/count/add/update/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. The exact API is still evolving toward broader compatibility.
+Implemented route groups include app/library info/history/switch, item get/query/count/add/update/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. The exact API is still evolving toward broader compatibility.
 
 ## Plugins
 
-Aerie can serve Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://127.0.0.1:41595/plugins/` while the app is running. HTML pages are served locally and automatically receive `/plugin-host.js`, which implements a practical subset of the browser-side `eagle` object: plugin lifecycle callbacks, library info/history, item query/get/add/save helpers, folder/tag reads, notifications, clipboard helpers and CLIP AI text search. Manifest `preview` thumbnail hooks are executed through Node.js with Eagle-style `{ src, dest, item }` arguments and can update thumbnail dimensions; matching viewer/inspector pages can be opened for the selected asset from the inspector “Plugin view” button.
+Aerie can serve Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://127.0.0.1:41595/plugins/` while the app is running. HTML pages are served locally and automatically receive `/plugin-host.js`, which implements a practical subset of the browser-side `eagle` object: plugin lifecycle callbacks, library info/history, item query/get/add/save helpers, folder/tag reads, notifications, clipboard helpers and CLIP AI text search. Manifest `preview` thumbnail hooks are executed through Node.js with Eagle-style `{ src, dest, item }` arguments and can update thumbnail dimensions; matching viewer/inspector pages can be opened for the selected asset from the inspector “Plugin view” button. Browser-side plugin items expose managed file data through `item.text()`, `item.blob()` and `item.arrayBuffer()` in addition to Eagle-like paths.
 
-An independent example plugin lives in `examples/plugins/library-summary`:
+Independent example plugins live in `examples/plugins/library-summary` (window/AI search) and `examples/plugins/text-preview` (viewer/inspector plus file access):
 
 ```bash
 mkdir -p ~/.local/share/aerie/plugins
 cp -r examples/plugins/library-summary ~/.local/share/aerie/plugins/
+cp -r examples/plugins/text-preview ~/.local/share/aerie/plugins/
 ```
 
 The host is a compatibility layer, not Electron: general Node.js filesystem APIs inside browser pages, native modules, embedded in-app preview/inspector rendering and the full Eagle window/context-menu API are not implemented.
