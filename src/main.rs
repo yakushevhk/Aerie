@@ -858,6 +858,7 @@ impl Aerie {
         });
         let folder_id = entry.id.clone();
         let mut ordered = self.active_assets();
+        let ordering_before = ordered.clone();
         let mut moving = Vec::new();
         let mut source_positions = Vec::new();
         for id in &dragged_ids {
@@ -1006,6 +1007,7 @@ impl Aerie {
         };
         match result {
             Ok(()) => {
+                self.push_metadata_history(ordering_before);
                 self.status = format!("Manual order updated · {} assets", moving.len());
                 self.reload_assets(cx);
             }
@@ -2408,6 +2410,7 @@ impl Aerie {
         if ids.is_empty() {
             return;
         }
+        let before = self.snapshot_assets(&ids);
         let all_pinned = ids.iter().all(|id| {
             self.assets
                 .iter()
@@ -2427,6 +2430,7 @@ impl Aerie {
                 changed.push(asset.clone());
             }
         }
+        self.push_metadata_history(before);
         if let Some(library) = self.library.as_mut() {
             let mut failed = 0;
             for asset in &changed {
@@ -2447,15 +2451,26 @@ impl Aerie {
         cx.notify();
     }
 
+    fn snapshot_assets(&self, ids: &[String]) -> Vec<Asset> {
+        ids.iter()
+            .filter_map(|id| self.assets.iter().find(|asset| asset.id == *id).cloned())
+            .collect()
+    }
+
+    fn push_metadata_history(&mut self, snapshot: Vec<Asset>) {
+        if !snapshot.is_empty() {
+            self.operation_undo
+                .push(OperationHistoryEntry::Metadata(snapshot));
+            self.operation_redo.clear();
+        }
+    }
+
     fn mutate_selected(&mut self, cx: &mut Context<Self>, mutate: impl Fn(&mut Asset)) {
         let ids = self.selected_ids();
         if ids.is_empty() {
             return;
         }
-        let before = ids
-            .iter()
-            .filter_map(|id| self.assets.iter().find(|asset| asset.id == *id).cloned())
-            .collect::<Vec<_>>();
+        let before = self.snapshot_assets(&ids);
         let mut changed = Vec::new();
         for id in ids {
             if let Some(index) = self.assets.iter().position(|asset| asset.id == id) {
@@ -2463,11 +2478,7 @@ impl Aerie {
                 changed.push(self.assets[index].clone());
             }
         }
-        if !before.is_empty() {
-            self.operation_undo
-                .push(OperationHistoryEntry::Metadata(before));
-            self.operation_redo.clear();
-        }
+        self.push_metadata_history(before);
         if let Some(library) = self.library.as_mut() {
             let mut failed = 0;
             for asset in &changed {
@@ -2676,6 +2687,7 @@ impl Aerie {
             return;
         }
         let ids = self.selected_ids();
+        let before = self.snapshot_assets(&ids);
         let mut changed = Vec::new();
         for (index, id) in ids.iter().enumerate() {
             if let Some(asset_index) = self.assets.iter().position(|asset| &asset.id == id) {
@@ -2701,6 +2713,7 @@ impl Aerie {
                 changed.push(asset.clone());
             }
         }
+        self.push_metadata_history(before);
         if let Some(library) = self.library.as_mut() {
             let mut failed = 0;
             for asset in &changed {
