@@ -733,6 +733,7 @@ struct Aerie {
     playback_asset: Option<String>,
     video_frames: Vec<PathBuf>,
     video_frame_index: usize,
+    video_position_seconds: f64,
     video_playing: bool,
     video_preparing: Option<String>,
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -1041,11 +1042,11 @@ impl Aerie {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(166))
+                    .timer(std::time::Duration::from_millis(66))
                     .await;
                 let result = this.update(cx, |this, cx| {
                     if this.slideshow_active && this.preview_open {
-                        this.slideshow_elapsed_ms += 166;
+                        this.slideshow_elapsed_ms += 66;
                         if this.slideshow_elapsed_ms >= 3000 {
                             this.slideshow_elapsed_ms = 0;
                             this.select_asset_at_offset(1, true);
@@ -1060,14 +1061,21 @@ impl Aerie {
                             .and_then(|id| this.assets.iter().find(|asset| asset.id == id))
                             .and_then(|asset| asset.duration_seconds)
                             .filter(|duration| *duration > 0.0);
-                        if let (Some(position), Some(duration)) = (audio_position, duration) {
+                        if let Some(duration) = duration {
+                            let position = if let Some(position) = audio_position {
+                                position.as_secs_f64()
+                            } else {
+                                this.video_position_seconds += 0.066;
+                                this.video_position_seconds
+                            };
+                            this.video_position_seconds = position;
                             let last = this.video_frames.len() - 1;
-                            let target = ((position.as_secs_f64() / duration) * last as f64)
+                            let target = ((position / duration) * last as f64)
                                 .round()
                                 .clamp(0.0, last as f64)
                                 as usize;
                             this.video_frame_index = target;
-                            if target >= last && position.as_secs_f64() >= duration - 0.08 {
+                            if position >= duration - 0.04 {
                                 this.video_playing = false;
                             }
                         } else if this.video_frame_index + 1 >= this.video_frames.len() {
@@ -1169,6 +1177,7 @@ impl Aerie {
             playback_asset: None,
             video_frames: Vec::new(),
             video_frame_index: 0,
+            video_position_seconds: 0.0,
             video_playing: false,
             video_preparing: None,
             audio_progress_bounds: Rc::new(RefCell::new(None)),
@@ -4629,7 +4638,7 @@ impl Aerie {
         let task = cx.background_spawn(async move {
             let directory = root
                 .join("thumbnails")
-                .join("video-playback")
+                .join("video-playback-v2")
                 .join(&frame_asset_id);
             let mut frames = std::fs::read_dir(&directory)
                 .ok()
@@ -4645,9 +4654,9 @@ impl Aerie {
                 let _ = std::fs::remove_dir_all(&directory);
                 std::fs::create_dir_all(&directory)?;
                 let fps = if duration > 100.0 {
-                    600.0 / duration
+                    1200.0 / duration
                 } else {
-                    6.0
+                    12.0
                 };
                 let output = directory.join("frame-%04d.jpg");
                 let status = Command::new("ffmpeg")
@@ -4655,9 +4664,9 @@ impl Aerie {
                     .arg(&ffmpeg_source)
                     .args([
                         "-vf",
-                        &format!("fps={fps:.3},scale=640:-2"),
+                        &format!("fps={fps:.3},scale=854:-2"),
                         "-frames:v",
-                        "600",
+                        "1200",
                     ])
                     .arg(&output)
                     .stdin(Stdio::null())
@@ -4693,6 +4702,7 @@ impl Aerie {
                     Ok(frames) => {
                         app.video_frames = frames;
                         app.video_frame_index = 0;
+                        app.video_position_seconds = 0.0;
                         app.video_playing = true;
                         if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
                             if let Ok(file) = std::fs::File::open(&audio_source) {
@@ -4751,6 +4761,7 @@ impl Aerie {
         let last = self.video_frames.len() - 1;
         self.video_frame_index = (fraction.clamp(0.0, 1.0) * last as f64).round() as usize;
         let position = duration * self.video_frame_index as f64 / last as f64;
+        self.video_position_seconds = position;
         if let Some(sink) = &self.audio_sink {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
         }
@@ -4774,6 +4785,7 @@ impl Aerie {
         self.video_frame_index =
             (self.video_frame_index as isize + delta).clamp(0, last as isize) as usize;
         let position = duration * self.video_frame_index as f64 / last as f64;
+        self.video_position_seconds = position;
         if let Some(sink) = &self.audio_sink {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
         }
@@ -4817,6 +4829,7 @@ impl Aerie {
         self.playback_asset = None;
         self.video_frames.clear();
         self.video_frame_index = 0;
+        self.video_position_seconds = 0.0;
         self.video_playing = false;
         self.video_preparing = None;
     }
@@ -9911,9 +9924,11 @@ impl Aerie {
                             .pb_3()
                             .child(
                                 h_flex()
+                                    .id("preview-video-transport")
                                     .gap_1()
                                     .px_2()
                                     .py_1()
+                                    .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                                     .rounded_full()
                                     .bg(rgba(0x17181cd8))
                                     .child(
