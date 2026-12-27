@@ -11,7 +11,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
 | Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, copy/paste/clear organization workflows, folder/tag catalogs, folder auto-tags and renaming |
-| Comments | Implemented | API-backed item comments with inspector add/edit/delete UI |
+| Comments | Partial | API-backed item comments with inspector add/edit/delete UI; Eagle rectangular/video annotation metadata is imported/exported and rectangles render in quick preview, but interactive drawing/resizing is still missing |
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
@@ -38,6 +38,6 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 
 ## Evidence-derived interoperability targets
 
-The Eagle desktop format uses a `.library` directory, library-level `metadata.json`, and per-item `images/<id>.info/` directories. Item metadata includes fields such as `id`, `name`, `ext`, `tags`, `folders`, `isDeleted`, `url`, `annotation`, `modificationTime` and `star`; originals are stored beside item metadata and generated thumbnails use a `_thumbnail.png` naming convention. Eagle exposes a local API commonly bound to port 41595 with item, folder, smart-folder, tag, library, application and AI-search route groups.
+The Eagle desktop format uses a `.library` directory, library-level `metadata.json`, and per-item `images/<id>.info/` directories. Item metadata includes fields such as `id`, `name`, `ext`, `tags`, `folders`, `isDeleted`, `url`, `annotation`, `modificationTime` `star` and rectangular/video `comments`; originals are stored beside item metadata and generated thumbnails use a `_thumbnail.png` naming convention. Eagle exposes a local API commonly bound to port 41595 with item, folder, smart-folder, tag, library, application and AI-search route groups.
 
 Aerie implements these as interoperability facts with independently written Rust code.
