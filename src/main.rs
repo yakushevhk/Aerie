@@ -450,6 +450,7 @@ struct Aerie {
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
+    compact_navigation_open: bool,
     folder_creator_open: bool,
     tag_creator_open: bool,
     smart_parent_index: usize,
@@ -1278,6 +1279,7 @@ impl Aerie {
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
+            compact_navigation_open: false,
             folder_creator_open: false,
             tag_creator_open: false,
             smart_parent_index: 0,
@@ -1626,6 +1628,11 @@ impl Render for Aerie {
             .children(self.advanced_filters_overlay(cx))
             .children(if inspector_drawer {
                 self.inspector_drawer_overlay(cx)
+            } else {
+                None
+            })
+            .children(if inspector_drawer {
+                self.compact_navigation_overlay(cx)
             } else {
                 None
             })

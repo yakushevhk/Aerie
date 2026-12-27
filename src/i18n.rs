@@ -156,7 +156,7 @@ pub fn tr(english: &'static str) -> &'static str {
         "Flip H" => "Отразить горизонтально",
         "Frame thumb" => "Кадр в миниатюру",
         "Import images, videos, fonts and design files. Aerie copies them into an open library you control." => {
-            "Импортируйте изображения, видео, шрифты и design-файлы. Aerie копирует их в открытую библиотеку под вашим контролем."
+            "Импортируйте изображения, видео, шрифты и файлы дизайна. Aerie копирует их в открытую библиотеку под вашим контролем."
         }
         "Keep newest" => "Оставить новые",
         "Keep oldest" => "Оставить старые",
@@ -275,6 +275,18 @@ pub fn tr(english: &'static str) -> &'static str {
         "Imported" => "Импортировано",
         "File size" => "Размер файла",
         "Order" => "Порядок",
+        "Menu" => "Меню",
+        "Nothing found" => "Ничего не найдено",
+        "Try changing the search, filters or current view." => {
+            "Попробуйте изменить поиск, фильтры или текущий список."
+        }
+        "Clear search and filters" => "Очистить поиск и фильтры",
+        "Show all assets" => "Показать все объекты",
+        "Library navigation" => "Навигация библиотеки",
+        "Quick access" => "Быстрый доступ",
+        "Close builder" => "Закрыть конструктор",
+        "Search scope: whole library" => "Область поиска: вся библиотека",
+        "Search scope: current view" => "Область поиска: текущий список",
         "Default" => "По умолчанию",
         "Increase" => "По возрастанию",
         "Decrease" => "По убыванию",

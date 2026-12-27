@@ -740,6 +740,8 @@ impl Aerie {
         if self.preview_open {
             self.preview_open = false;
             self.slideshow_active = false;
+        } else if self.compact_navigation_open {
+            self.compact_navigation_open = false;
         } else if narrow_inspector && self.show_inspector && self.selected().is_some() {
             self.show_inspector = false;
             self.save_preferences();

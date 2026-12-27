@@ -6,6 +6,8 @@ const ICON_TAG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" h
 const ICON_RANDOM: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h3l8 8h3"/><path d="m13.5 10.5 2.5 2.5-2.5 2.5"/><path d="M2 13h3l2-2"/><path d="m13.5 2.5 2.5 2.5-2.5 2.5"/><path d="M11 7l2-2h3"/></svg>"#;
 const ICON_TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12"/><path d="M7 5V3h4v2"/><path d="M5 5l.7 10h6.6L13 5"/><path d="M8 8v4M10 8v4"/></svg>"#;
 
+const ICON_MENU: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h12M3 9h12M3 13h12"/></svg>"#;
+
 fn compact_nav_icon(selection: &SidebarSelection) -> &'static [u8] {
     match selection {
         SidebarSelection::All => ICON_GRID,
@@ -26,6 +28,36 @@ fn localized_catalog_name(name: &str) -> String {
         "Five stars" => "Пять звёзд".into(),
         "Duplicates" => "Дубликаты".into(),
         _ => name.to_string(),
+    }
+}
+
+struct TextTooltip(&'static str);
+
+impl Render for TextTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .min_w(px(72.0))
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(th(0xffffff, 0x2b2e35)))
+            .border_1()
+            .border_color(rgb(th(0xdde0e6, 0x454b55)))
+            .text_xs()
+            .whitespace_nowrap()
+            .text_color(rgb(th(0x24272e, 0xe8eaf0)))
+            .child(self.0)
+    }
+}
+
+fn compact_nav_full_label(selection: &SidebarSelection) -> &'static str {
+    match selection {
+        SidebarSelection::All => tr("All"),
+        SidebarSelection::Unfiled => tr("Unfiled"),
+        SidebarSelection::Untagged => tr("Untagged"),
+        SidebarSelection::Random => tr("Random"),
+        SidebarSelection::Trash => tr("Trash"),
+        _ => tr("Library"),
     }
 }
 
@@ -94,6 +126,8 @@ impl Aerie {
     ) -> AnyElement {
         let selected = self.selection == selection;
         let icon = compact_nav_icon(&selection);
+        let click_selection = selection.clone();
+        let tooltip_selection = selection.clone();
         v_flex()
             .id(id)
             .w_full()
@@ -120,12 +154,16 @@ impl Aerie {
                 rgb(th(0x3d4149, 0xc9ced7))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.selection = selection.clone();
+                this.selection = click_selection.clone();
                 this.selected_color = None;
                 this.preview_open = false;
                 this.save_preferences();
                 cx.notify();
             }))
+            .tooltip(move |_, cx| {
+                cx.new(|_| TextTooltip(compact_nav_full_label(&tooltip_selection)))
+                    .into()
+            })
             .child(svg().data(icon).size(px(16.0)).text_color(if selected {
                 rgb(th(0x252932, 0xf0f3f7))
             } else {
@@ -182,6 +220,25 @@ impl Aerie {
                     .justify_center()
                     .child("A"),
             )
+            .child(
+                v_flex()
+                    .id("compact-open-navigation")
+                    .w_full()
+                    .h(px(38.0))
+                    .rounded_md()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_color(rgb(th(0x565c66, 0xc8ced7)))
+                    .hover(|row| row.bg(rgb(th(0xf0f1f4, 0x2b2e35))))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.compact_navigation_open = true;
+                        cx.notify();
+                    }))
+                    .tooltip(|_, cx| cx.new(|_| TextTooltip(tr("Library navigation"))).into())
+                    .child(svg().data(ICON_MENU).size(px(16.0)))
+                    .child(div().text_size(px(9.0)).child(tr("Menu"))),
+            )
             .child(self.compact_nav_row(
                 "compact-nav-all",
                 labels.0,
@@ -221,6 +278,14 @@ impl Aerie {
     }
 
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.sidebar_impl(false, cx)
+    }
+
+    pub(crate) fn overlay_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.sidebar_impl(true, cx)
+    }
+
+    fn sidebar_impl(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
         let total = self.assets.iter().filter(|asset| !asset.trashed).count();
         let unfiled = self
             .assets
@@ -327,7 +392,7 @@ impl Aerie {
 
         v_flex()
             .w(px(240.0))
-            .h_full()
+            .when(!overlay, |this| this.h_full())
             .flex_shrink_0()
             .bg(rgb(th(0xf7f7f8, 0x202329)))
             .border_r_1()
@@ -634,7 +699,7 @@ impl Aerie {
                 vec![
                     v_flex()
                         .gap(px(2.0))
-                        .child(section_label("Quick access"))
+                        .child(section_label(tr("Quick access")))
                         .children(quick_rows.into_iter().enumerate().map(
                             |(index, (label, count, selection, cover))| {
                                 self.nav_row_dynamic(
@@ -675,7 +740,7 @@ impl Aerie {
                             .outline()
                             .xsmall()
                             .label(if self.smart_builder_open {
-                                "Close builder"
+                                tr("Close builder")
                             } else {
                                 tr("New smart folder")
                             })
@@ -1080,8 +1145,8 @@ impl Aerie {
                     .child(
                         v_flex()
                             .id("tag-list")
-                            .flex_1()
-                            .min_h(px(0.0))
+                            .when(!overlay, |this| this.flex_1().min_h(px(0.0)))
+                            .when(overlay, |this| this.h(px(160.0)))
                             .overflow_y_scroll()
                             .gap(px(2.0))
                             .children(tags.into_iter().enumerate().map(|(index, (tag, count))| {
@@ -1180,6 +1245,7 @@ impl Aerie {
                 }
                 this.selection = click_selection.clone();
                 this.selected_color = None;
+                this.compact_navigation_open = false;
                 this.save_preferences();
                 cx.notify();
             }))
@@ -2381,18 +2447,67 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if assets.is_empty() {
+            let library_empty = !self.assets.iter().any(|asset| !asset.trashed);
+            if library_empty {
+                return v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(th(0x2b2e35, 0xe8eaf0))).child(tr("Build your reference library")))
+                    .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child(tr("Import images, videos, fonts and design files. Aerie copies them into an open library you control.")))
+                    .child(
+                        Button::new("empty-import")
+                            .primary()
+                            .label(tr("Import files"))
+                            .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
+                    )
+                    .into_any_element();
+            }
             return v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(th(0x2b2e35, 0xe8eaf0))).child(tr("Build your reference library")))
-                .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child(tr("Import images, videos, fonts and design files. Aerie copies them into an open library you control.")))
                 .child(
-                    Button::new("empty-import")
-                        .primary()
-                        .label(tr("Import files"))
-                        .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(th(0x2b2e35, 0xe8eaf0)))
+                        .child(tr("Nothing found")),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(th(0x7c828e, 0xa0a7b2)))
+                        .child(tr("Try changing the search, filters or current view.")),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("empty-clear-search-filters")
+                                .outline()
+                                .label(tr("Clear search and filters"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.search_input
+                                        .update(cx, |input, cx| input.set_value("", window, cx));
+                                    this.kind_filter = KindFilter::All;
+                                    this.clear_advanced_filters(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("empty-show-all")
+                                .ghost()
+                                .label(tr("Show all assets"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.selection = SidebarSelection::All;
+                                    this.compact_navigation_open = false;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .into_any_element();
         }
@@ -3815,6 +3930,69 @@ impl Aerie {
             )
             .into_any_element()
     }
+    pub(crate) fn compact_navigation_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.compact_navigation_open {
+            return None;
+        }
+        Some(
+            div()
+                .id("compact-navigation-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .bg(rgb(0x000000).opacity(0.24))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.compact_navigation_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("compact-navigation-panel")
+                        .w(px(264.0))
+                        .h_full()
+                        .bg(rgb(th(0xf7f7f8, 0x202329)))
+                        .border_r_1()
+                        .border_color(rgb(th(0xe3e4e8, 0x343842)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            h_flex()
+                                .h(px(32.0))
+                                .px_3()
+                                .items_center()
+                                .justify_between()
+                                .border_b_1()
+                                .border_color(rgb(th(0xe3e4e8, 0x343842)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(tr("Library navigation")),
+                                )
+                                .child(
+                                    Button::new("close-compact-navigation")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Close"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.compact_navigation_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("compact-navigation-scroll")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .overflow_y_scroll()
+                                .child(self.overlay_sidebar(cx)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn inspector_drawer_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.show_inspector || self.selected().is_none() {
             return None;
