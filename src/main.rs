@@ -173,8 +173,14 @@ actions!(
         SaveCurrentVideoFrame,
         CopyPathShortcut,
         CopyFolderPathShortcut,
+        CopyNameShortcut,
+        CopyEagleLinkShortcut,
+        CopyBase64Shortcut,
+        CopyThumbnailShortcut,
         RefreshThumbnailShortcut,
         ClipboardThumbnailShortcut,
+        FileThumbnailShortcut,
+        ResetThumbnailShortcut,
         RotateImageShortcut,
         FlipImageShortcut,
         ExportSelectionShortcut,
@@ -638,6 +644,26 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-shift-c",
     },
     ShortcutSpec {
+        action: "CopyNameShortcut",
+        label: "Copy asset name",
+        default: "",
+    },
+    ShortcutSpec {
+        action: "CopyEagleLinkShortcut",
+        label: "Copy Eagle link",
+        default: "",
+    },
+    ShortcutSpec {
+        action: "CopyBase64Shortcut",
+        label: "Copy base64 data",
+        default: "",
+    },
+    ShortcutSpec {
+        action: "CopyThumbnailShortcut",
+        label: "Copy thumbnail",
+        default: "",
+    },
+    ShortcutSpec {
         action: "RefreshThumbnailShortcut",
         label: "Refresh thumbnail",
         default: "ctrl-alt-r",
@@ -646,6 +672,16 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         action: "ClipboardThumbnailShortcut",
         label: "Use clipboard thumbnail",
         default: "ctrl-shift-alt-t",
+    },
+    ShortcutSpec {
+        action: "FileThumbnailShortcut",
+        label: "Use image file thumbnail",
+        default: "ctrl-alt-t",
+    },
+    ShortcutSpec {
+        action: "ResetThumbnailShortcut",
+        label: "Reset thumbnail",
+        default: "",
     },
     ShortcutSpec {
         action: "RotateImageShortcut",
@@ -4118,6 +4154,42 @@ impl Aerie {
         self.copy_selected_folder_paths(cx);
     }
 
+    fn on_copy_name_shortcut(
+        &mut self,
+        _: &CopyNameShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_names(cx);
+    }
+
+    fn on_copy_eagle_link_shortcut(
+        &mut self,
+        _: &CopyEagleLinkShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_eagle_links(cx);
+    }
+
+    fn on_copy_base64_shortcut(
+        &mut self,
+        _: &CopyBase64Shortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_base64(cx);
+    }
+
+    fn on_copy_thumbnail_shortcut(
+        &mut self,
+        _: &CopyThumbnailShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_thumbnail(cx);
+    }
+
     fn on_refresh_thumbnail_shortcut(
         &mut self,
         _: &RefreshThumbnailShortcut,
@@ -4134,6 +4206,24 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.set_custom_thumbnail_from_clipboard(cx);
+    }
+
+    fn on_file_thumbnail_shortcut(
+        &mut self,
+        _: &FileThumbnailShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_custom_thumbnail_from_file(cx);
+    }
+
+    fn on_reset_thumbnail_shortcut(
+        &mut self,
+        _: &ResetThumbnailShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reset_selected_thumbnail(cx);
     }
 
     fn on_rotate_image_shortcut(
@@ -5485,15 +5575,12 @@ impl Aerie {
         cx.notify();
     }
 
-    fn copy_selected_image(&mut self, cx: &mut Context<Self>) {
-        let Some(asset) = self.selected().cloned() else {
-            return;
-        };
-        let path = asset
-            .thumbnail_path
-            .clone()
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| asset.managed_path.clone());
+    fn copy_image_path_to_clipboard(
+        &mut self,
+        path: &std::path::Path,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
         let extension = path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -5513,15 +5600,38 @@ impl Aerie {
                 return;
             }
         };
-        match std::fs::read(&path) {
+        match std::fs::read(path) {
             Ok(bytes) => {
                 let image = gpui::Image::from_bytes(format, bytes);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
-                self.status = format!("Copied image · {}", asset.name);
+                self.status = label.to_string();
             }
             Err(error) => self.status = format!("Copy image failed: {error:#}"),
         }
         cx.notify();
+    }
+
+    fn copy_selected_image(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        self.copy_image_path_to_clipboard(
+            &asset.managed_path.clone(),
+            &format!("Copied image · {}", asset.name),
+            cx,
+        );
+    }
+
+    fn copy_selected_thumbnail(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let Some(path) = asset.thumbnail_path.clone().filter(|path| path.is_file()) else {
+            self.status = format!("No thumbnail · {}", asset.name);
+            cx.notify();
+            return;
+        };
+        self.copy_image_path_to_clipboard(&path, &format!("Copied thumbnail · {}", asset.name), cx);
     }
 
     fn refresh_selected_thumbnail(&mut self, cx: &mut Context<Self>) {
@@ -5588,6 +5698,62 @@ impl Aerie {
             }
         }
         let _ = std::fs::remove_file(temporary);
+        cx.notify();
+    }
+
+    fn set_custom_thumbnail_from_file(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a thumbnail image".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            if let Some(library) = app.library.as_mut() {
+                                match library.set_custom_thumbnail(&asset.id, path) {
+                                    Ok(_) => {
+                                        app.status =
+                                            format!("Custom thumbnail set · {}", asset.name);
+                                        app.reload_assets(cx);
+                                    }
+                                    Err(error) => {
+                                        app.status = format!("Custom thumbnail failed: {error:#}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Thumbnail selection cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("File picker error: {error:#}"),
+                    Err(error) => app.status = format!("File picker channel closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reset_selected_thumbnail(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if let Some(library) = self.library.as_mut() {
+            let mut reset = 0;
+            for id in ids {
+                if library.reset_thumbnail(&id).is_ok() {
+                    reset += 1;
+                }
+            }
+            self.status = format!("Reset {reset} thumbnails");
+        }
+        self.reload_assets(cx);
         cx.notify();
     }
 
@@ -11564,6 +11730,12 @@ impl Aerie {
                     Rc::new(|this, _, cx| this.copy_selected_image(cx)),
                     cx,
                 ),
+                item(
+                    "context-copy-thumbnail",
+                    "· Copy thumbnail",
+                    Rc::new(|this, _, cx| this.copy_selected_thumbnail(cx)),
+                    cx,
+                ),
             ]
         });
         let tag_items = (selected_section == Some("context-section-tags")).then(|| {
@@ -11662,6 +11834,18 @@ impl Aerie {
                     "context-custom-thumbnail",
                     "· Use clipboard as thumbnail",
                     Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),
+                    cx,
+                ),
+                item(
+                    "context-file-thumbnail",
+                    "· Use image file as thumbnail",
+                    Rc::new(|this, _, cx| this.set_custom_thumbnail_from_file(cx)),
+                    cx,
+                ),
+                item(
+                    "context-reset-thumbnail",
+                    "· Reset thumbnail",
+                    Rc::new(|this, _, cx| this.reset_selected_thumbnail(cx)),
                     cx,
                 ),
                 item(
@@ -13606,8 +13790,14 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_save_current_video_frame))
             .on_action(cx.listener(Self::on_copy_path_shortcut))
             .on_action(cx.listener(Self::on_copy_folder_path_shortcut))
+            .on_action(cx.listener(Self::on_copy_name_shortcut))
+            .on_action(cx.listener(Self::on_copy_eagle_link_shortcut))
+            .on_action(cx.listener(Self::on_copy_base64_shortcut))
+            .on_action(cx.listener(Self::on_copy_thumbnail_shortcut))
             .on_action(cx.listener(Self::on_refresh_thumbnail_shortcut))
             .on_action(cx.listener(Self::on_clipboard_thumbnail_shortcut))
+            .on_action(cx.listener(Self::on_file_thumbnail_shortcut))
+            .on_action(cx.listener(Self::on_reset_thumbnail_shortcut))
             .on_action(cx.listener(Self::on_rotate_image_shortcut))
             .on_action(cx.listener(Self::on_flip_image_shortcut))
             .on_action(cx.listener(Self::on_export_selection_shortcut))
@@ -13953,6 +14143,22 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ctrl-alt-shift-c",
                 CopyFolderPathShortcut,
             ),
+            binding(cx, &overrides, "CopyNameShortcut", "", CopyNameShortcut),
+            binding(
+                cx,
+                &overrides,
+                "CopyEagleLinkShortcut",
+                "",
+                CopyEagleLinkShortcut,
+            ),
+            binding(cx, &overrides, "CopyBase64Shortcut", "", CopyBase64Shortcut),
+            binding(
+                cx,
+                &overrides,
+                "CopyThumbnailShortcut",
+                "",
+                CopyThumbnailShortcut,
+            ),
             binding(
                 cx,
                 &overrides,
@@ -13966,6 +14172,20 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ClipboardThumbnailShortcut",
                 "ctrl-shift-alt-t",
                 ClipboardThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "FileThumbnailShortcut",
+                "ctrl-alt-t",
+                FileThumbnailShortcut,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ResetThumbnailShortcut",
+                "",
+                ResetThumbnailShortcut,
             ),
             binding(
                 cx,

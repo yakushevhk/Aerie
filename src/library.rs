@@ -1721,6 +1721,23 @@ impl Library {
         Ok(asset)
     }
 
+    pub fn reset_thumbnail(&mut self, id: &str) -> Result<Asset> {
+        let custom_stem = format!("custom-{id}");
+        if let Ok(entries) = fs::read_dir(self.root.join("thumbnails")) {
+            for path in entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| stem == custom_stem)
+                })
+            {
+                let _ = fs::remove_file(path);
+            }
+        }
+        self.refresh_thumbnail(id)
+    }
+
     fn clear_image_snapshots(&mut self, asset_id: &str, direction: &str) -> Result<()> {
         let mut stmt = self.conn.prepare(
             "SELECT backup_path FROM image_edit_history WHERE asset_id=?1 AND direction=?2",
@@ -9685,6 +9702,54 @@ Geometry: {
             .count();
         assert!(reddish > 500, "reddish pixels {reddish}");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn resets_custom_thumbnails_to_generated_thumbnails() {
+        let root = std::env::temp_dir().join(format!("aerie-thumb-reset-test-{}", Uuid::new_v4()));
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-thumb-reset-src-{}", Uuid::new_v4()));
+        fs::create_dir_all(&source_root).unwrap();
+        let source = source_root.join("source.png");
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            8,
+            8,
+            image::Rgb([220, 20, 20]),
+        ))
+        .save(&source)
+        .unwrap();
+        let custom = source_root.join("custom.png");
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            8,
+            8,
+            image::Rgb([20, 20, 220]),
+        ))
+        .save(&custom)
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        let asset = &report.assets[0];
+        let customized = library.set_custom_thumbnail(&asset.id, &custom).unwrap();
+        let custom_path = customized.thumbnail_path.clone().unwrap();
+        assert!(
+            custom_path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("custom-")
+        );
+        assert!(custom_path.is_file());
+        let reset = library.reset_thumbnail(&asset.id).unwrap();
+        let reset_path = reset.thumbnail_path.unwrap();
+        assert_eq!(
+            reset_path,
+            root.join("thumbnails").join(format!("{}.jpg", asset.id))
+        );
+        assert!(reset_path.is_file());
+        assert!(!custom_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(source_root);
     }
 
     #[test]
