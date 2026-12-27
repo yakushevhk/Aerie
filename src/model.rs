@@ -460,7 +460,7 @@ impl SmartRule {
                             asset
                                 .palette_ratios
                                 .get(index)
-                                .is_none_or(|ratio| *ratio >= 2.0)
+                                .is_none_or(|ratio| *ratio >= 0.02)
                                 && parse_hex_color(color).is_some_and(|(r, g, b)| {
                                     (r - g).abs() < 8.0
                                         && (r - b).abs() < 8.0
