@@ -1329,6 +1329,7 @@ struct Aerie {
     editing_smart_folder: Option<String>,
     url_import_open: bool,
     library_actions_open: bool,
+    pending_restore: Option<PathBuf>,
     status: String,
     search_input: Entity<InputState>,
     color_filter_input: Entity<InputState>,
@@ -2135,6 +2136,7 @@ impl Aerie {
             editing_smart_folder: None,
             url_import_open: false,
             library_actions_open: false,
+            pending_restore: None,
             status,
             search_input,
             color_filter_input,
@@ -7269,6 +7271,70 @@ impl Aerie {
         .detach();
     }
 
+    fn restore_library(&mut self, cx: &mut Context<Self>) {
+        if let Some(backup) = self.pending_restore.take() {
+            let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+                self.status = "Library is not available".into();
+                cx.notify();
+                return;
+            };
+            self.library = None;
+            self.status = format!(
+                "Restoring backup {} · current library will be replaced",
+                backup.display()
+            );
+            cx.notify();
+            let task = cx.background_spawn(async move { Library::restore_backup(&backup, &root) });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |app, cx| {
+                    app.status = match result {
+                        Ok(()) => "Library restored from verified backup".into(),
+                        Err(error) => format!("Restore failed: {error:#}"),
+                    };
+                    app.reload_assets(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        if self.library.is_none() {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose a verified Aerie backup".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first().cloned() {
+                            app.pending_restore = Some(path.clone());
+                            app.status = format!(
+                                "Destructive restore armed · click Confirm restore to replace this library with {}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Restore cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Restore picker error: {error:#}"),
+                    Err(error) => app.status = format!("Restore picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn export_selected(&mut self, cx: &mut Context<Self>) {
         let assets: Vec<Asset> = self
             .selected_ids()
@@ -8512,6 +8578,19 @@ impl Aerie {
                                     .label("Backup library…")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.backup_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("restore-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.pending_restore.is_some() {
+                                        "Confirm destructive restore"
+                                    } else {
+                                        "Restore backup…"
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.restore_library(cx)),
                                     ),
                             )
                             .child(

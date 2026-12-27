@@ -113,6 +113,35 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     write_result
 }
 
+fn atomic_copy_file(source: &Path, target: &Path) -> Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("atomic copy path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temporary = parent.join(format!(
+        ".aerie-tmp-{}-{}-{}",
+        std::process::id(),
+        file_name,
+        Uuid::new_v4().simple()
+    ));
+    let copy_result = (|| -> Result<()> {
+        let mut input = fs::File::open(source)?;
+        let mut output = fs::File::create(&temporary)?;
+        std::io::copy(&mut input, &mut output)?;
+        output.sync_data()?;
+        fs::rename(&temporary, target)?;
+        Ok(())
+    })();
+    if copy_result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    copy_result
+}
+
 struct ImportArtifactGuard {
     root: PathBuf,
     id: String,
@@ -566,11 +595,127 @@ fn copy_backup_files(source: &Path, target: &Path) -> Result<()> {
         if file_type.is_dir() {
             copy_backup_files(&source_path, &target_path)?;
         } else if file_type.is_file() {
-            let bytes = fs::read(&source_path)?;
-            atomic_write_file(&target_path, &bytes)?;
+            atomic_copy_file(&source_path, &target_path)?;
         }
     }
     Ok(())
+}
+
+fn copy_restore_files(source: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(
+            name.to_str(),
+            Some("library.db-wal" | "library.db-shm" | "cache" | "incoming")
+        ) {
+            continue;
+        }
+        let source_path = entry.path();
+        let target_path = target.join(&name);
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            bail!("library restore refuses symlink {}", source_path.display());
+        }
+        if file_type.is_dir() {
+            copy_restore_files(&source_path, &target_path)?;
+        } else if file_type.is_file() {
+            atomic_copy_file(&source_path, &target_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn integrity_check_database(path: &Path) -> Result<()> {
+    let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        bail!("database integrity check failed: {integrity}");
+    }
+    Ok(())
+}
+
+fn write_restore_marker(path: &Path, value: &Value) -> Result<()> {
+    atomic_write_file(path, serde_json::to_vec_pretty(value)?.as_slice())
+}
+
+fn restore_marker_cleanup(path: &Path) {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(".aerie-restore-") && name.ends_with(".json"))
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn reconcile_interrupted_restore(root: &Path) {
+    let Some(parent) = root.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for marker in entries
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".aerie-restore-") && name.ends_with(".json"))
+        })
+    {
+        let Ok(value) = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .ok_or_else(|| anyhow::anyhow!("invalid marker"))
+        else {
+            restore_marker_cleanup(&marker);
+            continue;
+        };
+        if value.get("target").and_then(Value::as_str) != Some(root.to_string_lossy().as_ref()) {
+            continue;
+        }
+        let staging = PathBuf::from(
+            value
+                .get("staging")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
+        let rollback = PathBuf::from(
+            value
+                .get("rollback")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
+        match value.get("state").and_then(Value::as_str) {
+            Some("staged") => {
+                let _ = fs::remove_dir_all(staging);
+            }
+            Some("current-moved") => {
+                if root.exists() {
+                    let _ = fs::remove_dir_all(staging);
+                    let _ = fs::remove_dir_all(rollback);
+                } else if staging.exists() {
+                    if fs::rename(&staging, root).is_ok() {
+                        let _ = fs::remove_dir_all(rollback);
+                    }
+                } else if rollback.exists() {
+                    let _ = fs::rename(&rollback, root);
+                }
+            }
+            Some("restored") => {
+                let _ = fs::remove_dir_all(staging);
+                let _ = fs::remove_dir_all(rollback);
+            }
+            _ => {}
+        }
+        restore_marker_cleanup(&marker);
+    }
 }
 
 pub struct Library {
@@ -691,6 +836,7 @@ impl Library {
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
+        reconcile_interrupted_restore(&root);
         cleanup_interrupted_staging(&root);
         fs::create_dir_all(root.join("objects"))?;
         fs::create_dir_all(root.join("thumbnails"))?;
@@ -902,6 +1048,60 @@ impl Library {
         }
         reconcile_interrupted_imports(&conn, &root)?;
         Ok(Self { root, conn })
+    }
+
+    pub fn restore_backup(backup: &Path, target: &Path) -> Result<()> {
+        let manifest_path = backup.join("backup-manifest.json");
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(&manifest_path)
+                .context("backup manifest is missing; refusing unverified restore")?,
+        )?;
+        if manifest.get("format").and_then(Value::as_str) != Some("aerielib-backup-v1") {
+            bail!("unsupported backup format");
+        }
+        integrity_check_database(&backup.join("library.db"))?;
+        let parent = target
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("restore target has no parent"))?;
+        fs::create_dir_all(parent)?;
+        let id = Uuid::new_v4().simple().to_string();
+        let staging = parent.join(format!(".aerie-restore-staging-{id}"));
+        let rollback = parent.join(format!(".aerie-restore-rollback-{id}"));
+        let marker = parent.join(format!(".aerie-restore-{id}.json"));
+        let marker_state = |state: &str| {
+            write_restore_marker(
+                &marker,
+                &json!({
+                    "state": state,
+                    "target": target.to_string_lossy(),
+                    "staging": staging.to_string_lossy(),
+                    "rollback": rollback.to_string_lossy(),
+                    "updatedAt": Utc::now().to_rfc3339(),
+                }),
+            )
+        };
+        let result = (|| -> Result<()> {
+            copy_restore_files(backup, &staging)?;
+            integrity_check_database(&staging.join("library.db"))?;
+            marker_state("staged")?;
+            if target.exists() {
+                fs::rename(target, &rollback)?;
+            }
+            marker_state("current-moved")?;
+            fs::rename(&staging, target)?;
+            marker_state("restored")?;
+            let _ = fs::remove_dir_all(&rollback);
+            let _ = fs::remove_file(&marker);
+            Ok(())
+        })();
+        if result.is_err() {
+            if !target.exists() && rollback.exists() {
+                let _ = fs::rename(&rollback, target);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            let _ = fs::remove_file(&marker);
+        }
+        result
     }
 
     pub fn backup_to(&self, target: &Path) -> Result<()> {
@@ -9068,6 +9268,65 @@ mod tests {
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
         let _ = fs::remove_dir_all(backup);
+    }
+
+    #[test]
+    fn restores_verified_backup_after_explicit_replace() {
+        let root = std::env::temp_dir().join(format!("aerie-restore-root-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-restore-seed-{}", Uuid::new_v4()));
+        let backup = std::env::temp_dir().join(format!("aerie-restore-backup-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let first = seed_dir.join("first.png");
+        let second = seed_dir.join("second.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([20, 200, 80]))
+            .save(&first)
+            .unwrap();
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([200, 20, 80]))
+            .save(&second)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        library.import_paths(&[first]).unwrap();
+        library.backup_to(&backup).unwrap();
+        library.import_paths(&[second]).unwrap();
+        assert_eq!(library.assets().unwrap().len(), 2);
+        drop(library);
+        Library::restore_backup(&backup, &root).unwrap();
+        let restored = Library::open(root.clone()).unwrap();
+        assert_eq!(restored.assets().unwrap().len(), 1);
+        drop(restored);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+        let _ = fs::remove_dir_all(backup);
+    }
+
+    #[test]
+    fn reconciles_interrupted_restore_staging() {
+        let parent = std::env::temp_dir().join(format!("aerie-restore-parent-{}", Uuid::new_v4()));
+        let root = parent.join("target.aerielib");
+        let staging = parent.join("staging-copy");
+        let rollback = parent.join("rollback-copy");
+        let marker = parent.join(".aerie-restore-test.json");
+        fs::create_dir_all(&staging).unwrap();
+        fs::create_dir_all(&rollback).unwrap();
+        crate::library::atomic_write_file(
+            &marker,
+            serde_json::to_vec(&json!({
+                "state": "current-moved",
+                "target": root.to_string_lossy(),
+                "staging": staging.to_string_lossy(),
+                "rollback": rollback.to_string_lossy(),
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let library = Library::open(root.clone()).unwrap();
+        assert!(root.exists());
+        assert!(!staging.exists());
+        assert!(!rollback.exists());
+        assert!(!marker.exists());
+        drop(library);
+        let _ = fs::remove_dir_all(parent);
     }
 
     #[test]
