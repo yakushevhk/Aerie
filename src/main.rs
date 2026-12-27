@@ -1069,7 +1069,6 @@ impl Aerie {
         });
         let folder_id = entry.id.clone();
         let mut ordered = self.active_assets();
-        let ordering_before = ordered.clone();
         let mut moving = Vec::new();
         let mut source_positions = Vec::new();
         for id in &dragged_ids {
@@ -1187,6 +1186,7 @@ impl Aerie {
         if entry.order_by.as_deref() != Some("MANUAL") {
             entry.order_by = Some("MANUAL".into());
         }
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         let Some(library) = self.library.as_mut() else {
             return;
         };
@@ -1218,7 +1218,6 @@ impl Aerie {
         };
         match result {
             Ok(()) => {
-                self.push_metadata_history(ordering_before);
                 self.status = format!("Manual order updated · {} assets", moving.len());
                 self.reload_assets(cx);
             }
@@ -2073,6 +2072,7 @@ impl Aerie {
                 let encoded = base64::engine::general_purpose::STANDARD.encode(password.as_bytes());
                 let mut entry = entry;
                 entry.password = Some(encoded);
+                self.push_catalog_history(&["folder_entries", "quick_access"]);
                 if let Some(library) = self.library.as_mut() {
                     match library.save_folder_entry(&entry) {
                         Ok(_) => {
@@ -2146,6 +2146,7 @@ impl Aerie {
         let mut entry = entry;
         entry.password =
             Some(base64::engine::general_purpose::STANDARD.encode(new_password.as_bytes()));
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.save_folder_entry(&entry) {
                 Ok(_) => {
@@ -2192,6 +2193,7 @@ impl Aerie {
         let mut entry = entry;
         entry.password = None;
         entry.password_tips = None;
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.save_folder_entry(&entry) {
                 Ok(_) => {
@@ -5182,6 +5184,7 @@ impl Aerie {
             return;
         }
         if let Some((folder_name, tag_text)) = name.split_once("::") {
+            self.push_catalog_history(&["folder_entries", "quick_access"]);
             if let Some(library) = self.library.as_mut() {
                 let folder_name = folder_name.trim().trim_matches('/').to_string();
                 let mut entry = library
@@ -5226,6 +5229,7 @@ impl Aerie {
             return;
         }
         if let Some((old_name, new_name)) = name.split_once("->") {
+            self.push_catalog_history(&["folder_entries", "quick_access"]);
             if let Some(library) = self.library.as_mut() {
                 match library.rename_folder(old_name.trim(), new_name.trim()) {
                     Ok(()) => {
@@ -5240,6 +5244,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.create_folder(&name, None) {
                 Ok(entry) => {
@@ -5459,6 +5464,7 @@ impl Aerie {
             return;
         }
         if let Some((old_name, new_name)) = name.split_once("->") {
+            self.push_catalog_history(&["tag_entries", "tag_groups"]);
             if let Some(library) = self.library.as_mut() {
                 match library.rename_tag(old_name.trim(), new_name.trim()) {
                     Ok(()) => {
@@ -5473,6 +5479,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.upsert_tag(&name, false) {
                 Ok(entry) => {
