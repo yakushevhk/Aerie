@@ -28,18 +28,12 @@ jobs:
             libxcb-xinerama0-dev libxi-dev libxcursor-dev libxrandr-dev \
             libxinerama-dev libxrender-dev libxext-dev libxfixes-dev \
             ffmpeg imagemagick poppler-utils nodejs \
-            libasound2-dev libssl-dev libdbus-1-dev
+            libasound2-dev libssl-dev libdbus-1-dev libreoffice-writer
 
-      - name: Cache Cargo artifacts
-        uses: actions/cache@v4
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          cache-all-crates: true
 
       - name: Format
         run: cargo fmt --all -- --check

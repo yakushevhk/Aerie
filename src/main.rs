@@ -1,7 +1,9 @@
+mod i18n;
 mod settings;
 mod shortcuts;
 mod theme;
 
+use i18n::{interface_language, language_from_name, set_interface_language, system_language, tr};
 use settings::Preferences;
 use shortcuts::{SHORTCUT_SPECS, ShortcutSpec};
 use theme::{
@@ -1215,6 +1217,12 @@ impl Aerie {
             );
             let _ = reclaimed;
         }
+        let initial_language = preferences
+            .language
+            .as_deref()
+            .and_then(language_from_name)
+            .unwrap_or_else(system_language);
+        set_interface_language(initial_language);
         let initial_theme = preferences_interface_theme(&preferences);
         set_interface_theme(initial_theme);
         apply_component_theme(initial_theme.is_dark(), cx);
@@ -3325,6 +3333,7 @@ impl Aerie {
                 preview_grayscale: Some(self.preview_grayscale),
                 local_api_enabled: Some(self.local_api_enabled),
                 cache_budget_mb: Some(self.cache_budget_mb),
+                language: Some(interface_language().name().to_string()),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -8050,38 +8059,44 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap(px(2.0))
-                    .child(section_label("Library"))
-                    .child(self.nav_row("nav-all", "All", total, SidebarSelection::All, cx))
+                    .child(section_label(tr("Library")))
+                    .child(self.nav_row("nav-all", tr("All"), total, SidebarSelection::All, cx))
                     .child(self.nav_row(
                         "nav-unfiled",
-                        "Unfiled",
+                        tr("Unfiled"),
                         unfiled,
                         SidebarSelection::Unfiled,
                         cx,
                     ))
                     .child(self.nav_row(
                         "nav-untagged",
-                        "Untagged",
+                        tr("Untagged"),
                         untagged,
                         SidebarSelection::Untagged,
                         cx,
                     ))
                     .child(self.nav_row(
                         "nav-random",
-                        "Random",
+                        tr("Random"),
                         total,
                         SidebarSelection::Random,
                         cx,
                     ))
-                    .child(self.nav_row("nav-trash", "Trash", trash, SidebarSelection::Trash, cx))
+                    .child(self.nav_row(
+                        "nav-trash",
+                        tr("Trash"),
+                        trash,
+                        SidebarSelection::Trash,
+                        cx,
+                    ))
                     .child(
                         Button::new("toggle-library-actions")
                             .ghost()
                             .xsmall()
                             .label(if self.library_actions_open {
-                                "Library tools ▾"
+                                format!("{} ▾", tr("Library tools"))
                             } else {
-                                "Library tools ▸"
+                                format!("{} ▸", tr("Library tools"))
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.library_actions_open = !this.library_actions_open;
@@ -8094,7 +8109,7 @@ impl Aerie {
                                 Button::new("switch-library")
                                     .ghost()
                                     .xsmall()
-                                    .label("Open library…")
+                                    .label(tr("Open library…"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.switch_library(cx)),
                                     ),
@@ -8103,7 +8118,7 @@ impl Aerie {
                                 Button::new("backup-library")
                                     .ghost()
                                     .xsmall()
-                                    .label("Backup library…")
+                                    .label(tr("Backup library…"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.backup_library(cx)),
                                     ),
@@ -8113,9 +8128,9 @@ impl Aerie {
                                     .ghost()
                                     .xsmall()
                                     .label(if self.pending_restore.is_some() {
-                                        "Confirm destructive restore"
+                                        tr("Confirm destructive restore")
                                     } else {
-                                        "Restore backup…"
+                                        tr("Restore backup…")
                                     })
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.restore_library(cx)),
@@ -8125,7 +8140,7 @@ impl Aerie {
                                 Button::new("set-library-icon")
                                     .ghost()
                                     .xsmall()
-                                    .label("Set library icon…")
+                                    .label(tr("Set library icon…"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.set_library_icon(cx)),
                                     ),
@@ -8134,7 +8149,7 @@ impl Aerie {
                                 Button::new("open-auto-import")
                                     .ghost()
                                     .xsmall()
-                                    .label("Auto-import folder…")
+                                    .label(tr("Auto-import folder…"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(library) = this.library.as_ref() {
                                             let directory = auto_import_dir(&library.root);
@@ -8152,7 +8167,7 @@ impl Aerie {
                                 Button::new("edit-shortcuts")
                                     .ghost()
                                     .xsmall()
-                                    .label("Keyboard shortcuts…")
+                                    .label(tr("Keyboard shortcuts…"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_shortcut_editor(window, cx)
                                     })),
@@ -8162,9 +8177,9 @@ impl Aerie {
                                     .ghost()
                                     .xsmall()
                                     .label(if self.local_api_enabled {
-                                        "Local API: On"
+                                        tr("Local API: On")
                                     } else {
-                                        "Local API: Off"
+                                        tr("Local API: Off")
                                     })
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
@@ -8174,21 +8189,40 @@ impl Aerie {
                                 Button::new("cycle-cache-budget")
                                     .ghost()
                                     .xsmall()
-                                    .label(format!("Cache budget: {} MiB", self.cache_budget_mb))
+                                    .label(format!(
+                                        "{}: {} MiB",
+                                        tr("Cache budget"),
+                                        self.cache_budget_mb
+                                    ))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.cycle_cache_budget(cx)),
                                     ),
+                            )
+                            .child(
+                                Button::new("cycle-interface-language")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(format!(
+                                        "{}: {}",
+                                        tr("Language"),
+                                        interface_language().name()
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        set_interface_language(interface_language().next());
+                                        this.save_preferences();
+                                        cx.notify();
+                                    })),
                             )
                             .child(
                                 Button::new("enable-ai-model-download")
                                     .ghost()
                                     .xsmall()
                                     .label(if aerie::neural::neural_cache_ready() {
-                                        "AI model: Cached"
+                                        tr("AI model: Cached")
                                     } else if aerie::neural::neural_download_consent() {
-                                        "AI model: Download enabled"
+                                        tr("AI model: Download enabled")
                                     } else {
-                                        "Enable AI model download…"
+                                        tr("Enable AI model download…")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.enable_ai_model_download(cx)
@@ -8198,7 +8232,7 @@ impl Aerie {
                                 Button::new("copy-api-pairing-code")
                                     .ghost()
                                     .xsmall()
-                                    .label("Copy API pairing code")
+                                    .label(tr("Copy API pairing code"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| {
                                             this.copy_api_pairing_code(cx)
@@ -8209,7 +8243,7 @@ impl Aerie {
                                 Button::new("open-plugins")
                                     .ghost()
                                     .xsmall()
-                                    .label("Plugins…")
+                                    .label(tr("Plugins…"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(port) = this.api_port {
                                             cx.open_url(&format!(
@@ -8270,7 +8304,7 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap(px(2.0))
-                    .child(section_label("Smart folders"))
+                    .child(section_label(tr("Smart folders")))
                     .children(smart_rows.into_iter().enumerate().map(
                         |(index, (id, name, count))| {
                             self.nav_row_dynamic(
@@ -8292,7 +8326,7 @@ impl Aerie {
                             .label(if self.smart_builder_open {
                                 "Close builder"
                             } else {
-                                "New smart folder"
+                                tr("New smart folder")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.smart_builder_open = !this.smart_builder_open;
@@ -8391,7 +8425,7 @@ impl Aerie {
                     .flex_1()
                     .min_h(px(0.0))
                     .gap(px(6.0))
-                    .child(section_label("Folders"))
+                    .child(section_label(tr("Folders")))
                     .child(
                         h_flex()
                             .gap_1()
@@ -8400,7 +8434,7 @@ impl Aerie {
                                 Button::new("create-folder-entry")
                                     .outline()
                                     .xsmall()
-                                    .label("Add")
+                                    .label(tr("Add"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.create_folder_entry(window, cx)
                                     })),
@@ -8495,7 +8529,7 @@ impl Aerie {
                                 },
                             )),
                     )
-                    .child(section_label("Tags"))
+                    .child(section_label(tr("Tags")))
                     .child(
                         h_flex()
                             .gap_1()
@@ -8504,7 +8538,7 @@ impl Aerie {
                                 Button::new("create-tag-entry")
                                     .outline()
                                     .xsmall()
-                                    .label("Add")
+                                    .label(tr("Add"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.create_tag_entry(window, cx)
                                     })),
@@ -8818,7 +8852,7 @@ impl Aerie {
         }
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let sort_label = match self.sort_mode {
             SortMode::Newest => "Newest",
             SortMode::Oldest => "Oldest",
@@ -8837,6 +8871,17 @@ impl Aerie {
             .selected_color
             .clone()
             .unwrap_or_else(|| "Color".into());
+        let russian = interface_language().name() == "RU";
+        let import_files_label = if compact {
+            if russian { "+Файлы" } else { "+Files" }
+        } else {
+            tr("Import files")
+        };
+        let import_folder_label = if compact {
+            if russian { "+Папка" } else { "+Folder" }
+        } else {
+            tr("Import folder")
+        };
         let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
         for camera in self
             .assets
@@ -8896,7 +8941,13 @@ impl Aerie {
                         Button::new("toggle-search-scope")
                             .outline()
                             .small()
-                            .label(if self.search_all { "All" } else { "Current" })
+                            .label(if self.search_all {
+                                "All"
+                            } else if compact {
+                                "Cur"
+                            } else {
+                                "Current"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.search_all = !this.search_all;
                                 this.save_preferences();
@@ -8912,7 +8963,7 @@ impl Aerie {
                         Button::new("toggle-url-import")
                             .outline()
                             .small()
-                            .label("URL")
+                            .label(tr("URL"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.url_import_open = !this.url_import_open;
                                 cx.notify();
@@ -8922,14 +8973,14 @@ impl Aerie {
                         Button::new("import-files")
                             .primary()
                             .small()
-                            .label("Import files")
+                            .label(import_files_label)
                             .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
                     )
                     .child(
                         Button::new("import-folder")
                             .secondary()
                             .small()
-                            .label("Import folder")
+                            .label(import_folder_label)
                             .on_click(cx.listener(|this, _, _, cx| this.import_with(true, cx))),
                     )
                     .children(if let Some(control) = &self.import_control {
@@ -8939,7 +8990,7 @@ impl Aerie {
                                 .danger()
                                 .small()
                                 .label(if total == 0 {
-                                    "Cancel import".to_string()
+                                    tr("Cancel import").to_string()
                                 } else {
                                     format!("Cancel · {completed}/{total}")
                                 })
@@ -8970,7 +9021,11 @@ impl Aerie {
                         Button::new("cycle-sort")
                             .outline()
                             .small()
-                            .label(format!("Sort · {sort_label}"))
+                            .label(if compact {
+                                sort_label.to_string()
+                            } else {
+                                format!("{} · {sort_label}", tr("Sort"))
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.sort_mode = match this.sort_mode {
                                     SortMode::Newest => SortMode::Oldest,
@@ -9017,7 +9072,11 @@ impl Aerie {
                         Button::new("cycle-layout")
                             .outline()
                             .small()
-                            .label(format!("Layout · {}", self.layout_mode.label()))
+                            .label(if compact {
+                                self.layout_mode.label().to_string()
+                            } else {
+                                format!("{} · {}", tr("Layout"), self.layout_mode.label())
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.layout_mode = this.layout_mode.next();
                                 this.save_preferences();
@@ -9394,7 +9453,7 @@ impl Aerie {
                             Button::new("clear-advanced-filters")
                                 .ghost()
                                 .xsmall()
-                                .label("Clear filters")
+                                .label(tr("Clear filters"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.shape_filter = ShapeFilter::Any;
                                     this.shape_filter_exclude = false;
@@ -9656,7 +9715,7 @@ impl Aerie {
                 .child(
                     Button::new("empty-import")
                         .primary()
-                        .label("Import files")
+                        .label(tr("Import files"))
                         .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
                 )
                 .into_any_element();
@@ -9993,9 +10052,9 @@ impl Aerie {
                         .text_sm()
                         .text_color(rgb(th(0x878c96, 0xa3a9b4)))
                         .text_center()
-                        .child(
+                        .child(tr(
                             "Select an asset to inspect metadata, tags, folders, notes and rating.",
-                        ),
+                        )),
                 )
                 .into_any_element();
         };
@@ -10136,7 +10195,7 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(section_label("Tags"))
+                    .child(section_label(tr("Tags")))
                     .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
                     .child(Input::new(&self.tag_input).small())
                     .child(
@@ -10172,7 +10231,7 @@ impl Aerie {
                                 Button::new("add-tag")
                                     .secondary()
                                     .xsmall()
-                                    .label("Add")
+                                    .label(tr("Add"))
                                     .on_click(cx.listener(|this, _, _, cx| this.add_tag(cx))),
                             )
                             .child(
@@ -10201,7 +10260,7 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(section_label("Folders"))
+                    .child(section_label(tr("Folders")))
                     .child(self.editable_badges(
                         asset.folders.clone(),
                         false,
@@ -10240,7 +10299,7 @@ impl Aerie {
                                 Button::new("add-folder")
                                     .secondary()
                                     .xsmall()
-                                    .label("Add")
+                                    .label(tr("Add"))
                                     .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
                             )
                             .child(
@@ -11857,7 +11916,7 @@ impl Aerie {
                         )
                         .child(section(
                             "context-section-tags",
-                            "Tags",
+                            tr("Tags"),
                             selected_section == Some("context-section-tags"),
                             cx,
                         ))
@@ -11867,7 +11926,7 @@ impl Aerie {
                         )
                         .child(section(
                             "context-section-folders",
-                            "Folders",
+                            tr("Folders"),
                             selected_section == Some("context-section-folders"),
                             cx,
                         ))
@@ -13700,7 +13759,9 @@ impl Render for Aerie {
         let assets = self.active_assets();
         let count = assets.len();
         let sidebar = self.sidebar(cx);
-        let toolbar = self.toolbar(cx);
+        let viewport_width = f32::from(window.viewport_size().width);
+        let compact_chrome = viewport_width < 1360.0;
+        let toolbar = self.toolbar(compact_chrome, cx);
         let grid = self.grid(&assets, window, cx);
         let duplicate_bar = self.duplicate_resolution_bar(cx);
         let inspector = self.inspector(cx);
@@ -13840,7 +13901,7 @@ impl Render for Aerie {
                                         .children(duplicate_bar)
                                         .child(div().flex_1().min_h(px(0.0)).child(grid)),
                                 )
-                                .children(if self.show_inspector {
+                                .children(if self.show_inspector && !compact_chrome {
                                     vec![inspector]
                                 } else {
                                     Vec::new()
