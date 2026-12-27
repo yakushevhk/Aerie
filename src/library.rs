@@ -3680,6 +3680,250 @@ fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
     Ok(ShadedModel { vertices, faces })
 }
 
+type GltfMatrix = [[f32; 4]; 4];
+
+fn gltf_identity_matrix() -> GltfMatrix {
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+fn gltf_matrix_multiply(left: GltfMatrix, right: GltfMatrix) -> GltfMatrix {
+    let mut output = [[0.0; 4]; 4];
+    for row in 0..4 {
+        for column in 0..4 {
+            output[row][column] = (0..4)
+                .map(|index| left[row][index] * right[index][column])
+                .sum();
+        }
+    }
+    output
+}
+
+fn gltf_node_matrix(node: &Value) -> GltfMatrix {
+    if let Some(values) = node.get("matrix").and_then(Value::as_array) {
+        if values.len() == 16 {
+            let mut output = [[0.0; 4]; 4];
+            for column in 0..4 {
+                for row in 0..4 {
+                    output[row][column] = values[column * 4 + row].as_f64().unwrap_or(0.0) as f32;
+                }
+            }
+            return output;
+        }
+    }
+    let translation = node
+        .get("translation")
+        .and_then(Value::as_array)
+        .map(|values| {
+            [
+                values.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                values.get(1).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                values.get(2).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            ]
+        })
+        .unwrap_or([0.0, 0.0, 0.0]);
+    let rotation = node
+        .get("rotation")
+        .and_then(Value::as_array)
+        .map(|values| {
+            [
+                values.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                values.get(1).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                values.get(2).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                values.get(3).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+            ]
+        })
+        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let scale = node
+        .get("scale")
+        .and_then(Value::as_array)
+        .map(|values| {
+            [
+                values.first().and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                values.get(1).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                values.get(2).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+            ]
+        })
+        .unwrap_or([1.0, 1.0, 1.0]);
+    let [x, y, z, w] = rotation;
+    let length = (x * x + y * y + z * z + w * w).sqrt().max(f32::EPSILON);
+    let (x, y, z, w) = (x / length, y / length, z / length, w / length);
+    let rotation_matrix = [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - z * w),
+            2.0 * (x * z + y * w),
+        ],
+        [
+            2.0 * (x * y + z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - x * w),
+        ],
+        [
+            2.0 * (x * z - y * w),
+            2.0 * (y * z + x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ];
+    [
+        [
+            rotation_matrix[0][0] * scale[0],
+            rotation_matrix[0][1] * scale[1],
+            rotation_matrix[0][2] * scale[2],
+            translation[0],
+        ],
+        [
+            rotation_matrix[1][0] * scale[0],
+            rotation_matrix[1][1] * scale[1],
+            rotation_matrix[1][2] * scale[2],
+            translation[1],
+        ],
+        [
+            rotation_matrix[2][0] * scale[0],
+            rotation_matrix[2][1] * scale[1],
+            rotation_matrix[2][2] * scale[2],
+            translation[2],
+        ],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+fn gltf_transform_point(matrix: GltfMatrix, point: [f32; 3]) -> [f32; 3] {
+    [
+        matrix[0][0] * point[0] + matrix[0][1] * point[1] + matrix[0][2] * point[2] + matrix[0][3],
+        matrix[1][0] * point[0] + matrix[1][1] * point[1] + matrix[1][2] * point[2] + matrix[1][3],
+        matrix[2][0] * point[0] + matrix[2][1] * point[1] + matrix[2][2] * point[2] + matrix[2][3],
+    ]
+}
+
+fn glb_primitive_color(json: &Value, primitive: &Value) -> [u8; 3] {
+    primitive
+        .get("material")
+        .and_then(Value::as_u64)
+        .and_then(|material_index| {
+            json.get("materials")?
+                .as_array()?
+                .get(material_index as usize)
+        })
+        .and_then(|material| material.get("pbrMetallicRoughness"))
+        .and_then(|pbr| pbr.get("baseColorFactor"))
+        .and_then(Value::as_array)
+        .and_then(|factor| {
+            Some([
+                (factor.first()?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+                (factor.get(1)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+                (factor.get(2)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+            ])
+        })
+        .unwrap_or([126, 150, 184])
+}
+
+fn append_glb_mesh(
+    json: &Value,
+    bin: &[u8],
+    mesh: &Value,
+    transform: GltfMatrix,
+    vertices: &mut Vec<[f32; 3]>,
+    faces: &mut Vec<([usize; 3], [u8; 3])>,
+) -> Result<()> {
+    let Some(primitives) = mesh.get("primitives").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for primitive in primitives {
+        if primitive.get("mode").and_then(Value::as_u64).unwrap_or(4) != 4 {
+            continue;
+        }
+        let Some(position_index) = primitive
+            .get("attributes")
+            .and_then(|attributes| attributes.get("POSITION"))
+            .and_then(Value::as_u64)
+        else {
+            continue;
+        };
+        let positions = glb_vec3_accessor(&json, bin, position_index as usize)?;
+        let base = vertices.len();
+        vertices.extend(
+            positions
+                .iter()
+                .map(|position| gltf_transform_point(transform, *position)),
+        );
+        let color = glb_primitive_color(json, primitive);
+        if let Some(indices_index) = primitive.get("indices").and_then(Value::as_u64) {
+            let indices = glb_index_accessor(&json, bin, indices_index as usize)?;
+            for triangle in indices.chunks(3) {
+                if faces.len() >= 30_000 {
+                    break;
+                }
+                if triangle.len() == 3 && triangle.iter().all(|index| *index < positions.len()) {
+                    faces.push((
+                        [base + triangle[0], base + triangle[1], base + triangle[2]],
+                        color,
+                    ));
+                }
+            }
+        } else {
+            for (chunk_index, triangle) in positions.chunks(3).enumerate() {
+                if faces.len() >= 30_000 {
+                    break;
+                }
+                if triangle.len() == 3 {
+                    let index = chunk_index * 3;
+                    faces.push(([base + index, base + index + 1, base + index + 2], color));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn append_glb_node(
+    json: &Value,
+    bin: &[u8],
+    node_index: usize,
+    parent_transform: GltfMatrix,
+    depth: usize,
+    vertices: &mut Vec<[f32; 3]>,
+    faces: &mut Vec<([usize; 3], [u8; 3])>,
+) -> Result<()> {
+    if depth > 64 {
+        return Ok(());
+    }
+    let Some(nodes) = json.get("nodes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let Some(node) = nodes.get(node_index) else {
+        return Ok(());
+    };
+    let transform = gltf_matrix_multiply(parent_transform, gltf_node_matrix(node));
+    if let Some(mesh_index) = node.get("mesh").and_then(Value::as_u64) {
+        if let Some(mesh) = json
+            .get("meshes")
+            .and_then(Value::as_array)
+            .and_then(|meshes| meshes.get(mesh_index as usize))
+        {
+            append_glb_mesh(json, bin, mesh, transform, vertices, faces)?;
+        }
+    }
+    if let Some(children) = node.get("children").and_then(Value::as_array) {
+        for child in children.iter().filter_map(Value::as_u64) {
+            append_glb_node(
+                json,
+                bin,
+                child as usize,
+                transform,
+                depth + 1,
+                vertices,
+                faces,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn parse_glb_shaded(source: &Path) -> Result<ShadedModel> {
     let bytes = fs::read(source)?;
     if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
@@ -3709,68 +3953,37 @@ fn parse_glb_shaded(source: &Path) -> Result<ShadedModel> {
     let Some(meshes) = json.get("meshes").and_then(Value::as_array) else {
         bail!("GLB has no meshes");
     };
-    for mesh in meshes {
-        let Some(primitives) = mesh.get("primitives").and_then(Value::as_array) else {
-            continue;
-        };
-        for primitive in primitives {
-            if primitive.get("mode").and_then(Value::as_u64).unwrap_or(4) != 4 {
-                continue;
-            }
-            let Some(position_index) = primitive
-                .get("attributes")
-                .and_then(|attributes| attributes.get("POSITION"))
-                .and_then(Value::as_u64)
-            else {
-                continue;
-            };
-            let positions = glb_vec3_accessor(&json, bin, position_index as usize)?;
-            let base = vertices.len();
-            vertices.extend(positions.iter().copied());
-            let color = primitive
-                .get("material")
-                .and_then(Value::as_u64)
-                .and_then(|material_index| {
-                    json.get("materials")?
-                        .as_array()?
-                        .get(material_index as usize)
-                })
-                .and_then(|material| material.get("pbrMetallicRoughness"))
-                .and_then(|pbr| pbr.get("baseColorFactor"))
-                .and_then(Value::as_array)
-                .and_then(|factor| {
-                    Some([
-                        (factor.first()?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
-                        (factor.get(1)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
-                        (factor.get(2)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
-                    ])
-                })
-                .unwrap_or([126, 150, 184]);
-            if let Some(indices_index) = primitive.get("indices").and_then(Value::as_u64) {
-                let indices = glb_index_accessor(&json, bin, indices_index as usize)?;
-                for triangle in indices.chunks(3) {
-                    if faces.len() >= 30_000 {
-                        break;
-                    }
-                    if triangle.len() == 3 && triangle.iter().all(|index| *index < positions.len())
-                    {
-                        faces.push((
-                            [base + triangle[0], base + triangle[1], base + triangle[2]],
-                            color,
-                        ));
-                    }
-                }
-            } else {
-                for (chunk_index, triangle) in positions.chunks(3).enumerate() {
-                    if faces.len() >= 30_000 {
-                        break;
-                    }
-                    if triangle.len() == 3 {
-                        let index = chunk_index * 3;
-                        faces.push(([base + index, base + index + 1, base + index + 2], color));
-                    }
-                }
-            }
+    let scene_nodes = json
+        .get("scene")
+        .and_then(Value::as_u64)
+        .and_then(|scene_index| json.get("scenes")?.as_array()?.get(scene_index as usize))
+        .or_else(|| json.get("scenes")?.as_array()?.first())
+        .and_then(|scene| scene.get("nodes"))
+        .and_then(Value::as_array)
+        .map(|nodes| nodes.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if !scene_nodes.is_empty() {
+        for node_index in scene_nodes {
+            append_glb_node(
+                &json,
+                bin,
+                node_index as usize,
+                gltf_identity_matrix(),
+                0,
+                &mut vertices,
+                &mut faces,
+            )?;
+        }
+    } else {
+        for mesh in meshes {
+            append_glb_mesh(
+                &json,
+                bin,
+                mesh,
+                gltf_identity_matrix(),
+                &mut vertices,
+                &mut faces,
+            )?;
         }
     }
     if faces.is_empty() {
@@ -6950,7 +7163,10 @@ mod tests {
                 { "bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR" }
             ],
             "materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.05, 0.02, 1.0] } }],
-            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 }] }]
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 }] }],
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0, "translation": [0.2, 0.1, 0.0], "scale": [0.5, 0.5, 0.5] }]
         });
         let mut json_bytes = serde_json::to_vec(&gltf).unwrap();
         while json_bytes.len() % 4 != 0 {
@@ -8061,6 +8277,19 @@ Geometry: {
         let root = std::env::temp_dir().join(format!("aerie-glb-material-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("test.glb"), glb_fixture()).unwrap();
+        let model = parse_glb_shaded(&root.join("test.glb")).unwrap();
+        let min_x = model
+            .vertices
+            .iter()
+            .map(|vertex| vertex[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_x = model
+            .vertices
+            .iter()
+            .map(|vertex| vertex[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_x + 0.3).abs() < 0.001, "min_x {min_x}");
+        assert!((max_x - 0.7).abs() < 0.001, "max_x {max_x}");
         let output = root.join("glb.jpg");
         model_preview_thumbnail(&root.join("test.glb"), &output).unwrap();
         let image = image::open(&output).unwrap().to_rgb8();
