@@ -181,6 +181,7 @@ actions!(
         OpenSelectedAsset,
         OpenAssetLink,
         RevealSelectedFile,
+        ToggleFolderLock,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
         ToggleAllPanels,
@@ -675,6 +676,11 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         action: "RevealSelectedFile",
         label: "Open containing folder",
         default: "ctrl-enter",
+    },
+    ShortcutSpec {
+        action: "ToggleFolderLock",
+        label: "Lock/unlock folder",
+        default: "ctrl-shift-l",
     },
     ShortcutSpec {
         action: "ToggleSidebarPanel",
@@ -4184,6 +4190,64 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.reveal_selected_file(cx);
+    }
+
+    fn on_toggle_folder_lock(
+        &mut self,
+        _: &ToggleFolderLock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = match &self.selection {
+            SidebarSelection::Folder(folder) => Some(folder.clone()),
+            _ => self
+                .selected()
+                .and_then(|asset| asset.folders.first().cloned()),
+        };
+        let Some(folder) = folder else {
+            self.status = "Select a folder or filed asset first".into();
+            cx.notify();
+            return;
+        };
+        if self.folder_is_locked(&folder) {
+            self.password_folder = Some(folder.clone());
+            self.password_status.clear();
+            let handle = self.password_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            self.status = format!("Unlock folder · {folder}");
+        } else {
+            let protected = self.library.as_ref().is_some_and(|library| {
+                library
+                    .folder_entries()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|entry| entry.name == folder && entry.password.is_some())
+            });
+            if protected {
+                let unlocked = self
+                    .unlocked_folders
+                    .iter()
+                    .filter(|unlocked| {
+                        &folder == *unlocked
+                            || folder.starts_with(&format!("{unlocked}/"))
+                            || unlocked.starts_with(&format!("{folder}/"))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for unlocked in unlocked {
+                    self.unlocked_folders.remove(&unlocked);
+                }
+                self.status = format!("Folder locked · {folder}");
+                self.reload_assets(cx);
+            } else {
+                self.password_folder = Some(folder.clone());
+                self.password_status.clear();
+                let handle = self.password_input.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+                self.status = format!("Protect folder · {folder}");
+            }
+        }
+        cx.notify();
     }
 
     fn on_undo_image_edit(&mut self, _: &UndoImageEdit, _: &mut Window, cx: &mut Context<Self>) {
@@ -13550,6 +13614,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_open_asset_link))
             .on_action(cx.listener(Self::on_reveal_selected_file))
+            .on_action(cx.listener(Self::on_toggle_folder_lock))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
             .on_action(cx.listener(Self::on_toggle_all_panels))
@@ -13943,6 +14008,13 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "RevealSelectedFile",
                 "ctrl-enter",
                 RevealSelectedFile,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleFolderLock",
+                "ctrl-shift-l",
+                ToggleFolderLock,
             ),
             binding(
                 cx,
