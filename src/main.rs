@@ -146,6 +146,7 @@ actions!(
         PreviousTenVideoFrames,
         NextTenVideoFrames,
         CopyCurrentVideoFrame,
+        SaveCurrentVideoFrame,
         OpenSelectedAsset,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
@@ -521,6 +522,11 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         action: "CopyCurrentVideoFrame",
         label: "Copy current video frame",
         default: "shift-c",
+    },
+    ShortcutSpec {
+        action: "SaveCurrentVideoFrame",
+        label: "Save current video frame",
+        default: "shift-s",
     },
     ShortcutSpec {
         action: "OpenSelectedAsset",
@@ -3786,6 +3792,15 @@ impl Aerie {
         self.step_video_frames(10, cx);
     }
 
+    fn on_save_current_video_frame(
+        &mut self,
+        _: &SaveCurrentVideoFrame,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_current_video_frame(cx);
+    }
+
     fn on_copy_current_video_frame(
         &mut self,
         _: &CopyCurrentVideoFrame,
@@ -4893,18 +4908,25 @@ impl Aerie {
         cx.notify();
     }
 
-    fn copy_current_video_frame(&mut self, cx: &mut Context<Self>) {
+    fn current_video_frame(&mut self, cx: &mut Context<Self>) -> Option<(Asset, PathBuf)> {
         let Some(asset) = self.selected().cloned() else {
-            return;
+            return None;
         };
         if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
-            self.status = "Start video playback before copying a frame".into();
+            self.status = "Start video playback before capturing a frame".into();
             cx.notify();
-            return;
+            return None;
         }
         let Some(frame) = self.video_frames.get(self.video_frame_index).cloned() else {
             self.status = "No decoded video frame is available yet".into();
             cx.notify();
+            return None;
+        };
+        Some((asset, frame))
+    }
+
+    fn copy_current_video_frame(&mut self, cx: &mut Context<Self>) {
+        let Some((asset, frame)) = self.current_video_frame(cx) else {
             return;
         };
         match std::fs::read(&frame) {
@@ -4918,18 +4940,35 @@ impl Aerie {
         cx.notify();
     }
 
-    fn set_video_frame_thumbnail(&mut self, cx: &mut Context<Self>) {
-        let Some(asset) = self.selected().cloned() else {
+    fn save_current_video_frame(&mut self, cx: &mut Context<Self>) {
+        let Some((asset, frame)) = self.current_video_frame(cx) else {
             return;
         };
-        if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
-            self.status = "Start video playback before capturing a frame".into();
-            cx.notify();
-            return;
+        let position = self.video_position_seconds;
+        let result = (|| -> anyhow::Result<Asset> {
+            let bytes = std::fs::read(&frame)?;
+            let name = format!("{} - {:.2}.jpg", asset.name, position);
+            let Some(library) = self.library.as_mut() else {
+                anyhow::bail!("library unavailable");
+            };
+            let mut captured = library.import_bytes(&name, &bytes)?;
+            captured.url = asset.url.clone();
+            captured.name = name;
+            library.update_asset(&captured)?;
+            Ok(captured)
+        })();
+        match result {
+            Ok(captured) => {
+                self.status = format!("Saved video frame to library · {}", captured.name);
+                self.reload_assets(cx);
+            }
+            Err(error) => self.status = format!("Save video frame failed: {error:#}"),
         }
-        let Some(frame) = self.video_frames.get(self.video_frame_index).cloned() else {
-            self.status = "No decoded video frame is available yet".into();
-            cx.notify();
+        cx.notify();
+    }
+
+    fn set_video_frame_thumbnail(&mut self, cx: &mut Context<Self>) {
+        let Some((asset, frame)) = self.current_video_frame(cx) else {
             return;
         };
         if let Some(library) = self.library.as_mut() {
@@ -10827,6 +10866,12 @@ impl Aerie {
                     Rc::new(|this, _, cx| this.copy_current_video_frame(cx)),
                     cx,
                 ),
+                item(
+                    "context-save-video-frame",
+                    "· Save current frame to library",
+                    Rc::new(|this, _, cx| this.save_current_video_frame(cx)),
+                    cx,
+                ),
             ]
         });
         let edit_items = (selected_section == Some("context-section-edit")).then(|| {
@@ -12735,6 +12780,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_previous_ten_video_frames))
             .on_action(cx.listener(Self::on_next_ten_video_frames))
             .on_action(cx.listener(Self::on_copy_current_video_frame))
+            .on_action(cx.listener(Self::on_save_current_video_frame))
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
@@ -13008,6 +13054,13 @@ fn register_key_bindings(cx: &mut gpui::App) {
             "CopyCurrentVideoFrame",
             "shift-c",
             CopyCurrentVideoFrame,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "SaveCurrentVideoFrame",
+            "shift-s",
+            SaveCurrentVideoFrame,
         ),
         binding(
             cx,
