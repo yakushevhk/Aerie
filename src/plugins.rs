@@ -393,6 +393,17 @@ fn run_thumbnail_hook(
     run_thumbnail_hook_with_timeout(hook, source, destination, extension, item_name, 15_000)
 }
 
+fn regular_file_bytes_in_tree(root: &Path) -> u64 {
+    walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
 fn expose_system_runtime_path(command: &mut Command, path: &str, target: &str) {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return;
@@ -654,7 +665,11 @@ const item = JSON.parse(itemJson);
         if !metadata.file_type().is_file() {
             bail!("plugin thumbnail hook output is not a regular file");
         }
-        if metadata.len() > MAX_PLUGIN_THUMBNAIL_BYTES {
+        if metadata.len() > MAX_PLUGIN_THUMBNAIL_BYTES
+            || execution_destination.parent().is_some_and(|output| {
+                regular_file_bytes_in_tree(output) > MAX_PLUGIN_THUMBNAIL_BYTES
+            })
+        {
             bail!("plugin thumbnail hook output is too large");
         }
         let temporary_destination = destination.with_file_name(format!(
@@ -876,6 +891,57 @@ mod tests {
             std::fs::read_to_string(&destination).unwrap(),
             "sandboxed-thumbnail"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sandboxed_thumbnail_hook_rejects_excess_total_output() {
+        if Command::new("bwrap")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-sandbox-quota-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            r#"module.exports = async ({ dest }) => {
+  const fs = require('fs');
+  fs.writeFileSync(dest, 'x');
+  const extra = `${dest}.extra`;
+  fs.writeFileSync(extra, '');
+  fs.truncateSync(extra, 32 * 1024 * 1024);
+  return { width: 1, height: 1 };
+};"#,
+        )
+        .unwrap();
+        let source = root.join("input.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
+        let destination = root.join("out.png");
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        let error = run_thumbnail_hook_with_timeout(
+            &hook,
+            &source,
+            &destination,
+            "xtest",
+            "input.xtest",
+            5_000,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("output is too large"));
+        assert!(!destination.exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
