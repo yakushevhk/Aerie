@@ -343,6 +343,7 @@ struct Preferences {
     height_filter: Option<String>,
     imported_date_filter: Option<String>,
     modified_date_filter: Option<String>,
+    search_all: Option<bool>,
 }
 
 impl LayoutMode {
@@ -708,6 +709,7 @@ struct Aerie {
     ai_search_generation: u64,
     quick_search_open: bool,
     quick_query: String,
+    search_all: bool,
     quick_search_input: Entity<InputState>,
     selected_color: Option<String>,
     filter_panel_open: bool,
@@ -1254,6 +1256,7 @@ impl Aerie {
             ai_search_generation: 0,
             quick_search_open: false,
             quick_query: String::new(),
+            search_all: preferences.search_all.unwrap_or(false),
             quick_search_input,
             selected_color: None,
             filter_panel_open: preferences.filter_panel_open.unwrap_or(false),
@@ -1857,6 +1860,7 @@ impl Aerie {
                     }),
                 )
         };
+        let global_search = self.search_all && !self.query.trim().is_empty();
         let mut assets: Vec<Asset> = self
             .assets
             .iter()
@@ -1867,7 +1871,10 @@ impl Aerie {
                         .any(|locked| folder == locked || folder.starts_with(&format!("{locked}/")))
                 })
             })
-            .filter(|asset| self.matches_sidebar(asset, &duplicate_hashes, &similar_duplicate_ids))
+            .filter(|asset| {
+                global_search
+                    || self.matches_sidebar(asset, &duplicate_hashes, &similar_duplicate_ids)
+            })
             .filter(|asset| self.kind_filter.matches(asset))
             .filter(|asset| asset.rating >= self.minimum_rating)
             .filter(|asset| self.matches_query(asset))
@@ -2945,6 +2952,7 @@ impl Aerie {
                 height_filter: Some(self.height_filter.clone()),
                 imported_date_filter: Some(self.imported_date_filter.clone()),
                 modified_date_filter: Some(self.modified_date_filter.clone()),
+                search_all: Some(self.search_all),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -7287,6 +7295,22 @@ impl Aerie {
                                 this.search_input
                                     .update(cx, |input, cx| input.set_value(next, window, cx));
                                 this.spawn_ai_search_tasks(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("toggle-search-scope")
+                            .outline()
+                            .small()
+                            .label(if self.search_all { "All" } else { "Current" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_all = !this.search_all;
+                                this.save_preferences();
+                                this.status = if this.search_all {
+                                    "Search scope: whole library".into()
+                                } else {
+                                    "Search scope: current view".into()
+                                };
                                 cx.notify();
                             })),
                     )
