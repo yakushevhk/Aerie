@@ -418,7 +418,7 @@ Real nested-Weston GPUI was used with temporary synthetic fixtures. The wide fix
 
 - Cancellation is cooperative at streaming-copy boundaries and before publication; it cannot interrupt the ZIP central-directory write or atomic publication once those very small final steps begin.
 - Retry rewrites the complete archive from the original selected asset snapshot. It is not partial member resume.
-- The `Export selected…` bundle path still performs its additional bundle/eagle-library work through the older synchronous flow; this gate covers the explicit `Export as .eaglepack` archive action.
+- At that point the `Export selected…` bundle path still performed its additional bundle/eagle-library work through the older synchronous flow; that remaining gap is closed in the following bundle acceptance section.
 - The native xdg-desktop-portal folder picker itself could not be driven reliably by synthetic input in the nested harness, so the debug-only destination override was used after real UI confirmation. Archive lifecycle behavior after destination selection was real.
 - Debug write delay was used only to make the fast synthetic nested-harness export manually clickable/capturable. No timing, latency, input-to-paint, continuous-resize or external drag/drop claim is made.
 
@@ -435,4 +435,95 @@ Real nested-Weston GPUI was used with temporary synthetic fixtures. The wide fix
 | 800x600 compact evidence | PASS for progress/cancelled/error/success |
 | Wide evidence | PASS for progress/cancelled/success |
 | Raster export regression | PASS through existing test suite; raster implementation path unchanged |
+| Native latency/input-to-paint/external drag | BLOCKED/UNSUPPORTED, not claimed |
+
+
+## Bundle and Eagle-library export lifecycle acceptance — 2026-12-27
+
+### Baseline reproduction on exact `c299fd6`
+
+The exact previous head was inspected before changing it. The legacy `Export selected…` path wrote `metadata.csv`, copied originals, wrote `selection.eaglepack` and extracted `eagle-library` synchronously inside the foreground UI update. Because the native portal picker cannot be driven reliably in this nested harness, a temporary uncommitted baseline-only destination override was added to a disposable worktree of `c299fd6`; the export operations themselves were copied unchanged and were not committed to the real branch.
+
+Using two owned synthetic 6000x4000 BMP files (72,000,054 bytes each), the baseline reproduced the problem:
+
+- While the synchronous archive write was still growing, `metadata.csv` and both original BMP outputs were already visible in the destination. The incomplete `.aerie-writing-*` archive grew from 95,221,238 to 137,164,278 bytes across five one-second samples. This is the old partial-bundle state: independent outputs were already published while later bundle components were still incomplete.
+- The context menu remained frozen open and there was no cancel/progress control. Typing into search during the synchronous write did not update the visible query. Evidence: `docs/evidence/bundle-baseline-blocked-1280-dark.png`.
+- Baseline cancellation was absent by design; this reproduction does not claim that a hidden cancellation path existed.
+
+### Implementation
+
+| Area | Exact implementation | Result |
+| --- | --- | --- |
+| Background lifecycle | `PendingBundleExport` at `src/main.rs:153` and `bundle_export_control`/`pending_bundle_export` at `src/main.rs:525-526` retain planned jobs, asset count and library root. `src/app_library_tools.rs:316-459` starts work on a background executor, updates progress, supports disabled cancelling state, explicit retry, cancellation and error completion. | PASS |
+| Real action routing | `src/app_library_tools.rs:705-727` routes the real post-picker `Export selected…` bundle action to the same lifecycle. The old synchronous bundle/eagle-library branch was removed from this action; `FilesOnly`, standalone CSV and explicit `.eaglepack` behavior remain separate. | PASS |
+| Planned output names | `planned_bundle_export_jobs` at `src/app_library_tools.rs:12-60` reserves `metadata.csv`, duplicate-safe original filenames, `selection.eaglepack` and `eagle-library` before writing. `unique_export_path_with_reserved` at `src/library.rs:344-379` prevents collisions both with existing destination files and with other planned outputs. | PASS |
+| Job runner | `BundleExportJobKind` at `src/library.rs:425-431` represents only the actual supported bundle outputs: metadata CSV, original managed files, `.eaglepack` and Eagle-compatible `.library`. `export_bundle_jobs_with_control` at `src/library.rs:2792-2874` executes bounded jobs with progress, per-job errors, cooperative cancellation and retry indices. | PASS |
+| Cancellation during copies | Original copies use `copy_file_no_overwrite_with_cancellation_and_progress` at `src/library.rs:291-314` and the streaming copy checks cancellation between bounded chunks. Eaglepack and Eagle-library streaming paths receive the same control without double-counting their internal per-asset progress. | PASS |
+| Atomic publication | Metadata CSV uses `write_file_no_overwrite` at `src/library.rs:316-338`; originals and `.eaglepack` use no-overwrite temporary-file publication; `eagle-library` is assembled in `.aerie-library-export-incomplete-*` and published with `renameat2(RENAME_NOREPLACE)` on Linux at `src/library.rs:240-268` with a non-Linux prechecked fallback. | PASS |
+| Error/collision behavior | Existing files are never overwritten. A missing source or collision fails the affected job, preserves the existing destination bytes and can be retried after the user fixes the destination/source. Unrelated files are not removed. | PASS |
+| Retry semantics | Retry restarts only failed/not-yet-executed jobs. Because a bundle is a multi-artifact export rather than one indivisible archive, artifacts already completely published before cancellation remain valid complete outputs; there is no claim of a cross-artifact atomic transaction. Incomplete artifacts and staging directories are removed. | PASS, explicitly scoped |
+| Compact/wide UX | Bundle cancel/retry buttons use the existing localized compact operation-control slot at `src/app_layout.rs:1566-1595`; compact labels use `Отмена`/`Повторить`, wide labels use full export wording, and cancellation disables the cancel button. | PASS |
+| Localization | Russian bundle progress/cancel/error/success/retry strings were added at `src/i18n.rs:119-126`. | PASS |
+
+### Regression coverage
+
+`bundle_cancel_during_original_copy_retries_and_verifies_all_formats` at `src/library.rs:12261` uses a deterministic write-progress cancellation hook, not the debug write-delay environment variable. It proves:
+
+- cancellation occurs after real bytes are written;
+- no partial original file, `.eaglepack`, `eagle-library` or `.aerie*` temporary output remains;
+- an unrelated sentinel file is byte-identical;
+- retry through `Library::open_read_only` completes the remaining jobs;
+- exported original SHA-256 matches managed source bytes;
+- `.eaglepack` contains `pack.json`, thumbnail and original entries, and the archived original SHA-256 matches source bytes;
+- `eagle-library/images/*.info/*` original SHA-256 matches source bytes and `metadata.json`/`tags.json` exist.
+
+`bundle_collision_and_missing_source_retry_recover_without_overwrite` at `src/library.rs:12413` covers missing-source error/retry, existing-file collision without overwrite, retry after removal, existing `eagle-library` destination preservation, successful retry after removing the collision and absence of `.aerie*` leftovers.
+
+### Real GPUI verification matrix
+
+The application was run in nested Weston/GPUI with owned synthetic BMP fixtures. The 1280x800 dark cancellation captures used debug-only `AERIE_TEST_ARCHIVE_EXPORT_COPY_DELAY_MS` to make fast writes manually clickable; deterministic regression coverage does not depend on that delay. Success/error/retry verification was also run without the delay, so success is not a debug-only claim. The destination override is debug-only and bypasses only the undrivable portal picker after the real context-menu action; all export, cancellation, retry, error and publication behavior is the production path.
+
+| Journey/state | Viewport/theme | Result | Evidence |
+| --- | --- | --- | --- |
+| Legacy baseline blocking/partial behavior | 1280x800 dark | PASS reproduction — synchronous foreground write, no progress/cancel control, frozen menu/search, partial completed outputs visible while archive temp was growing. | `docs/evidence/bundle-baseline-blocked-1280-dark.png` |
+| Bundle progress | 1280x800 dark | PASS — localized toolbar/status progress `Отмена · 1/5` / `Экспорт набора · 1/5` for two large assets. | `docs/evidence/bundle-progress-1280-dark.png` |
+| Bundle cancellation during write | 1280x800 dark | PASS — cancel click produced localized cancelled/retry state; metadata and two complete originals were already published, no `.aerie*` temp/staging remained, and no partial `.eaglepack`/`eagle-library` was published. | `docs/evidence/bundle-cancelled-1280-dark.png` |
+| Retry after cancellation | 1280x800 dark | PASS — retry completed remaining `.eaglepack`/`eagle-library`; top-level outputs were two BMP originals, `metadata.csv`, `selection.eaglepack` and `eagle-library`; no temporary files remained. | `docs/evidence/bundle-success-1280-dark.png` |
+| No-delay wide success | 1280x800 light | PASS — without debug write delay, bundle completed; 7 archive entries, both archived BMP hashes matched sources, both Eagle-library BMP hashes matched sources, no temp files. | `docs/evidence/bundle-success-1280-light.png` |
+| Compact progress | 800x600 dark | PASS — compact `Отмена · 2/4` stayed reachable without clipping. | `docs/evidence/bundle-progress-800-dark.png` |
+| Compact cancellation | 800x600 dark | PASS — cancellation left only complete metadata/original artifact(s), no `.aerie*` leftovers, and compact retry appeared. | `docs/evidence/bundle-cancelled-800-dark.png` |
+| Compact error | 800x600 dark | PASS — read-only destination produced visible localized error/retry state and wrote no outputs. | `docs/evidence/bundle-error-800-dark.png` |
+| Compact retry/success | 800x600 dark | PASS — after chmod restored write permission, retry completed all artifacts; archive had 7 entries, both BMP hashes matched in archive and Eagle-library, no temp files. | `docs/evidence/bundle-success-800-dark.png` |
+| Compact light success | 800x600 light | PASS — no-delay bundle success in light theme with hash-verified archive/Eagle-library outputs and no temp files. | `docs/evidence/bundle-success-800-light.png` |
+
+### Automated verification
+
+- `cargo fmt --check`: PASS.
+- `cargo test --locked`: PASS — 111 library tests plus 5 integration tests, 0 failed. This includes existing raster custom-export and explicit `.eaglepack` cancellation regressions.
+- `cargo clippy --locked`: exit 0; warnings remain and this is not a zero-warning claim.
+
+### Limits and non-claims
+
+- A bundle is several independent output artifacts. Cancellation can leave earlier artifacts that were already completely published; those files are valid complete outputs and retry covers only failed/remaining jobs. No half-written file, partial `.eaglepack` or partial `eagle-library` is intentionally published.
+- There is no cross-artifact atomic transaction covering every file in a bundle. Such a transaction is not representable as a single filesystem rename without changing the user-visible bundle layout.
+- Cancellation is cooperative at bounded streaming-copy boundaries and before publication. It does not interrupt a tiny final ZIP central-directory write or an individual atomic rename/hard-link publication already in progress.
+- Retrying after cancellation rewrites the remaining `.eaglepack` and `eagle-library` artifacts as complete artifacts; it does not resume individual archive members.
+- The portal folder picker itself remains harness-blocked; the debug destination override was used only after real menu confirmation. No native latency, input-to-paint, continuous-resize or external drag/drop claim is made.
+- Raster custom export and explicit `.eaglepack` export were regression-tested through the full suite; no new manual timing comparison is claimed.
+
+| Area | Status |
+| --- | --- |
+| Baseline blocking/partial reproduction | PASS |
+| Background progress/cancel/retry UX | PASS |
+| Cancellation during copy | PASS in deterministic regression and real GPUI cancellation journeys |
+| Atomic per-artifact publication/staging cleanup | PASS |
+| Collision/error/retry | PASS |
+| Hash/entry verification | PASS |
+| Unrelated destination files preserved | PASS in regression tests |
+| 800x600 dark | PASS for progress/cancelled/error/retry/success |
+| 800x600 light | PASS for no-delay success |
+| 1280x800 dark | PASS for progress/cancelled/retry/success |
+| 1280x800 light | PASS for no-delay success |
+| Raster/.eaglepack regressions | PASS through full test suite |
+| Cross-artifact all-or-nothing bundle transaction | NOT CLAIMED |
 | Native latency/input-to-paint/external drag | BLOCKED/UNSUPPORTED, not claimed |

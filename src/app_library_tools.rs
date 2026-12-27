@@ -9,6 +9,60 @@ enum SelectedExportMode {
     CsvSafeOnly,
 }
 
+fn planned_bundle_export_jobs(
+    assets: &[Asset],
+    destination_directory: &std::path::Path,
+) -> Vec<aerie::library::BundleExportJob> {
+    use aerie::library::{BundleExportJob, BundleExportJobKind};
+    let mut reserved = std::collections::HashSet::new();
+    let csv_target = aerie::library::unique_export_path_with_reserved(
+        destination_directory,
+        "metadata.csv",
+        &mut reserved,
+    );
+    let mut jobs = vec![BundleExportJob {
+        kind: BundleExportJobKind::MetadataCsv {
+            assets: assets.to_vec(),
+            target: csv_target,
+        },
+        label: "metadata.csv".into(),
+    }];
+    for asset in assets {
+        let target = aerie::library::unique_export_path_with_reserved(
+            destination_directory,
+            &asset.name,
+            &mut reserved,
+        );
+        jobs.push(BundleExportJob {
+            kind: BundleExportJobKind::OriginalFile {
+                source: asset.managed_path.clone(),
+                target,
+            },
+            label: asset.name.clone(),
+        });
+    }
+    let pack_target = aerie::library::unique_export_path_with_reserved(
+        destination_directory,
+        "selection.eaglepack",
+        &mut reserved,
+    );
+    jobs.push(BundleExportJob {
+        kind: BundleExportJobKind::Eaglepack {
+            assets: assets.to_vec(),
+            target: pack_target,
+        },
+        label: "selection.eaglepack".into(),
+    });
+    jobs.push(BundleExportJob {
+        kind: BundleExportJobKind::EagleLibrary {
+            assets: assets.to_vec(),
+            target: destination_directory.join("eagle-library"),
+        },
+        label: "eagle-library".into(),
+    });
+    jobs
+}
+
 impl Aerie {
     pub(crate) fn set_library_icon(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
@@ -259,6 +313,150 @@ impl Aerie {
         .detach();
     }
 
+    pub(crate) fn cancel_bundle_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(control) = &self.bundle_export_control {
+            control.cancel();
+            self.status = tr("Cancelling bundle export").into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn retry_bundle_export(&mut self, cx: &mut Context<Self>) {
+        if self.bundle_export_control.is_some() {
+            self.status = tr("A bundle export is already running").into();
+            cx.notify();
+            return;
+        }
+        let Some(pending) = self.pending_bundle_export.take() else {
+            return;
+        };
+        self.start_bundle_export(pending, cx);
+    }
+
+    fn start_bundle_export(&mut self, pending: PendingBundleExport, cx: &mut Context<Self>) {
+        if self.bundle_export_control.is_some() {
+            self.status = tr("A bundle export is already running").into();
+            cx.notify();
+            return;
+        }
+        if pending.jobs.is_empty() || pending.asset_count == 0 {
+            self.pending_bundle_export = None;
+            self.status = tr("Bundle export has no selected assets").into();
+            cx.notify();
+            return;
+        }
+        let control = Arc::new(ImportControl::default());
+        self.bundle_export_control = Some(control.clone());
+        self.pending_bundle_export = None;
+        self.status = format!(
+            "{} · {} · {}",
+            tr("Exporting bundle"),
+            pending.asset_count,
+            pending.jobs.len()
+        );
+        cx.notify();
+
+        let task_control = control.clone();
+        let task_pending = pending.clone();
+        let task = cx.background_spawn(async move {
+            aerie::library::Library::open_read_only(task_pending.library_root).map(|library| {
+                library.export_bundle_jobs_with_control(&task_pending.jobs, Some(task_control))
+            })
+        });
+
+        let progress_control = control.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .bundle_export_control
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &progress_control));
+                        if !active {
+                            return false;
+                        }
+                        let (completed, total) = progress_control.progress();
+                        app.status = if progress_control.is_cancelled() {
+                            format!("{} · {completed}/{total}", tr("Cancelling bundle export"))
+                        } else {
+                            format!("{} · {completed}/{total}", tr("Exporting bundle"))
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let completion_pending = pending;
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |app, cx| {
+                app.bundle_export_control = None;
+                match outcome {
+                    Ok(report) => {
+                        let retry_indices = report.retry_indices();
+                        if report.cancelled {
+                            let mut retry = completion_pending.clone();
+                            retry.jobs = retry_indices
+                                .iter()
+                                .filter_map(|index| completion_pending.jobs.get(*index).cloned())
+                                .collect();
+                            app.pending_bundle_export = (!retry.jobs.is_empty()).then_some(retry);
+                            app.status = format!(
+                                "{} · {} · {}",
+                                tr("Bundle export cancelled"),
+                                report.exported,
+                                tr("Retry export")
+                            );
+                        } else if report.failed > 0 {
+                            let mut retry = completion_pending.clone();
+                            retry.jobs = retry_indices
+                                .iter()
+                                .filter_map(|index| completion_pending.jobs.get(*index).cloned())
+                                .collect();
+                            app.pending_bundle_export = (!retry.jobs.is_empty()).then_some(retry);
+                            app.status = format!(
+                                "{} · {}/{} · {}",
+                                tr("Bundle export completed with errors"),
+                                report.exported,
+                                report.exported + report.failed,
+                                report.errors.first().cloned().unwrap_or_default()
+                            );
+                        } else {
+                            app.pending_bundle_export = None;
+                            app.status = format!(
+                                "{} · {} · {}",
+                                tr("Bundle export completed"),
+                                completion_pending.asset_count,
+                                report.exported
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        app.pending_bundle_export = Some(completion_pending.clone());
+                        app.status = if control.is_cancelled() {
+                            format!("{} · {}", tr("Bundle export cancelled"), tr("Retry export"))
+                        } else {
+                            format!("{} · {}", tr("Bundle export failed"), format!("{error:#}"))
+                        };
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn cancel_archive_export(&mut self, cx: &mut Context<Self>) {
         if let Some(control) = &self.archive_export_control {
             control.cancel();
@@ -427,6 +625,33 @@ impl Aerie {
         if assets.is_empty() {
             return;
         }
+        let bundle_harness_destination = if cfg!(debug_assertions) {
+            std::env::var("AERIE_TEST_BUNDLE_EXPORT_DIRECTORY").ok()
+        } else {
+            None
+        };
+        if matches!(mode, SelectedExportMode::Bundle)
+            && let Some(destination) = bundle_harness_destination
+            && !destination.trim().is_empty()
+        {
+            let Some(library_root) = self.library.as_ref().map(|library| library.root.clone())
+            else {
+                self.status = "No library is open for bundle export".into();
+                cx.notify();
+                return;
+            };
+            let destination_directory = PathBuf::from(destination);
+            let jobs = planned_bundle_export_jobs(&assets, &destination_directory);
+            self.start_bundle_export(
+                PendingBundleExport {
+                    jobs,
+                    library_root,
+                    asset_count: assets.len(),
+                },
+                cx,
+            );
+            return;
+        }
         let harness_destination = if cfg!(debug_assertions) {
             std::env::var("AERIE_TEST_ARCHIVE_EXPORT_DIRECTORY").ok()
         } else {
@@ -473,55 +698,23 @@ impl Aerie {
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(destination) = paths.first() {
-                            let csv_path = match mode {
-                                SelectedExportMode::Bundle => {
-                                    unique_export_path(destination, "metadata.csv")
-                                }
-                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly => {
-                                    unique_export_path(
-                                        destination,
-                                        &format!(
-                                            "aerie-export-{}.csv",
-                                            Utc::now().format("%Y%m%d-%H%M%S")
-                                        ),
-                                    )
-                                }
-                                SelectedExportMode::FilesOnly
-                                | SelectedExportMode::EaglepackOnly => {
-                                    unique_export_path(destination, "metadata.csv")
-                                }
-                            };
-                            let metadata_written = matches!(
-                                mode,
-                                SelectedExportMode::Bundle
-                                    | SelectedExportMode::CsvOnly
-                                    | SelectedExportMode::CsvSafeOnly
-                            ) && std::fs::write(
-                                &csv_path,
-                                if mode == SelectedExportMode::CsvSafeOnly {
-                                    aerie::library::asset_metadata_csv_spreadsheet_safe(&assets)
-                                } else {
-                                    aerie::library::asset_metadata_csv(&assets)
-                                },
-                            )
-                            .is_ok();
-                            if matches!(
-                                mode,
-                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly
-                            ) {
-                                app.status = if metadata_written {
-                                    format!(
-                                        "Exported {} assets to CSV · {}",
-                                        assets.len(),
-                                        csv_path
-                                            .file_name()
-                                            .and_then(|name| name.to_str())
-                                            .unwrap_or("metadata.csv")
-                                    )
-                                } else {
-                                    "CSV export failed".into()
+                            if matches!(mode, SelectedExportMode::Bundle) {
+                                let Some(library_root) =
+                                    app.library.as_ref().map(|library| library.root.clone())
+                                else {
+                                    app.status = "No library is open for bundle export".into();
+                                    cx.notify();
+                                    return;
                                 };
-                                cx.notify();
+                                let jobs = planned_bundle_export_jobs(&assets, destination);
+                                app.start_bundle_export(
+                                    PendingBundleExport {
+                                        jobs,
+                                        library_root,
+                                        asset_count: assets.len(),
+                                    },
+                                    cx,
+                                );
                                 return;
                             }
 
@@ -544,12 +737,45 @@ impl Aerie {
                                 return;
                             }
 
-                            let mut exported = 0;
-                            let mut failed = 0;
                             if matches!(
                                 mode,
-                                SelectedExportMode::Bundle | SelectedExportMode::FilesOnly
+                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly
                             ) {
+                                let csv_path = unique_export_path(
+                                    destination,
+                                    &format!(
+                                        "aerie-export-{}.csv",
+                                        Utc::now().format("%Y%m%d-%H%M%S")
+                                    ),
+                                );
+                                let metadata_written = std::fs::write(
+                                    &csv_path,
+                                    if mode == SelectedExportMode::CsvSafeOnly {
+                                        aerie::library::asset_metadata_csv_spreadsheet_safe(&assets)
+                                    } else {
+                                        aerie::library::asset_metadata_csv(&assets)
+                                    },
+                                )
+                                .is_ok();
+                                app.status = if metadata_written {
+                                    format!(
+                                        "Exported {} assets to CSV · {}",
+                                        assets.len(),
+                                        csv_path
+                                            .file_name()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or("metadata.csv")
+                                    )
+                                } else {
+                                    "CSV export failed".into()
+                                };
+                                cx.notify();
+                                return;
+                            }
+
+                            let mut exported = 0;
+                            let mut failed = 0;
+                            if matches!(mode, SelectedExportMode::FilesOnly) {
                                 for asset in &assets {
                                     let target = unique_export_path(destination, &asset.name);
                                     match aerie::library::copy_file_no_overwrite(
@@ -561,63 +787,10 @@ impl Aerie {
                                     }
                                 }
                             }
-                            let pack_path = unique_export_path(destination, "selection.eaglepack");
-                            let pack_name = pack_path
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("selection.eaglepack")
-                                .to_string();
-                            let pack_written = mode == SelectedExportMode::Bundle
-                                && app.library.as_ref().is_some_and(|library| {
-                                    library.export_eaglepack(&assets, &pack_path).is_ok()
-                                });
-                            let eagle_library_written = mode == SelectedExportMode::Bundle
-                                && app.library.as_ref().is_some_and(|library| {
-                                    library
-                                        .export_eagle_library(
-                                            &assets,
-                                            &destination.join("eagle-library"),
-                                        )
-                                        .is_ok()
-                                });
-                            app.status = match mode {
-                                SelectedExportMode::FilesOnly => {
-                                    if failed == 0 {
-                                        format!("Exported {exported} assets")
-                                    } else {
-                                        format!("Exported {exported} assets · {failed} failed")
-                                    }
-                                }
-                                SelectedExportMode::EaglepackOnly => {
-                                    if pack_written {
-                                        format!("Exported {} assets as {pack_name}", assets.len())
-                                    } else {
-                                        "Eaglepack export failed".into()
-                                    }
-                                }
-                                SelectedExportMode::Bundle => {
-                                    if failed == 0 {
-                                        format!(
-                                            "Exported {exported} assets{}{}{}",
-                                            if metadata_written {
-                                                " + metadata.csv"
-                                            } else {
-                                                ""
-                                            },
-                                            if pack_written { " + eaglepack" } else { "" },
-                                            if eagle_library_written {
-                                                " + eagle-library"
-                                            } else {
-                                                ""
-                                            }
-                                        )
-                                    } else {
-                                        format!("Exported {exported} assets · {failed} failed")
-                                    }
-                                }
-                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly => {
-                                    unreachable!()
-                                }
+                            app.status = if failed == 0 {
+                                format!("Exported {exported} assets")
+                            } else {
+                                format!("Exported {exported} assets · {failed} failed")
                             };
                         }
                     }

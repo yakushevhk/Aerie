@@ -236,7 +236,64 @@ fn publish_temporary_file_no_overwrite(temporary: &Path, target: &Path) -> Resul
     }
 }
 
+#[cfg(target_os = "linux")]
+fn rename_directory_no_overwrite(source: &Path, target: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let source_c = CString::new(source.as_os_str().as_bytes())?;
+    let target_c = CString::new(target.as_os_str().as_bytes())?;
+    // SAFETY: both CString pointers are NUL-terminated, live for the duration of
+    // the call, and renameat2 only reads them synchronously.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            source_c.as_ptr(),
+            libc::AT_FDCWD,
+            target_c.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if target.exists() {
+        bail!("export destination already exists: {}", target.display());
+    }
+    Err(error).with_context(|| {
+        format!(
+            "could not publish directory atomically: {}",
+            target.display()
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_directory_no_overwrite(source: &Path, target: &Path) -> Result<()> {
+    if target.exists() {
+        bail!("export destination already exists: {}", target.display());
+    }
+    fs::rename(source, target)?;
+    Ok(())
+}
+
 pub fn copy_file_no_overwrite(source: &Path, target: &Path) -> Result<()> {
+    copy_file_no_overwrite_with_cancellation(source, target, &|| false)
+}
+
+fn copy_file_no_overwrite_with_cancellation(
+    source: &Path,
+    target: &Path,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<()> {
+    copy_file_no_overwrite_with_cancellation_and_progress(source, target, should_cancel, None)
+}
+
+fn copy_file_no_overwrite_with_cancellation_and_progress(
+    source: &Path,
+    target: &Path,
+    should_cancel: &dyn Fn() -> bool,
+    write_progress: Option<&dyn Fn(u64)>,
+) -> Result<()> {
     if target.exists() {
         bail!("export destination already exists: {}", target.display());
     }
@@ -250,35 +307,70 @@ pub fn copy_file_no_overwrite(source: &Path, target: &Path) -> Result<()> {
         Uuid::new_v4().simple()
     ));
     let mut cleanup = TemporaryFileCleanup::new(temporary.clone());
-    atomic_copy_file_with_sha256(source, &temporary, &|| false)?;
+    atomic_copy_file_with_sha256_and_progress(source, &temporary, should_cancel, write_progress)?;
+    publish_temporary_file_no_overwrite(&temporary, target)?;
+    cleanup.commit();
+    Ok(())
+}
+
+fn write_file_no_overwrite(contents: &[u8], target: &Path) -> Result<()> {
+    if target.exists() {
+        bail!("export destination already exists: {}", target.display());
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("export destination has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(
+        ".aerie-writing-text-{}-{}",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    ));
+    let mut cleanup = TemporaryFileCleanup::new(temporary.clone());
+    let mut output = fs::File::create(&temporary)?;
+    output.write_all(contents)?;
+    output.sync_data()?;
+    drop(output);
     publish_temporary_file_no_overwrite(&temporary, target)?;
     cleanup.commit();
     Ok(())
 }
 
 pub fn unique_export_path(directory: &Path, name: &str) -> PathBuf {
+    let mut reserved = std::collections::HashSet::new();
+    unique_export_path_with_reserved(directory, name, &mut reserved)
+}
+
+pub fn unique_export_path_with_reserved(
+    directory: &Path,
+    name: &str,
+    reserved: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
     let name = sanitize_portable_file_name(name, "asset");
-    let candidate = directory.join(&name);
-    if !candidate.exists() {
-        return candidate;
-    }
     let path = Path::new(&name);
     let stem = path
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("asset");
     let extension = path.extension().and_then(|value| value.to_str());
-    for index in 2..10_000 {
-        let filename = match extension {
-            Some(extension) => format!("{stem}-{index}.{extension}"),
-            None => format!("{stem}-{index}"),
+    for index in 1..10_000 {
+        let filename = if index == 1 {
+            name.clone()
+        } else {
+            match extension {
+                Some(extension) => format!("{stem}-{index}.{extension}"),
+                None => format!("{stem}-{index}"),
+            }
         };
         let candidate = directory.join(filename);
-        if !candidate.exists() {
+        if !candidate.exists() && !reserved.contains(&candidate) {
+            reserved.insert(candidate.clone());
             return candidate;
         }
     }
-    directory.join(format!("{}-{}", Uuid::new_v4(), name))
+    let candidate = directory.join(format!("{}-{}", Uuid::new_v4(), name));
+    reserved.insert(candidate.clone());
+    candidate
 }
 
 pub fn parse_export_dimension_spec(input: &str) -> Result<(Option<u32>, Option<u32>)> {
@@ -321,6 +413,40 @@ pub struct RasterExportReport {
     pub errors: Vec<String>,
     pub failed_indices: Vec<usize>,
     pub remaining_indices: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BundleExportJob {
+    pub kind: BundleExportJobKind,
+    pub label: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum BundleExportJobKind {
+    OriginalFile { source: PathBuf, target: PathBuf },
+    MetadataCsv { assets: Vec<Asset>, target: PathBuf },
+    Eaglepack { assets: Vec<Asset>, target: PathBuf },
+    EagleLibrary { assets: Vec<Asset>, target: PathBuf },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BundleExportReport {
+    pub exported: usize,
+    pub failed: usize,
+    pub cancelled: bool,
+    pub errors: Vec<String>,
+    pub failed_indices: Vec<usize>,
+    pub remaining_indices: Vec<usize>,
+}
+
+impl BundleExportReport {
+    pub fn retry_indices(&self) -> Vec<usize> {
+        let mut indices = self.failed_indices.clone();
+        indices.extend(self.remaining_indices.iter().copied());
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
 }
 
 pub fn export_raster_jobs_with_options(
@@ -733,6 +859,15 @@ fn atomic_copy_file_with_sha256(
     target: &Path,
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<(u64, String)> {
+    atomic_copy_file_with_sha256_and_progress(source, target, should_cancel, None)
+}
+
+fn atomic_copy_file_with_sha256_and_progress(
+    source: &Path,
+    target: &Path,
+    should_cancel: &dyn Fn() -> bool,
+    write_progress: Option<&dyn Fn(u64)>,
+) -> Result<(u64, String)> {
     let parent = target
         .parent()
         .ok_or_else(|| anyhow::anyhow!("atomic copy path has no parent"))?;
@@ -764,6 +899,9 @@ fn atomic_copy_file_with_sha256(
             hasher.update(&buffer[..read]);
             output.write_all(&buffer[..read])?;
             copied += read as u64;
+            if let Some(progress) = write_progress {
+                progress(copied);
+            }
         }
         output.sync_data()?;
         fs::rename(&temporary, target)?;
@@ -2536,6 +2674,15 @@ impl Library {
     }
 
     pub fn export_eagle_library(&self, assets: &[Asset], destination: &Path) -> Result<()> {
+        self.export_eagle_library_with_control(assets, destination, None)
+    }
+
+    pub fn export_eagle_library_with_control(
+        &self,
+        assets: &[Asset],
+        destination: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<()> {
         if destination.exists() {
             bail!("Eagle library export destination already exists");
         }
@@ -2550,24 +2697,35 @@ impl Library {
         let mut cleanup = BackupStagingCleanup::new(staging_directory.clone());
         let publish_target = destination.to_path_buf();
         let destination = staging_directory.as_path();
+        let is_cancelled = || {
+            control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+        };
+        if is_cancelled() {
+            bail!("export cancelled");
+        }
         fs::create_dir_all(destination.join("images"))?;
         let temporary_pack = destination.join(format!(
             ".aerie-export-{}.eaglepack",
             Uuid::new_v4().simple()
         ));
-        self.export_eaglepack(assets, &temporary_pack)?;
+        self.export_eaglepack_inner(assets, &temporary_pack, control.clone(), None, false)?;
         let result = (|| -> Result<()> {
             let file = fs::File::open(&temporary_pack)?;
             let mut archive = zip::ZipArchive::new(file)?;
             let mut pack_json = None;
             for index in 0..archive.len() {
+                if is_cancelled() {
+                    bail!("export cancelled");
+                }
                 let mut entry = archive.by_index(index)?;
                 let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
                     continue;
                 };
                 if name == Path::new("pack.json") {
                     let mut bytes = Vec::new();
-                    std::io::copy(&mut entry, &mut bytes)?;
+                    copy_stream_with_cancellation(&mut entry, &mut bytes, &is_cancelled, &|_| {})?;
                     pack_json = Some(bytes);
                     continue;
                 }
@@ -2585,7 +2743,8 @@ impl Library {
                     fs::create_dir_all(parent)?;
                 }
                 let mut output = fs::File::create(target)?;
-                std::io::copy(&mut entry, &mut output)?;
+                copy_stream_with_cancellation(&mut entry, &mut output, &is_cancelled, &|_| {})?;
+                output.sync_data()?;
             }
             let pack: Value = serde_json::from_slice(
                 &pack_json.ok_or_else(|| anyhow::anyhow!("temporary eaglepack is invalid"))?,
@@ -2615,13 +2774,93 @@ impl Library {
                     "starredTags": tags.iter().filter(|entry| entry.starred).map(|entry| entry.name.clone()).collect::<Vec<_>>(),
                 }))?,
             )?;
+            if is_cancelled() {
+                bail!("export cancelled");
+            }
             Ok(())
         })();
         let _ = fs::remove_file(&temporary_pack);
         result?;
-        fs::rename(&staging_directory, &publish_target)?;
+        if is_cancelled() {
+            bail!("export cancelled");
+        }
+        rename_directory_no_overwrite(&staging_directory, &publish_target)?;
         cleanup.commit();
         Ok(())
+    }
+
+    pub fn export_bundle_jobs_with_control(
+        &self,
+        jobs: &[BundleExportJob],
+        control: Option<Arc<ImportControl>>,
+    ) -> BundleExportReport {
+        self.export_bundle_jobs_with_control_and_write_progress(jobs, control, None)
+    }
+
+    fn export_bundle_jobs_with_control_and_write_progress(
+        &self,
+        jobs: &[BundleExportJob],
+        control: Option<Arc<ImportControl>>,
+        write_progress: Option<&dyn Fn(u64)>,
+    ) -> BundleExportReport {
+        if let Some(control) = control.as_ref() {
+            control.add_total(jobs.len());
+        }
+        let mut report = BundleExportReport::default();
+        for (index, job) in jobs.iter().enumerate() {
+            let is_cancelled = || {
+                control
+                    .as_ref()
+                    .is_some_and(|control| control.is_cancelled())
+            };
+            if is_cancelled() {
+                report.cancelled = true;
+                report.remaining_indices.extend(index..jobs.len());
+                break;
+            }
+            let result = match &job.kind {
+                BundleExportJobKind::OriginalFile { source, target } => {
+                    copy_file_no_overwrite_with_cancellation_and_progress(
+                        source,
+                        target,
+                        &is_cancelled,
+                        write_progress,
+                    )
+                }
+                BundleExportJobKind::MetadataCsv { assets, target } => {
+                    write_file_no_overwrite(asset_metadata_csv(assets).as_bytes(), target)
+                }
+                BundleExportJobKind::Eaglepack { assets, target } => {
+                    self.export_eaglepack_inner(assets, target, control.clone(), None, false)
+                }
+                BundleExportJobKind::EagleLibrary { assets, target } => {
+                    self.export_eagle_library_with_control(assets, target, control.clone())
+                }
+            };
+            match result {
+                Ok(()) => {
+                    report.exported += 1;
+                    if let Some(control) = control.as_ref() {
+                        control.complete_one();
+                    }
+                }
+                Err(error) if is_cancelled() => {
+                    let _ = error;
+                    report.cancelled = true;
+                    report.remaining_indices.extend(index..jobs.len());
+                    break;
+                }
+                Err(error) => {
+                    report.failed += 1;
+                    report.failed_indices.push(index);
+                    report.errors.push(format!("{}: {error:#}", job.label));
+                    if let Some(control) = control.as_ref() {
+                        control.complete_one();
+                    }
+                }
+            }
+        }
+        report
     }
 
     pub fn export_eaglepack(&self, assets: &[Asset], destination: &Path) -> Result<()> {
@@ -2643,6 +2882,17 @@ impl Library {
         destination: &Path,
         control: Option<Arc<ImportControl>>,
         write_progress: Option<&dyn Fn(u64)>,
+    ) -> Result<()> {
+        self.export_eaglepack_inner(assets, destination, control, write_progress, true)
+    }
+
+    fn export_eaglepack_inner(
+        &self,
+        assets: &[Asset],
+        destination: &Path,
+        control: Option<Arc<ImportControl>>,
+        write_progress: Option<&dyn Fn(u64)>,
+        count_progress: bool,
     ) -> Result<()> {
         if destination.exists() {
             bail!("eaglepack destination already exists");
@@ -2673,7 +2923,7 @@ impl Library {
         {
             bail!("export cancelled");
         }
-        if let Some(control) = control.as_ref() {
+        if count_progress && let Some(control) = control.as_ref() {
             control.add_total(assets.len());
         }
         let temporary = parent.join(format!(
@@ -2891,7 +3141,7 @@ impl Library {
                     )?;
                 }
             }
-            if let Some(control) = control.as_ref() {
+            if count_progress && let Some(control) = control.as_ref() {
                 control.complete_one();
             }
         }
@@ -11999,6 +12249,249 @@ mod tests {
                     .file_name()
                     .to_string_lossy()
                     .starts_with(".aerie-writing-"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(output);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn bundle_cancel_during_original_copy_retries_and_verifies_all_formats() {
+        let root = std::env::temp_dir().join(format!("aerie-bundle-cancel-{}", Uuid::new_v4()));
+        let output =
+            std::env::temp_dir().join(format!("aerie-bundle-cancel-out-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-bundle-cancel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("bundle-noise.png");
+        image::RgbImage::from_pixel(24, 24, image::Rgb([80, 20, 120]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let large_bytes = (0..3 * 1024 * 1024 + 17)
+            .map(|index| ((index * 31 + 7) % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&asset.managed_path, &large_bytes).unwrap();
+        let source_hash = hex::encode(Sha256::digest(&large_bytes));
+        let sentinel = output.join("sentinel.txt");
+        let sentinel_bytes = b"bundle sentinel".to_vec();
+        fs::write(&sentinel, &sentinel_bytes).unwrap();
+        let csv_target = output.join("metadata.csv");
+        let original_target = output.join(&asset.name);
+        let pack_target = output.join("selection.eaglepack");
+        let eagle_library_target = output.join("eagle-library");
+        let jobs = vec![
+            BundleExportJob {
+                kind: BundleExportJobKind::MetadataCsv {
+                    assets: vec![asset.clone()],
+                    target: csv_target.clone(),
+                },
+                label: "metadata.csv".into(),
+            },
+            BundleExportJob {
+                kind: BundleExportJobKind::OriginalFile {
+                    source: asset.managed_path.clone(),
+                    target: original_target.clone(),
+                },
+                label: asset.name.clone(),
+            },
+            BundleExportJob {
+                kind: BundleExportJobKind::Eaglepack {
+                    assets: vec![asset.clone()],
+                    target: pack_target.clone(),
+                },
+                label: "selection.eaglepack".into(),
+            },
+            BundleExportJob {
+                kind: BundleExportJobKind::EagleLibrary {
+                    assets: vec![asset.clone()],
+                    target: eagle_library_target.clone(),
+                },
+                label: "eagle-library".into(),
+            },
+        ];
+        let control = Arc::new(ImportControl::default());
+        let saw_write = AtomicBool::new(false);
+        let cancel_during_copy = |copied: u64| {
+            if copied > 0 {
+                saw_write.store(true, AtomicOrdering::Relaxed);
+                control.cancel();
+            }
+        };
+        let report = library.export_bundle_jobs_with_control_and_write_progress(
+            &jobs,
+            Some(control.clone()),
+            Some(&cancel_during_copy),
+        );
+        assert!(report.cancelled);
+        assert!(saw_write.load(AtomicOrdering::Relaxed));
+        assert_eq!(report.exported, 1);
+        assert_eq!(report.remaining_indices, vec![1, 2, 3]);
+        assert_eq!(control.progress(), (1, 4));
+        assert!(csv_target.is_file());
+        assert!(!original_target.exists());
+        assert!(!pack_target.exists());
+        assert!(!eagle_library_target.exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".aerie"))
+                .count(),
+            0
+        );
+
+        let retry_jobs = report
+            .retry_indices()
+            .iter()
+            .filter_map(|index| jobs.get(*index).cloned())
+            .collect::<Vec<_>>();
+        let retry_control = Arc::new(ImportControl::default());
+        let read_only = Library::open_read_only(root.clone()).unwrap();
+        let retry =
+            read_only.export_bundle_jobs_with_control(&retry_jobs, Some(retry_control.clone()));
+        assert!(!retry.cancelled, "{:?}", retry.errors);
+        assert_eq!(retry.failed, 0, "{:?}", retry.errors);
+        assert_eq!(retry.exported, 3);
+        assert_eq!(retry_control.progress(), (3, 3));
+        assert_eq!(
+            hex::encode(Sha256::digest(fs::read(&original_target).unwrap())),
+            source_hash
+        );
+        assert!(fs::read_to_string(&csv_target).unwrap().contains(&asset.id));
+
+        let archive_file = fs::File::open(&pack_target).unwrap();
+        let mut archive = zip::ZipArchive::new(archive_file).unwrap();
+        let archive_name = safe_archive_file_name(&asset);
+        let original_entry = format!("{}.info/{archive_name}", asset.id);
+        let mut exported_original = Vec::new();
+        std::io::Read::read_to_end(
+            &mut archive
+                .by_name(&original_entry)
+                .expect("bundle original entry"),
+            &mut exported_original,
+        )
+        .unwrap();
+        assert_eq!(hex::encode(Sha256::digest(&exported_original)), source_hash);
+        assert!(archive.by_name("pack.json").is_ok());
+        assert!(
+            archive
+                .by_name(&format!("{}.info/_thumbnail.png", asset.id))
+                .is_ok()
+        );
+
+        let library_original = eagle_library_target
+            .join("images")
+            .join(format!("{}.info", asset.id))
+            .join(&archive_name);
+        assert_eq!(
+            hex::encode(Sha256::digest(fs::read(&library_original).unwrap())),
+            source_hash
+        );
+        assert!(eagle_library_target.join("metadata.json").is_file());
+        assert!(eagle_library_target.join("tags.json").is_file());
+        assert_eq!(fs::read(&sentinel).unwrap(), sentinel_bytes);
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".aerie"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(output);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn bundle_collision_and_missing_source_retry_recover_without_overwrite() {
+        let root = std::env::temp_dir().join(format!("aerie-bundle-error-{}", Uuid::new_v4()));
+        let output =
+            std::env::temp_dir().join(format!("aerie-bundle-error-out-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-bundle-error-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&output).unwrap();
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("recover-bundle.png");
+        image::RgbImage::from_pixel(16, 16, image::Rgb([1, 90, 180]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let original_bytes = fs::read(&asset.managed_path).unwrap();
+        let source_hash = hex::encode(Sha256::digest(&original_bytes));
+
+        let missing_target = output.join("missing-recovery.png");
+        let missing_job = vec![BundleExportJob {
+            kind: BundleExportJobKind::OriginalFile {
+                source: asset.managed_path.clone(),
+                target: missing_target.clone(),
+            },
+            label: "missing-recovery.png".into(),
+        }];
+        fs::remove_file(&asset.managed_path).unwrap();
+        let report = library.export_bundle_jobs_with_control(&missing_job, None);
+        assert_eq!(report.failed, 1);
+        assert!(!missing_target.exists());
+        fs::write(&asset.managed_path, &original_bytes).unwrap();
+        let retry = library.export_bundle_jobs_with_control(&missing_job, None);
+        assert_eq!(retry.failed, 0, "{:?}", retry.errors);
+        assert_eq!(
+            hex::encode(Sha256::digest(fs::read(&missing_target).unwrap())),
+            source_hash
+        );
+
+        let collision_target = output.join("collision.png");
+        let collision_bytes = b"existing destination".to_vec();
+        fs::write(&collision_target, &collision_bytes).unwrap();
+        let collision_job = vec![BundleExportJob {
+            kind: BundleExportJobKind::OriginalFile {
+                source: asset.managed_path.clone(),
+                target: collision_target.clone(),
+            },
+            label: "collision.png".into(),
+        }];
+        let report = library.export_bundle_jobs_with_control(&collision_job, None);
+        assert_eq!(report.failed, 1);
+        assert!(report.errors[0].contains("already exists"));
+        assert_eq!(fs::read(&collision_target).unwrap(), collision_bytes);
+        fs::remove_file(&collision_target).unwrap();
+        let retry = library.export_bundle_jobs_with_control(&collision_job, None);
+        assert_eq!(retry.failed, 0, "{:?}", retry.errors);
+        assert_eq!(
+            hex::encode(Sha256::digest(fs::read(&collision_target).unwrap())),
+            source_hash
+        );
+
+        let library_target = output.join("eagle-library");
+        fs::create_dir_all(&library_target).unwrap();
+        let library_sentinel = library_target.join("sentinel.txt");
+        fs::write(&library_sentinel, b"existing library").unwrap();
+        let library_job = vec![BundleExportJob {
+            kind: BundleExportJobKind::EagleLibrary {
+                assets: vec![asset.clone()],
+                target: library_target.clone(),
+            },
+            label: "eagle-library".into(),
+        }];
+        let report = library.export_bundle_jobs_with_control(&library_job, None);
+        assert_eq!(report.failed, 1);
+        assert_eq!(fs::read(&library_sentinel).unwrap(), b"existing library");
+        fs::remove_dir_all(&library_target).unwrap();
+        let retry = library.export_bundle_jobs_with_control(&library_job, None);
+        assert_eq!(retry.failed, 0, "{:?}", retry.errors);
+        assert!(library_target.join("metadata.json").is_file());
+        assert_eq!(
+            fs::read_dir(&output)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".aerie"))
                 .count(),
             0
         );
