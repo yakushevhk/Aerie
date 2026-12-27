@@ -4543,6 +4543,42 @@ impl Aerie {
         cx.notify();
     }
 
+    fn set_library_icon(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a library icon image".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            let outcome = image::open(path).and_then(|image| {
+                                image.thumbnail(512, 512).save(root.join("icon.png"))
+                            });
+                            app.status = match outcome {
+                                Ok(()) => "Library icon updated".into(),
+                                Err(error) => format!("Library icon failed: {error:#}"),
+                            };
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Library icon selection cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("File picker error: {error:#}"),
+                    Err(error) => app.status = format!("File picker channel closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn backup_library(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
             self.status = "Library is not available".into();
@@ -5721,6 +5757,11 @@ impl Aerie {
                 .map(|row| (row.0, row.1, row.2, row.3))
             })
             .collect();
+        let library_icon = self
+            .library
+            .as_ref()
+            .map(|library| library.root.join("icon.png"))
+            .filter(|path| path.exists());
 
         v_flex()
             .w(px(252.0))
@@ -5733,20 +5774,34 @@ impl Aerie {
             .py_4()
             .gap_4()
             .child(
-                v_flex()
-                    .gap(px(2.0))
-                    .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .children(library_icon.map(|path| {
                         div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0x191b20))
-                            .child("Aerie"),
-                    )
+                            .size(px(38.0))
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .bg(rgb(0xe8eaf0))
+                            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+                            .into_any_element()
+                    }))
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x828792))
-                            .child("Reference library"),
+                        v_flex()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x191b20))
+                                    .child("Aerie"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x828792))
+                                    .child("Reference library"),
+                            ),
                     ),
             )
             .child(
@@ -5791,6 +5846,13 @@ impl Aerie {
                             .on_click(cx.listener(|this, _, _, cx| this.backup_library(cx))),
                     )
                     .child(
+                        Button::new("set-library-icon")
+                            .ghost()
+                            .xsmall()
+                            .label("Set library icon…")
+                            .on_click(cx.listener(|this, _, _, cx| this.set_library_icon(cx))),
+                    )
+                    .child(
                         Button::new("open-auto-import")
                             .ghost()
                             .xsmall()
@@ -5801,7 +5863,8 @@ impl Aerie {
                                     let _ = std::fs::create_dir_all(&directory);
                                     cx.open_with_system(&directory);
                                     this.status = format!(
-                                        "Drop files into auto-import folder · {directory:?}"
+                                        "Drop files into auto-import folder · {}",
+                                        directory.display()
                                     );
                                     cx.notify();
                                 }
