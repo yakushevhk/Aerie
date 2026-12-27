@@ -754,6 +754,7 @@ struct Aerie {
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    preview_audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
@@ -1283,6 +1284,7 @@ impl Aerie {
             audio_progress_bounds: Rc::new(RefCell::new(None)),
             video_progress_bounds: Rc::new(RefCell::new(None)),
             preview_video_progress_bounds: Rc::new(RefCell::new(None)),
+            preview_audio_progress_bounds: Rc::new(RefCell::new(None)),
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
@@ -10609,6 +10611,166 @@ impl Aerie {
                     .child("Video preview unavailable")
                     .into_any_element()
             }
+        } else if asset.is_audio() {
+            let playing_here = self.playback_asset.as_deref() == Some(asset.id.as_str());
+            let position = if playing_here {
+                self.audio_sink
+                    .as_ref()
+                    .map(|sink| sink.get_pos().as_secs_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let progress = asset
+                .duration_seconds
+                .filter(|duration| *duration > 0.0)
+                .map(|duration| (position / duration).clamp(0.0, 1.0) as f32)
+                .unwrap_or(0.0);
+            let bounds_cell = self.preview_audio_progress_bounds.clone();
+            let click_bounds = self.preview_audio_progress_bounds.clone();
+            let mut surface = div()
+                .relative()
+                .max_w(px(760.0))
+                .max_h(px(520.0))
+                .rounded_xl()
+                .overflow_hidden()
+                .bg(rgb(0x17181c))
+                .shadow_lg();
+            if let Some(thumbnail) = asset.thumbnail_path.clone() {
+                surface = surface.child(img(thumbnail).object_fit(ObjectFit::Contain));
+            } else {
+                surface = surface.child(
+                    div()
+                        .w(px(640.0))
+                        .h(px(280.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(0xffffff))
+                        .child(asset.extension.to_uppercase()),
+                );
+            }
+            surface
+                .children(playing_here.then(|| {
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .h(px(4.0))
+                        .w(px(760.0 * progress))
+                        .bg(rgb(0x3975f5))
+                        .into_any_element()
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(10.0))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                let fraction = click_bounds
+                                    .borrow()
+                                    .map(|bounds| {
+                                        (event.position.x.as_f32() - bounds.origin.x.as_f32())
+                                            / bounds.size.width.as_f32().max(1.0)
+                                    })
+                                    .unwrap_or(0.0);
+                                cx.stop_propagation();
+                                this.seek_audio_fraction(fraction as f64, cx);
+                            }),
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    *bounds_cell.borrow_mut() = Some(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .pb_3()
+                        .child(
+                            h_flex()
+                                .id("preview-audio-transport")
+                                .gap_1()
+                                .px_2()
+                                .py_1()
+                                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                                .rounded_full()
+                                .bg(rgba(0x17181cd8))
+                                .child(
+                                    Button::new("preview-audio-back")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("-5s")
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.seek_audio(-5.0, cx)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("preview-audio-toggle")
+                                        .secondary()
+                                        .xsmall()
+                                        .label(
+                                            if playing_here
+                                                && self
+                                                    .audio_sink
+                                                    .as_ref()
+                                                    .is_some_and(|sink| !sink.is_paused())
+                                            {
+                                                "Pause"
+                                            } else {
+                                                "Play"
+                                            },
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.toggle_playback(cx)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("preview-audio-forward")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("+5s")
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.seek_audio(5.0, cx)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("preview-audio-volume-down")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Vol-")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.adjust_audio_volume(-0.1, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("preview-audio-volume-up")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Vol+")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.adjust_audio_volume(0.1, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element()
         } else if let Some(thumbnail) = asset.thumbnail_path.clone() {
             div()
                 .max_w(px(760.0))
