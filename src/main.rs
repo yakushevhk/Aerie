@@ -144,6 +144,9 @@ struct Preferences {
     minimum_rating: Option<u8>,
     card_width: Option<f32>,
     layout_mode: Option<LayoutMode>,
+    show_sidebar: Option<bool>,
+    show_inspector: Option<bool>,
+    selection: Option<SidebarSelection>,
 }
 
 impl LayoutMode {
@@ -764,7 +767,10 @@ impl Aerie {
             focus_handle,
             assets,
             smart_folders,
-            selection: SidebarSelection::All,
+            selection: preferences
+                .selection
+                .clone()
+                .unwrap_or(SidebarSelection::All),
             selected_asset: None,
             selected_assets: HashSet::new(),
             sort_mode: preferences.sort_mode.unwrap_or(SortMode::Newest),
@@ -795,8 +801,8 @@ impl Aerie {
             preview_drag_mode: None,
             preview_drag: None,
             random_seed: Utc::now().timestamp() as u64,
-            show_sidebar: true,
-            show_inspector: true,
+            show_sidebar: preferences.show_sidebar.unwrap_or(true),
+            show_inspector: preferences.show_inspector.unwrap_or(true),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -1915,6 +1921,12 @@ impl Aerie {
                         self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
                         self.card_width = preferences.card_width.unwrap_or(176.0);
                         self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                        self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
+                        self.show_inspector = preferences.show_inspector.unwrap_or(true);
+                        self.selection = preferences
+                            .selection
+                            .clone()
+                            .unwrap_or(SidebarSelection::All);
                         self.library = Some(library);
                         self.selected_asset = None;
                         self.selected_assets.clear();
@@ -2035,6 +2047,9 @@ impl Aerie {
                 minimum_rating: Some(self.minimum_rating),
                 card_width: Some(self.card_width),
                 layout_mode: Some(self.layout_mode),
+                show_sidebar: Some(self.show_sidebar),
+                show_inspector: Some(self.show_inspector),
+                selection: Some(self.selection.clone()),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -2179,21 +2194,25 @@ impl Aerie {
 
     fn on_view_all(&mut self, _: &ViewAllMode, _: &mut Window, cx: &mut Context<Self>) {
         self.selection = SidebarSelection::All;
+        self.save_preferences();
         cx.notify();
     }
 
     fn on_view_unfiled(&mut self, _: &ViewUnfiledMode, _: &mut Window, cx: &mut Context<Self>) {
         self.selection = SidebarSelection::Unfiled;
+        self.save_preferences();
         cx.notify();
     }
 
     fn on_view_untagged(&mut self, _: &ViewUntaggedMode, _: &mut Window, cx: &mut Context<Self>) {
         self.selection = SidebarSelection::Untagged;
+        self.save_preferences();
         cx.notify();
     }
 
     fn on_view_recent(&mut self, _: &ViewRecentMode, _: &mut Window, cx: &mut Context<Self>) {
         self.selection = SidebarSelection::Recent;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -2208,6 +2227,7 @@ impl Aerie {
 
     fn on_view_trash(&mut self, _: &ViewTrashMode, _: &mut Window, cx: &mut Context<Self>) {
         self.selection = SidebarSelection::Trash;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -2250,6 +2270,7 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.show_sidebar = !self.show_sidebar;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -2260,6 +2281,7 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.show_inspector = !self.show_inspector;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -2272,6 +2294,7 @@ impl Aerie {
         let show = !(self.show_sidebar || self.show_inspector);
         self.show_sidebar = show;
         self.show_inspector = show;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -2873,6 +2896,12 @@ impl Aerie {
                                     app.card_width = preferences.card_width.unwrap_or(176.0);
                                     app.layout_mode =
                                         preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                                    app.show_sidebar = preferences.show_sidebar.unwrap_or(true);
+                                    app.show_inspector = preferences.show_inspector.unwrap_or(true);
+                                    app.selection = preferences
+                                        .selection
+                                        .clone()
+                                        .unwrap_or(SidebarSelection::All);
                                     app.selected_asset = None;
                                     app.selected_assets.clear();
                                 }
@@ -4317,6 +4346,7 @@ impl Aerie {
                 this.selection = selection.clone();
                 this.selected_color = None;
                 this.preview_open = false;
+                this.save_preferences();
                 cx.notify();
                 let _ = window;
             }))
@@ -4920,6 +4950,7 @@ impl Aerie {
                 }
                 this.selection = selection.clone();
                 this.selected_color = None;
+                this.save_preferences();
                 cx.notify();
             }))
             .child(
