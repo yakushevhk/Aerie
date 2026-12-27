@@ -123,3 +123,79 @@ Validation host: Linux x86_64, Rust 1.101.0, nested Weston/GPUI, synthetic local
 | Manual GPUI 1280 compact light | PASS, click-selected card populated narrow inspector; evidence committed |
 | Manual/visual GPUI 800 dark | PARTIAL, narrow inspector visible; no true drawer/filter popup yet; evidence committed |
 | Real default library portable migration | PASS, zero absolute managed paths after opening |
+
+# AERIE-NARROW-DESIGN / OWNER-COMPOSITION bounded visual closeout
+
+Assessed implementation head: `d4a61057bdcd26ac91112c8d287040abab8b2d59` (`feat: redesign responsive asset browser composition`). Baseline for visual comparison: `fd60acc3f8da1d6ed4472bba03b578f1000a4c80` / implementation snapshot `fb38cbf349c34e683eabf98326a4bc65398daadd`. This closeout documentation is a later commit; the assessed code and committed evidence snapshot is exactly `d4a6105`.
+
+Validation host: Linux x86_64, Rust 1.101.0, real nested Weston/GPUI application, Russian UI locale, identical local synthetic 74-asset design fixture for baseline/final captures. The fixture contains mixed landscape/portrait/square/wide abstract and photo-like generated images plus long Cyrillic filenames; no copyrighted assets or protected Eagle code/assets were copied. Public Eagle 4 references were used only as separate visual design references and are not committed.
+
+## Product-level visual acceptance
+
+| Requirement | Status | Verified result |
+|---|---|---|
+| Calm image-first browser, not admin/form dashboard | PASS | Baseline/final composites show the permanent form rows, dense filter wall, raw path/port status and mostly empty inspector replaced by a central masonry hero, quiet hierarchy, one toolbar and restrained footer. Evidence: `docs/evidence/comparison-wide-light.png`, `docs/evidence/comparison-compact-dark.png`. |
+| Wide default composition | PASS | At 1440×900 and 1920×1080 the default home view uses a 240px sidebar, one 52px toolbar, 24px footer and large mixed-aspect masonry cards. Evidence: `responsive-1440x900-light.png`, `responsive-1440x900-dark.png`, `responsive-1920x1080-light.png`, `responsive-1920x1080-dark.png`. |
+| Compact layout | PASS | Below 1100px the sidebar becomes a 54px icon/count rail and the grid remains the primary surface; first cards start immediately below the toolbar rather than around mid-window. Evidence: `responsive-800x600-light.png`, `responsive-800x600-dark.png`, `responsive-1024x768-light.png`, `responsive-1024x768-dark.png`. Compact rail abbreviations are visually unclipped but still semantically compressed. |
+| True narrow inspector drawer | PASS | Below 1100px selecting an asset opens a 300px right overlay drawer over the grid; backdrop click or Escape closes it and Ctrl+Alt+2 restores it. Manual evidence: `interaction-800-dark-inspector-drawer.png`. Wide screens keep a docked inspector. |
+| Inspector only when useful | PASS | The default home state has no empty inspector; selection opens it, multi-select shows a compact `выбрано: 2` state, and deselection/narrow Escape closes it. Manual evidence: `interaction-1440-light-selected.png`, `interaction-1440-light-multiselect.png`. |
+| Search always usable | PASS | Search remains visible at every accepted width, including the compact rail layout. Manual typing `wave` filtered the fixture to six matching assets and the cleanable control restored the full grid. Evidence: `interaction-1440-light-search.png`. |
+| One compact toolbar plus overflow | PARTIAL | Primary controls are on one toolbar; secondary controls are hidden behind `⋯`. At 800px the overflow row now fits without right-side loss in the normal All-asset state and remains horizontally scrollable as a fallback when extra custom-order controls exist. Evidence: `interaction-800-dark-overflow.png`. Horizontal overflow is a functional fallback, not ideal product design. |
+| Filter chips/popover, preserve all filters | PASS | Advanced fields moved from the permanent vertical wall into a centered scrollable 720×520 dialog with Reset/Apply. Shape filter was manually cycled/applied, produced a Russian active pill (`Горизонтальные ×`), the pill click removed it and Reset restored defaults. Evidence: `interaction-1440-light-filter-dialog.png`, `interaction-1440-light-filter-active.png`. All pre-existing advanced controls remain present. |
+| Folder/tag creation contextual | PASS | Permanent creation input rows are hidden; folder/tag `+` controls reveal localized creation rows. Manual creation was exercised before fixture cleanup; final evidence shows both localized rows without mutating the fixture. Evidence: `interaction-1440-light-folder-tag-workflow.png`. |
+| Duplicate workflow only when active | PASS | Normal home view has no duplicate scan warning/workflow panel. Selecting `Дубликаты` shows only the active duplicate smart-folder state and concise non-truncated `Изменить`/`Удалить` controls. Evidence: `interaction-1440-light-duplicates.png`. |
+| Status/path/port clutter | PASS | Footer now shows only count plus a subtle localized status such as `74 объектов · Библиотека готова`; raw library path and API port are not user-facing chrome. |
+| Mixed RU/EN | PARTIAL | Primary navigation, toolbar, pills, inspector selection count, creation placeholders, smart-folder actions and empty-state strings are localized. Filter query syntax examples and some proper nouns/format names remain Latin/English by design; complete translation coverage is not claimed. |
+| Theme tokens / AA contrast | PASS | Accent white on `#2f68dd` measures 5.07:1. Representative WCAG contrast calculations: light primary 14.46:1, light sidebar 5.09:1, light secondary 5.60:1, dark primary 12.73:1, dark secondary 7.01:1, dark sidebar 7.54:1. No fixed light-only inspector/filter colors were observed in dark captures. |
+| Attractive synthetic fixtures | PASS | Final wide captures use generated mixed-aspect abstract/photo-like images (waves, skyline, botanical, collage, gradient landscapes), not solid red/blue/green placeholder grids or copied assets. |
+| Official Eagle comparison | PARTIAL | Public Eagle 4 interface references were reviewed separately before finalizing. The final composition follows the same broad product shape: quiet left hierarchy, image-dominant masonry, compact top controls and restrained chrome. It is an analog, not a pixel copy; no proprietary assets/code were used. |
+| No clipping / reachable controls | PARTIAL | Accepted normal states show no clipped primary toolbar, grid or duplicate controls. Search placeholder and long asset names intentionally ellipsize; compact rail labels are abbreviated; horizontally scrollable overflow is a fallback rather than proof that every possible custom-order state fits without scrolling. |
+| Keyboard/focus behavior | PARTIAL | Search keyboard input, Escape drawer close and Ctrl+Alt+2 restore were manually verified in the real app. Full focus rings, focus trapping and platform accessibility semantics remain unsupported/incomplete. |
+| Dynamic resize | PARTIAL | Separate real Weston viewport sizes verify the responsive breakpoints, but continuous mouse-drag resize was not manually captured in this gate. |
+| Drag/drop and export cancellation | BLOCKED/UNSUPPORTED | Not part of the completed visual slice. Export cancellation remains a documented gap outside this commit. |
+| First-frame/input-to-paint | BLOCKED/UNSUPPORTED | True compositor first-frame and input-to-paint p95/p99 were not measurable with the available nested-Weston harness. API health readiness during matrix launches ranged 166–504ms (median 324ms), but this is explicitly not a first-frame or input latency measurement. |
+
+## Layout measurements
+
+Logical measurements use default home state with no inspector: toolbar 52px, footer 24px, wide sidebar 240px, compact rail 54px, narrow overlay drawer 300px, wide inline inspector 288px and compact inline inspector 272px.
+
+| Viewport | Sidebar | Grid viewport | Width ratio | Height ratio | Grid area ratio |
+|---|---:|---:|---:|---:|---:|
+| 800×600 | 54px | 746×524px | 93.2% | 87.3% | 81.4% |
+| 1024×768 | 54px | 970×692px | 94.7% | 90.1% | 85.4% |
+| 1280×800 | 240px | 1040×724px | 81.2% | 90.5% | 73.5% |
+| 1440×900 | 240px | 1200×824px | 83.3% | 91.6% | 76.3% |
+| 1920×1080 | 240px | 1680×1004px | 87.5% | 93.0% | 81.3% |
+
+With a docked inspector open, the wide grid remains functional but smaller: approximately 912×824px at 1440×900 (58.0% area) and 768×724px at 1280×800 (54.3% area). At narrow widths the underlying grid keeps the full compact-layout width while the inspector is an overlay rather than permanent layout consumption.
+
+## Responsive evidence matrix
+
+| Size/theme | scale 1 | scale 2 |
+|---|---|---|
+| 800×600 light/dark | PASS, captured | PASS, captured |
+| 1024×768 light/dark | PASS, captured | PASS, captured |
+| 1280×800 light/dark | PASS, captured | PASS, captured |
+| 1440×900 light/dark | PASS, captured | BLOCKED, resulting 2880×1800 capture exceeds available host geometry |
+| 1920×1080 light/dark | PASS, captured | BLOCKED, resulting 3840×2160 capture exceeds available host geometry |
+
+Committed evidence files use `responsive-{size}-{theme}.png` for scale 1 and `responsive-{size}-{theme}-2x.png` for scale 2. The scale-2 files are real Weston `--scale=2` captures, not resized scale-1 images.
+
+## Verification at d4a6105
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | PASS |
+| `cargo test --locked` | PASS, 103 library tests + 5 binary tests, 0 failed |
+| `cargo clippy --locked --all-targets` | PASS, exit 0; warnings remain and this is not a zero-warning gate |
+| Real native captures | PASS, nested Weston/GPUI only; no mocked browser/DOM substitute |
+| Manual search | PASS, typed query and clear control |
+| Manual filter apply/remove/reset | PASS |
+| Manual selected inspector/multi-select | PASS |
+| Manual narrow drawer open/Esc/restore | PASS |
+| Manual folder/tag creation controls | PASS |
+| Manual duplicate active state | PASS |
+| Manual compact overflow | PASS for normal state; horizontally scrollable fallback remains PARTIAL |
+| First-frame/input-to-paint p95/p99 | BLOCKED/UNSUPPORTED, not fabricated |
+| Full accessibility semantics/focus trap | PARTIAL/UNSUPPORTED |
+| Hosted CI | PENDING at the time this documentation was written; do not treat it as green until the exact run completes |
