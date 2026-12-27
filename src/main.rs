@@ -519,6 +519,7 @@ struct Aerie {
     height_filter: String,
     imported_date_filter: String,
     modified_date_filter: String,
+    pending_preferences_sync: Option<Preferences>,
     preview_open: bool,
     asset_context_menu: Option<(String, f32, f32)>,
     slideshow_active: bool,
@@ -903,6 +904,7 @@ impl Aerie {
             height_filter: preferences.height_filter.clone().unwrap_or_default(),
             imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
             modified_date_filter: preferences.modified_date_filter.clone().unwrap_or_default(),
+            pending_preferences_sync: None,
             preview_open: false,
             asset_context_menu: None,
             slideshow_active: false,
@@ -3509,6 +3511,36 @@ impl Aerie {
                                         .selection
                                         .clone()
                                         .unwrap_or(SidebarSelection::All);
+                                    app.filter_panel_open =
+                                        preferences.filter_panel_open.unwrap_or(false);
+                                    app.shape_filter =
+                                        preferences.shape_filter.unwrap_or(ShapeFilter::Any);
+                                    app.annotation_filter = preferences
+                                        .annotation_filter
+                                        .unwrap_or(AnnotationFilter::Any);
+                                    app.advanced_filter_exclude =
+                                        preferences.advanced_filter_exclude.unwrap_or(false);
+                                    app.duration_filter =
+                                        preferences.duration_filter.clone().unwrap_or_default();
+                                    app.size_filter =
+                                        preferences.size_filter.clone().unwrap_or_default();
+                                    app.bpm_filter =
+                                        preferences.bpm_filter.clone().unwrap_or_default();
+                                    app.camera_filter =
+                                        preferences.camera_filter.clone().unwrap_or_default();
+                                    app.width_filter =
+                                        preferences.width_filter.clone().unwrap_or_default();
+                                    app.height_filter =
+                                        preferences.height_filter.clone().unwrap_or_default();
+                                    app.imported_date_filter = preferences
+                                        .imported_date_filter
+                                        .clone()
+                                        .unwrap_or_default();
+                                    app.modified_date_filter = preferences
+                                        .modified_date_filter
+                                        .clone()
+                                        .unwrap_or_default();
+                                    app.pending_preferences_sync = Some(preferences.clone());
                                     app.operation_undo = operation_history.undo;
                                     app.operation_redo = operation_history.redo;
                                     app.selected_asset = None;
@@ -8662,6 +8694,28 @@ impl Aerie {
 
 impl Render for Aerie {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(preferences) = self.pending_preferences_sync.take() {
+            for (input, value) in [
+                (&self.duration_filter_input, preferences.duration_filter),
+                (&self.size_filter_input, preferences.size_filter),
+                (&self.bpm_filter_input, preferences.bpm_filter),
+                (&self.camera_filter_input, preferences.camera_filter),
+                (&self.width_filter_input, preferences.width_filter),
+                (&self.height_filter_input, preferences.height_filter),
+                (
+                    &self.imported_date_filter_input,
+                    preferences.imported_date_filter,
+                ),
+                (
+                    &self.modified_date_filter_input,
+                    preferences.modified_date_filter,
+                ),
+            ] {
+                input.update(cx, |input, cx| {
+                    input.set_value(value.unwrap_or_default(), window, cx)
+                });
+            }
+        }
         let assets = self.active_assets();
         let count = assets.len();
         let sidebar = self.sidebar(cx);
