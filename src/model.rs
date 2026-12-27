@@ -40,6 +40,8 @@ pub struct Asset {
     pub folders: Vec<String>,
     #[serde(default)]
     pub order: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub pinned: BTreeMap<String, i64>,
     pub palette: Vec<String>,
     pub sha256: String,
     pub imported_at: DateTime<Utc>,
@@ -815,6 +817,16 @@ pub fn sort_assets_manual_order(assets: &mut [Asset], folder_id: &str) {
     });
 }
 
+pub fn sort_assets_pinned(assets: &mut [Asset], folder_id: &str) {
+    assets.sort_by(|a, b| {
+        b.pinned
+            .get(folder_id)
+            .copied()
+            .unwrap_or(0)
+            .cmp(&a.pinned.get(folder_id).copied().unwrap_or(0))
+    });
+}
+
 pub fn default_smart_folders() -> Vec<SmartFolder> {
     vec![
         SmartFolder {
@@ -890,6 +902,7 @@ mod tests {
             tags: vec!["print".into()],
             folders: vec!["Inspiration".into()],
             order: Default::default(),
+            pinned: Default::default(),
             palette: vec![],
             sha256: "hash".into(),
             imported_at: Utc::now(),
@@ -952,6 +965,7 @@ mod tests {
             tags: Vec::new(),
             folders: Vec::new(),
             order: Default::default(),
+            pinned: Default::default(),
             palette: Vec::new(),
             sha256: String::new(),
             imported_at: Utc::now(),
@@ -972,8 +986,13 @@ mod tests {
 
         small.order.insert("folder".into(), 20.0);
         large.order.insert("folder".into(), 10.0);
-        let mut manual = vec![small, large];
+        let mut manual = vec![small.clone(), large.clone()];
         sort_assets_manual_order(&mut manual, "folder");
         assert_eq!(manual[0].id, "large");
+
+        let mut pinned = vec![large, small];
+        pinned[1].pinned.insert("folder".into(), 10);
+        sort_assets_pinned(&mut pinned, "folder");
+        assert_eq!(pinned[0].id, "small");
     }
 }

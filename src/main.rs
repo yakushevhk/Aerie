@@ -1,6 +1,6 @@
 use aerie::model::{
     Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
-    TagGroup, sort_assets_by_order, sort_assets_manual_order,
+    TagGroup, sort_assets_by_order, sort_assets_manual_order, sort_assets_pinned,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -982,6 +982,11 @@ impl Aerie {
                 hasher.finish()
             });
         }
+        if let Some(entry) = self.selected_folder_entry() {
+            if entry.order_by.as_deref() != Some("RANDOM") {
+                sort_assets_pinned(&mut assets, &entry.id);
+            }
+        }
         assets
     }
 
@@ -1943,6 +1948,55 @@ impl Aerie {
                 .map(|asset| asset.id.clone())
                 .collect()
         }
+    }
+
+    fn toggle_pin_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.selected_folder_entry() else {
+            self.status = "Pin is available inside a folder".into();
+            cx.notify();
+            return;
+        };
+        let ids = self.selected_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let all_pinned = ids.iter().all(|id| {
+            self.assets
+                .iter()
+                .find(|asset| asset.id == *id)
+                .is_some_and(|asset| asset.pinned.contains_key(&entry.id))
+        });
+        let now = Utc::now().timestamp_millis();
+        let mut changed = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            if let Some(asset_index) = self.assets.iter().position(|asset| asset.id == *id) {
+                let asset = &mut self.assets[asset_index];
+                if all_pinned {
+                    asset.pinned.remove(&entry.id);
+                } else {
+                    asset.pinned.insert(entry.id.clone(), now - index as i64);
+                }
+                changed.push(asset.clone());
+            }
+        }
+        if let Some(library) = self.library.as_mut() {
+            let mut failed = 0;
+            for asset in &changed {
+                if library.update_asset(asset).is_err() {
+                    failed += 1;
+                }
+            }
+            self.status = if failed == 0 {
+                format!(
+                    "{} · {} assets",
+                    if all_pinned { "Unpinned" } else { "Pinned" },
+                    changed.len()
+                )
+            } else {
+                format!("Pin update failed for {failed} assets")
+            };
+        }
+        cx.notify();
     }
 
     fn mutate_selected(&mut self, cx: &mut Context<Self>, mutate: impl Fn(&mut Asset)) {
@@ -4380,7 +4434,15 @@ impl Aerie {
         } else {
             format_size(asset.size_bytes)
         };
-        let meta = format!("{} · {}", asset.kind(), detail);
+        let pinned_in_folder = self
+            .selected_folder_entry()
+            .is_some_and(|entry| asset.pinned.contains_key(&entry.id));
+        let meta = format!(
+            "{}{} · {}",
+            if pinned_in_folder { "PIN · " } else { "" },
+            asset.kind(),
+            detail
+        );
         let art = artwork(&asset, card_width, art_height, false);
         let card = v_flex()
             .id(("asset", index))
@@ -4758,6 +4820,21 @@ impl Aerie {
                     .join(format!("{}.{}", asset.id, asset.extension))
                     .exists()
             });
+        let pin_label = self.selected_folder_entry().map(|entry| {
+            let ids = self.selected_ids();
+            if !ids.is_empty()
+                && ids.iter().all(|id| {
+                    self.assets
+                        .iter()
+                        .find(|asset| asset.id == *id)
+                        .is_some_and(|asset| asset.pinned.contains_key(&entry.id))
+                })
+            {
+                "Unpin"
+            } else {
+                "Pin"
+            }
+        });
         let (can_undo_edit, can_redo_edit) = if asset.is_image() {
             self.library
                 .as_ref()
@@ -4906,7 +4983,17 @@ impl Aerie {
                                     .xsmall()
                                     .label("Clear")
                                     .on_click(cx.listener(|this, _, _, cx| this.clear_folders(cx))),
-                            ),
+                            )
+                            .children(pin_label.map(|label| {
+                                Button::new("toggle-pin")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(label)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_pin_selected(cx)),
+                                    )
+                                    .into_any_element()
+                            })),
                     ),
             )
             .child(

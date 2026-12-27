@@ -317,6 +317,7 @@ fn handle(
                         .map(str::to_string)
                         .collect();
                 }
+                apply_ordering_metadata(asset, item);
                 library.update_asset(asset)?;
                 updated += 1;
             }
@@ -398,6 +399,7 @@ fn handle(
                         .map(str::to_string)
                         .collect();
                 }
+                apply_ordering_metadata(asset, &body_json);
                 library.update_asset(asset)?;
                 Ok(json!(asset))
             })
@@ -1318,6 +1320,31 @@ fn with_library_mut<T>(
 ) -> anyhow::Result<T> {
     let mut library = Library::open(root.clone())?;
     f(&mut library)
+}
+
+fn apply_ordering_metadata(asset: &mut Asset, body: &Value) {
+    if let Some(order) = body.get("order").and_then(Value::as_object) {
+        asset.order = order
+            .iter()
+            .filter_map(|(folder_id, value)| {
+                value
+                    .as_f64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
+                    .map(|order| (folder_id.clone(), order))
+            })
+            .collect();
+    }
+    if let Some(pinned) = body.get("pinned").and_then(Value::as_object) {
+        asset.pinned = pinned
+            .iter()
+            .filter_map(|(folder_id, value)| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse::<i64>().ok()))
+                    .map(|pinned| (folder_id.clone(), pinned))
+            })
+            .collect();
+    }
 }
 
 fn sort_assets_by_request(

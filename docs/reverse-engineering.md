@@ -17,7 +17,7 @@ An Eagle library is a directory whose name ends in `.library`. Important observe
 - per-item `metadata.json` beside the original file;
 - generated preview files using a `_thumbnail.png` naming convention;
 - item fields including `id`, `name`, `ext`, `tags`, `folders`, `isDeleted`, `url`, `annotation`, `modificationTime` and `star`;
-- folder IDs in item metadata resolved through the library folder catalog, with folder/smart-folder `coverId`/`orderBy` metadata and per-item `order` fractional manual-order values keyed by folder ID;
+- folder IDs in item metadata resolved through the library folder catalog, with folder/smart-folder `coverId`/`orderBy` metadata and per-item `order` fractional manual-order values and `pinned` timestamp priority values keyed by folder ID;
 - smart-folder rule objects using property/method/value triples, condition groups with AND/OR matching and boolean inversion, plus parent smart-folder inheritance;
 - Eaglepack packages as zip archives containing `pack.json` plus per-item `<id>.info` directories;
 - media metadata for duration/BPM and camera fields such as camera model, ISO, aperture, focal length, shutter and capture timestamp.
