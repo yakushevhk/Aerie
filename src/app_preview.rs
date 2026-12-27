@@ -1539,9 +1539,9 @@ impl Aerie {
                                             .outline()
                                             .xsmall()
                                             .label(if self.preview_grayscale {
-                                                "B&W on"
+                                                tr("B&W on")
                                             } else {
-                                                "B&W"
+                                                tr("B&W")
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_preview_grayscale(cx)
@@ -1555,9 +1555,9 @@ impl Aerie {
                                                 if self.preview_drag_mode
                                                     == Some(PreviewDragMode::Annotation)
                                                 {
-                                                    "Annotating: drag on image"
+                                                    tr("Annotating: drag on image")
                                                 } else {
-                                                    "Annotate"
+                                                    tr("Annotate")
                                                 },
                                             )
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1579,9 +1579,9 @@ impl Aerie {
                                                 if self.preview_drag_mode
                                                     == Some(PreviewDragMode::Crop)
                                                 {
-                                                    "Crop: drag on image"
+                                                    tr("Crop: drag on image")
                                                 } else {
-                                                    "Crop"
+                                                    tr("Crop")
                                                 },
                                             )
                                             .on_click(cx.listener(|this, _, _, cx| {

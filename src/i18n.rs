@@ -178,6 +178,12 @@ pub fn tr(english: &'static str) -> &'static str {
         "Edit selected smart folder" => "Изменить",
         "Export" => "Экспорт",
         "Fit" => "По размеру",
+        "B&W" => "Ч/б",
+        "B&W on" => "Ч/б вкл",
+        "Annotate" => "Аннотировать",
+        "Annotating: drag on image" => "Аннотация: потяните по изображению",
+        "Crop" => "Кадрировать",
+        "Crop: drag on image" => "Кадрирование: потяните по изображению",
         "Flip H" => "Отразить горизонтально",
         "Frame thumb" => "Кадр в миниатюру",
         "Import images, videos, fonts and design files. Aerie copies them into an open library you control." => {
