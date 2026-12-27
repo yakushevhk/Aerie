@@ -3001,14 +3001,12 @@ impl Aerie {
     }
 
     fn push_smart_folder_history(&mut self) {
-        if !self.smart_folders.is_empty() {
-            self.operation_undo
-                .push(OperationHistoryEntry::SmartFolders(
-                    self.smart_folders.clone(),
-                ));
-            self.operation_redo.clear();
-            self.persist_operation_history();
-        }
+        self.operation_undo
+            .push(OperationHistoryEntry::SmartFolders(
+                self.smart_folders.clone(),
+            ));
+        self.operation_redo.clear();
+        self.persist_operation_history();
     }
 
     fn replace_smart_folders_from_snapshot(
