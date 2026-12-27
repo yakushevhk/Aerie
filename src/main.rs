@@ -18,6 +18,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -76,7 +77,7 @@ impl Render for AssetDrag {
                     .h(px(48.0))
                     .rounded_lg()
                     .bg(rgb(0x3975f5).opacity(0.88))
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(th(0xffffff, 0x24262d)))
                     .text_xs()
                     .flex()
                     .items_center()
@@ -145,6 +146,16 @@ struct ShortcutSpec {
     action: &'static str,
     label: &'static str,
     default: &'static str,
+}
+
+static UI_DARK_MODE: AtomicBool = AtomicBool::new(false);
+
+fn th(light: u32, dark: u32) -> u32 {
+    if UI_DARK_MODE.load(Ordering::Relaxed) {
+        dark
+    } else {
+        light
+    }
 }
 
 const SHORTCUT_SPECS: &[ShortcutSpec] = &[
@@ -354,6 +365,7 @@ struct Preferences {
     video_loop: Option<bool>,
     selected_color: Option<String>,
     color_accuracy: Option<f32>,
+    dark_mode: Option<bool>,
 }
 
 impl LayoutMode {
@@ -1215,6 +1227,7 @@ impl Aerie {
             .as_ref()
             .map(|library| load_preferences(&library.root))
             .unwrap_or_default();
+        UI_DARK_MODE.store(preferences.dark_mode.unwrap_or(false), Ordering::Relaxed);
         let operation_history = library
             .as_ref()
             .map(|library| load_operation_history(&library.root))
@@ -2917,6 +2930,8 @@ impl Aerie {
                 match Library::open(shared_root.clone()) {
                     Ok(library) => {
                         let preferences = load_preferences(&library.root);
+                        UI_DARK_MODE
+                            .store(preferences.dark_mode.unwrap_or(false), Ordering::Relaxed);
                         self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
                         self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
                         self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
@@ -3171,6 +3186,7 @@ impl Aerie {
                 video_loop: Some(self.video_loop),
                 selected_color: self.selected_color.clone(),
                 color_accuracy: Some(self.color_accuracy),
+                dark_mode: Some(UI_DARK_MODE.load(Ordering::Relaxed)),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -4276,7 +4292,7 @@ impl Aerie {
         if items.is_empty() {
             return div()
                 .text_xs()
-                .text_color(rgb(0x969aa3))
+                .text_color(rgb(th(0x969aa3, 0xaab1bc)))
                 .child("None yet")
                 .into_any_element();
         }
@@ -4299,7 +4315,10 @@ impl Aerie {
                     .text_color(rgb(fg))
                     .text_xs()
                     .cursor_pointer()
-                    .hover(|this| this.bg(rgb(0xf4d8d8)).text_color(rgb(0x9c2f2f)))
+                    .hover(|this| {
+                        this.bg(rgb(th(0xf4d8d8, 0x5b3030)))
+                            .text_color(rgb(0x9c2f2f))
+                    })
                     .child(format!("{item} ×"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if is_tag {
@@ -4567,6 +4586,10 @@ impl Aerie {
                                     let assets = library.assets().unwrap_or_default();
                                     let smart_folders = library.smart_folders().unwrap_or_default();
                                     let preferences = load_preferences(&library.root);
+                                    UI_DARK_MODE.store(
+                                        preferences.dark_mode.unwrap_or(false),
+                                        Ordering::Relaxed,
+                                    );
                                     if let Ok(mut root) = app.library_root.write() {
                                         *root = library.root.clone();
                                     }
@@ -4757,9 +4780,9 @@ impl Aerie {
                 .mb_2()
                 .p_3()
                 .rounded_lg()
-                .bg(rgb(0xfff6df))
+                .bg(rgb(th(0xfff6df, 0x5a4720)))
                 .border_1()
-                .border_color(rgb(0xead28f))
+                .border_color(rgb(th(0xead28f, 0x6c5520)))
                 .items_center()
                 .justify_between()
                 .child(
@@ -6493,9 +6516,9 @@ impl Aerie {
             .gap_1()
             .p_2()
             .rounded_md()
-            .bg(rgb(0xf7f8fb))
+            .bg(rgb(th(0xf7f8fb, 0x252830)))
             .border_1()
-            .border_color(rgb(0xe4e6ec))
+            .border_color(rgb(th(0xe4e6ec, 0x343842)))
             .child(
                 h_flex()
                     .w_full()
@@ -6505,7 +6528,7 @@ impl Aerie {
                         div()
                             .flex_1()
                             .text_xs()
-                            .text_color(rgb(0x6d7280))
+                            .text_color(rgb(th(0x6d7280, 0x969da8)))
                             .child(format!("Condition group {}", condition_index + 1)),
                     )
                     .child(
@@ -6687,19 +6710,19 @@ impl Aerie {
             .justify_between()
             .cursor_pointer()
             .bg(if selected {
-                rgb(0xe8eefc)
+                rgb(th(0xe8eefc, 0x284b87))
             } else {
-                rgb(0xf7f7f8)
+                rgb(th(0xf7f7f8, 0x202329))
             })
             .hover(|this| {
                 this.bg(if selected {
-                    rgb(0xe8eefc)
+                    rgb(th(0xe8eefc, 0x284b87))
                 } else {
-                    rgb(0xf0f1f4)
+                    rgb(th(0xf0f1f4, 0x2b2e35))
                 })
             })
             .text_color(if selected {
-                rgb(0x1d4fbe)
+                rgb(th(0x1d4fbe, 0x9fc0ff))
             } else {
                 rgb(0x3d4149)
             })
@@ -6715,7 +6738,7 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x8a8f99))
+                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
                     .child(count.to_string()),
             )
             .into_any_element()
@@ -6826,9 +6849,9 @@ impl Aerie {
             .w(px(252.0))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(0xf7f7f8))
+            .bg(rgb(th(0xf7f7f8, 0x202329)))
             .border_r_1()
-            .border_color(rgb(0xe3e4e8))
+            .border_color(rgb(th(0xe3e4e8, 0x343842)))
             .px_3()
             .py_4()
             .gap_4()
@@ -6841,7 +6864,7 @@ impl Aerie {
                             .size(px(38.0))
                             .rounded_lg()
                             .overflow_hidden()
-                            .bg(rgb(0xe8eaf0))
+                            .bg(rgb(th(0xe8eaf0, 0x2e323a)))
                             .child(img(path).object_fit(ObjectFit::Cover).size_full())
                             .into_any_element()
                     }))
@@ -6852,13 +6875,13 @@ impl Aerie {
                                 div()
                                     .text_xl()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0x191b20))
+                                    .text_color(rgb(th(0x191b20, 0xe8eaf0)))
                                     .child("Aerie"),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x828792))
+                                    .text_color(rgb(th(0x828792, 0x9aa1ad)))
                                     .child("Reference library"),
                             ),
                     ),
@@ -7084,9 +7107,9 @@ impl Aerie {
                                 .gap_2()
                                 .p_2()
                                 .rounded_md()
-                                .bg(rgb(0xffffff))
+                                .bg(rgb(th(0xffffff, 0x24262d)))
                                 .border_1()
-                                .border_color(rgb(0xe0e2e8))
+                                .border_color(rgb(th(0xe0e2e8, 0x3a3e47)))
                                 .child(Input::new(&self.smart_name_input).small())
                                 .children(
                                     (0..self.smart_conditions.len())
@@ -7485,21 +7508,21 @@ impl Aerie {
             .justify_between()
             .cursor_pointer()
             .bg(if selected {
-                rgb(0xe8eefc)
+                rgb(th(0xe8eefc, 0x284b87))
             } else {
-                rgb(0xf7f7f8)
+                rgb(th(0xf7f7f8, 0x202329))
             })
             .hover(|this| {
                 this.bg(if selected {
-                    rgb(0xe8eefc)
+                    rgb(th(0xe8eefc, 0x284b87))
                 } else {
-                    rgb(0xf0f1f4)
+                    rgb(th(0xf0f1f4, 0x2b2e35))
                 })
             })
             .text_color(if selected {
-                rgb(0x1d4fbe)
+                rgb(th(0x1d4fbe, 0x9fc0ff))
             } else {
-                rgb(0x4a4e56)
+                rgb(th(0x4a4e56, 0xc9ced7))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let SidebarSelection::Folder(folder) = &click_selection {
@@ -7536,7 +7559,7 @@ impl Aerie {
                             .size(px(18.0))
                             .rounded_sm()
                             .overflow_hidden()
-                            .bg(rgb(0xe6e7eb))
+                            .bg(rgb(th(0xe6e7eb, 0x343842)))
                             .child(img(path).object_fit(ObjectFit::Cover).size_full())
                             .into_any_element()
                     }))
@@ -7551,7 +7574,7 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x8a8f99))
+                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
                     .child(count.to_string()),
             );
         match selection {
@@ -7598,8 +7621,8 @@ impl Aerie {
             .px_5()
             .py_4()
             .border_b_1()
-            .border_color(rgb(0xe4e5e9))
-            .bg(rgb(0xffffff))
+            .border_color(rgb(th(0xe4e5e9, 0x343842)))
+            .bg(rgb(th(0xffffff, 0x24262d)))
             .child(
                 h_flex()
                     .w_full()
@@ -7733,6 +7756,22 @@ impl Aerie {
                                 this.save_preferences();
                                 cx.notify();
                             })),
+                    )
+                    .child(
+                        Button::new("toggle-dark-mode")
+                            .outline()
+                            .small()
+                            .label(if UI_DARK_MODE.load(Ordering::Relaxed) {
+                                "Dark"
+                            } else {
+                                "Light"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let dark = !UI_DARK_MODE.load(Ordering::Relaxed);
+                                UI_DARK_MODE.store(dark, Ordering::Relaxed);
+                                this.save_preferences();
+                                cx.notify();
+                            })),
                     ),
             )
             .child(
@@ -7740,7 +7779,12 @@ impl Aerie {
                     .w_full()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().text_color(rgb(0x777d89)).child("Palette"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                            .child("Palette"),
+                    )
                     .children(if self.url_import_open {
                         vec![
                             div()
@@ -7766,9 +7810,9 @@ impl Aerie {
                             .bg(rgb(0x9e9e9e))
                             .border_2()
                             .border_color(if selected {
-                                rgb(0x1d4fbe)
+                                rgb(th(0x1d4fbe, 0x9fc0ff))
                             } else {
-                                rgb(0xffffff)
+                                rgb(th(0xffffff, 0x24262d))
                             })
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -7793,9 +7837,9 @@ impl Aerie {
                                 .bg(rgb(parsed))
                                 .border_2()
                                 .border_color(if selected {
-                                    rgb(0x1d4fbe)
+                                    rgb(th(0x1d4fbe, 0x9fc0ff))
                                 } else {
-                                    rgb(0xffffff)
+                                    rgb(th(0xffffff, 0x24262d))
                                 })
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -8180,12 +8224,12 @@ impl Aerie {
             .id(("asset", index))
             .rounded_lg()
             .overflow_hidden()
-            .bg(rgb(0xffffff))
+            .bg(rgb(th(0xffffff, 0x24262d)))
             .border_1()
             .border_color(if selected {
                 rgb(0x3975f5)
             } else {
-                rgb(0xe5e6eb)
+                rgb(th(0xe5e6eb, 0x343842))
             })
             .shadow_sm()
             .cursor_pointer()
@@ -8246,7 +8290,12 @@ impl Aerie {
                             .text_ellipsis()
                             .child(title),
                     )
-                    .child(div().text_xs().text_color(rgb(0x858a95)).child(meta))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .child(meta),
+                    )
                     .child(
                         h_flex()
                             .gap_1()
@@ -8277,7 +8326,7 @@ impl Aerie {
                 .justify_center()
                 .gap_3()
                 .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x2b2e35)).child("Build your reference library"))
-                .child(div().text_sm().text_color(rgb(0x7c828e)).child("Import images, videos, fonts and design files. Aerie copies them into an open library you control."))
+                .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child("Import images, videos, fonts and design files. Aerie copies them into an open library you control."))
                 .child(
                     Button::new("empty-import")
                         .primary()
@@ -8525,12 +8574,12 @@ impl Aerie {
             .rounded_lg()
             .items_center()
             .gap_3()
-            .bg(rgb(0xffffff))
+            .bg(rgb(th(0xffffff, 0x24262d)))
             .border_1()
             .border_color(if selected {
                 rgb(0x3975f5)
             } else {
-                rgb(0xe5e6eb)
+                rgb(th(0xe5e6eb, 0x343842))
             })
             .cursor_pointer()
             .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_sm())
@@ -8560,17 +8609,18 @@ impl Aerie {
                             .text_ellipsis()
                             .child(asset.name.clone()),
                     )
-                    .child(div().text_xs().text_color(rgb(0x858a95)).child(format!(
-                        "{} · {}",
-                        asset.kind(),
-                        dimensions
-                    ))),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .child(format!("{} · {}", asset.kind(), dimensions)),
+                    ),
             )
             .child(
                 div()
                     .flex_1()
                     .text_xs()
-                    .text_color(rgb(0x6f7480))
+                    .text_color(rgb(th(0x6f7480, 0x969da8)))
                     .text_ellipsis()
                     .child(if asset.tags.is_empty() {
                         "No tags".into()
@@ -8582,14 +8632,14 @@ impl Aerie {
                 div()
                     .w(px(74.0))
                     .text_xs()
-                    .text_color(rgb(0x858a95))
+                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
                     .child(format_size(asset.size_bytes)),
             )
             .child(
                 div()
                     .w(px(44.0))
                     .text_xs()
-                    .text_color(rgb(0x858a95))
+                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
                     .child(format!("{}★", asset.rating)),
             )
             .into_any_element()
@@ -8601,9 +8651,9 @@ impl Aerie {
             .w(px(322.0))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(0xfbfbfc))
+            .bg(rgb(th(0xfbfbfc, 0x24262d)))
             .border_l_1()
-            .border_color(rgb(0xe2e3e8))
+            .border_color(rgb(th(0xe2e3e8, 0x3a3e47)))
             .p_4()
             .gap_4()
             .overflow_y_scroll();
@@ -8615,7 +8665,7 @@ impl Aerie {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x878c96))
+                        .text_color(rgb(th(0x878c96, 0xa3a9b4)))
                         .text_center()
                         .child(
                             "Select an asset to inspect metadata, tags, folders, notes and rating.",
@@ -8710,11 +8760,11 @@ impl Aerie {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0x20232a))
+                            .text_color(rgb(th(0x20232a, 0xe8eaf0)))
                             .text_ellipsis()
                             .child(asset.name.clone()),
                     )
-                    .child(div().text_xs().text_color(rgb(0x828792)).child(format!(
+                    .child(div().text_xs().text_color(rgb(th(0x828792, 0x9aa1ad))).child(format!(
                         "{} · {} · {}{}",
                         asset.kind(),
                         asset.extension.to_uppercase(),
@@ -8747,8 +8797,8 @@ impl Aerie {
                         .size(px(22.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(if active { rgb(0xe2a917) } else { rgb(0xd8dbe1) })
-                        .bg(if active { rgb(0xffc94d) } else { rgb(0xf6f7f9) })
+                        .border_color(if active { rgb(0xe2a917) } else { rgb(th(0xd8dbe1, 0x454b58)) })
+                        .bg(if active { rgb(0xffc94d) } else { rgb(th(0xf6f7f9, 0x24272e)) })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.mutate_selected(cx, |asset| {
@@ -8776,11 +8826,11 @@ impl Aerie {
                                     .rounded_full()
                                     .flex()
                                     .items_center()
-                                    .bg(rgb(0xeef2fb))
+                                    .bg(rgb(th(0xeef2fb, 0x2d3749)))
                                     .text_xs()
-                                    .text_color(rgb(0x3866b8))
+                                    .text_color(rgb(th(0x3866b8, 0x8fb5ff)))
                                     .cursor_pointer()
-                                    .hover(|row| row.bg(rgb(0xdfe8fa)))
+                                    .hover(|row| row.bg(rgb(th(0xdfe8fa, 0x2d466f))))
                                     .child(tag)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.add_tag_value(value.clone(), cx)
@@ -8848,7 +8898,7 @@ impl Aerie {
                                 .text_xs()
                                 .text_color(rgb(0x317346))
                                 .cursor_pointer()
-                                .hover(|row| row.bg(rgb(0xdff0e5)))
+                                .hover(|row| row.bg(rgb(th(0xdff0e5, 0x214733))))
                                 .child(folder)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.add_folder_value(value.clone(), cx)
@@ -8944,7 +8994,7 @@ impl Aerie {
                         vec![
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x9297a1))
+                                .text_color(rgb(th(0x9297a1, 0xa6adb8)))
                                 .child("No comments yet")
                                 .into_any_element(),
                         ]
@@ -8957,7 +9007,7 @@ impl Aerie {
                                     .gap(px(2.0))
                                     .p_2()
                                     .rounded_md()
-                                    .bg(rgb(0xf3f4f7))
+                                    .bg(rgb(th(0xf3f4f7, 0x292c33)))
                                     .child(div().text_sm().child(comment.text.clone()))
                                     .child(
                                         h_flex()
@@ -8970,9 +9020,9 @@ impl Aerie {
                                                         comment.id
                                                     )))
                                                     .text_xs()
-                                                    .text_color(rgb(0x878d98))
+                                                    .text_color(rgb(th(0x878d98, 0xa3a9b4)))
                                                     .cursor_pointer()
-                                                    .hover(|row| row.text_color(rgb(0x3866b8)))
+                                                    .hover(|row| row.text_color(rgb(th(0x3866b8, 0x8fb5ff))))
                                                     .child(format!(
                                                         "{}{}",
                                                         comment
@@ -9205,7 +9255,7 @@ impl Aerie {
                                         .w(px(140.0))
                                         .h(px(7.0))
                                         .rounded_full()
-                                        .bg(rgb(0xe2e5eb))
+                                        .bg(rgb(th(0xe2e5eb, 0x3a3e47)))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
@@ -9280,7 +9330,7 @@ impl Aerie {
                                     .into_any_element(),
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x777d89))
+                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
                                     .child(format!(
                                         "{} / {} · vol {:.0}%",
                                         format_duration(position),
@@ -9318,7 +9368,7 @@ impl Aerie {
                                         .w(px(140.0))
                                         .h(px(7.0))
                                         .rounded_full()
-                                        .bg(rgb(0xe2e5eb))
+                                        .bg(rgb(th(0xe2e5eb, 0x3a3e47)))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
@@ -9377,7 +9427,7 @@ impl Aerie {
                                     .into_any_element(),
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x777d89))
+                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
                                     .child(format!(
                                         "{} / {} · frame {}/{}",
                                         format_duration(position),
@@ -9581,7 +9631,7 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x9297a1))
+                    .text_color(rgb(th(0x9297a1, 0xa6adb8)))
                     .child(format!("id {id}")),
             )
             .into_any_element()
@@ -9800,9 +9850,9 @@ impl Aerie {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .hover(|row| row.bg(rgb(0xf0f3f8)))
+                .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                 .text_sm()
-                .text_color(rgb(0x343943))
+                .text_color(rgb(th(0x343943, 0xc9ced7)))
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.catalog_context_menu = None;
@@ -9962,8 +10012,8 @@ impl Aerie {
                         .gap(px(1.0))
                         .rounded_lg()
                         .border_1()
-                        .border_color(rgb(0xdfe2e8))
-                        .bg(rgb(0xffffff))
+                        .border_color(rgb(th(0xdfe2e8, 0x3a3e47)))
+                        .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .children(items)
@@ -9990,9 +10040,9 @@ impl Aerie {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .hover(|row| row.bg(rgb(0xf0f3f8)))
+                .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                 .text_sm()
-                .text_color(rgb(0x343943))
+                .text_color(rgb(th(0x343943, 0xc9ced7)))
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.asset_context_menu = None;
@@ -10013,15 +10063,16 @@ impl Aerie {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .hover(|row| row.bg(rgb(0xf0f3f8)))
+                    .hover(|row| row.bg(rgb(th(0xf0f3f8, 0x171a20))))
                     .text_sm()
-                    .text_color(rgb(0x343943))
+                    .text_color(rgb(th(0x343943, 0xc9ced7)))
                     .child(div().flex_1().child(label))
-                    .child(div().text_xs().text_color(rgb(0x858b96)).child(if active {
-                        "v"
-                    } else {
-                        ">"
-                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x858b96, 0xa3a9b4)))
+                            .child(if active { "v" } else { ">" }),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.asset_context_menu_section = if active { None } else { Some(key) };
                         cx.notify();
@@ -10209,8 +10260,8 @@ impl Aerie {
                         .gap(px(1.0))
                         .rounded_lg()
                         .border_1()
-                        .border_color(rgb(0xdfe2e8))
-                        .bg(rgb(0xffffff))
+                        .border_color(rgb(th(0xdfe2e8, 0x3a3e47)))
+                        .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(item(
@@ -10342,7 +10393,7 @@ impl Aerie {
                     .pt_2()
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(0x858b96))
+                    .text_color(rgb(th(0x858b96, 0xa3a9b4)))
                     .child("RECENT SEARCHES")
                     .into_any_element(),
             ];
@@ -10361,7 +10412,7 @@ impl Aerie {
                             .rounded_md()
                             .items_center()
                             .cursor_pointer()
-                            .hover(|row| row.bg(rgb(0xf1f4fa)))
+                            .hover(|row| row.bg(rgb(th(0xf1f4fa, 0x2d3542))))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.quick_query = query_value.clone();
                                 this.quick_search_input.update(cx, |input, cx| {
@@ -10376,7 +10427,12 @@ impl Aerie {
                                     .text_ellipsis()
                                     .child(query.clone()),
                             )
-                            .child(div().text_xs().text_color(rgb(0x9aa1ac)).child("Enter"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(th(0x9aa1ac, 0xb0b6c1)))
+                                    .child("Enter"),
+                            )
                             .into_any_element()
                     })
                     .collect::<Vec<_>>(),
@@ -10388,7 +10444,7 @@ impl Aerie {
                     .px_2()
                     .py_4()
                     .text_sm()
-                    .text_color(rgb(0x858b96))
+                    .text_color(rgb(th(0x858b96, 0xa3a9b4)))
                     .child(if self.quick_query.is_empty() {
                         "Type to search across names, tags, folders, notes and formats"
                     } else {
@@ -10418,7 +10474,7 @@ impl Aerie {
                         .gap_2()
                         .p_3()
                         .rounded_xl()
-                        .bg(rgb(0xffffff))
+                        .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(Input::new(&self.quick_search_input))
@@ -10439,7 +10495,7 @@ impl Aerie {
                                         .items_center()
                                         .gap_2()
                                         .cursor_pointer()
-                                        .hover(|row| row.bg(rgb(0xf1f4fa)))
+                                        .hover(|row| row.bg(rgb(th(0xf1f4fa, 0x2d3542))))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.select_quick_result(id.clone(), cx)
                                         }))
@@ -10447,12 +10503,12 @@ impl Aerie {
                                             div()
                                                 .size(px(28.0))
                                                 .rounded_md()
-                                                .bg(rgb(0xedf0f5))
+                                                .bg(rgb(th(0xedf0f5, 0x2b2f38)))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .text_xs()
-                                                .text_color(rgb(0x626975))
+                                                .text_color(rgb(th(0x626975, 0xa0a7b2)))
                                                 .child(asset.extension.to_uppercase()),
                                         )
                                         .child(
@@ -10468,7 +10524,7 @@ impl Aerie {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(0x858b96))
+                                                        .text_color(rgb(th(0x858b96, 0xa3a9b4)))
                                                         .text_ellipsis()
                                                         .child(format!(
                                                             "{} · {}",
@@ -10593,9 +10649,9 @@ impl Aerie {
                     .px_3()
                     .rounded_md()
                     .bg(if is_selected {
-                        rgb(0xeaf1ff)
+                        rgb(th(0xeaf1ff, 0x2d466f))
                     } else {
-                        rgb(0xffffff)
+                        rgb(th(0xffffff, 0x24262d))
                     })
                     .flex()
                     .items_center()
@@ -10616,7 +10672,7 @@ impl Aerie {
                             .text_color(if overrides.contains_key(spec.action) {
                                 rgb(0x3975f5)
                             } else {
-                                rgb(0x626873)
+                                rgb(th(0x626873, 0xa0a7b2))
                             })
                             .child(effective),
                     )
@@ -10639,7 +10695,7 @@ impl Aerie {
                         .gap_3()
                         .p_5()
                         .rounded_xl()
-                        .bg(rgb(0xffffff))
+                        .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(
@@ -10666,7 +10722,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x626873))
+                                .text_color(rgb(th(0x626873, 0xa0a7b2)))
                                 .child("Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json."),
                         )
                         .child(
@@ -10683,7 +10739,7 @@ impl Aerie {
                                 .gap_2()
                                 .pt_2()
                                 .border_t_1()
-                                .border_color(rgb(0xe6e8ec))
+                                .border_color(rgb(th(0xe6e8ec, 0x33363e)))
                                 .child(
                                     div()
                                         .text_sm()
@@ -10728,7 +10784,7 @@ impl Aerie {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0x626873))
+                                        .text_color(rgb(th(0x626873, 0xa0a7b2)))
                                         .child(if self.shortcut_status.is_empty() {
                                             "Examples: ctrl-shift-c, alt-1, shift-enter, space".into()
                                         } else {
@@ -10769,7 +10825,7 @@ impl Aerie {
                         .gap_3()
                         .p_5()
                         .rounded_xl()
-                        .bg(rgb(0xffffff))
+                        .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(
@@ -10785,7 +10841,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0x626873))
+                                .text_color(rgb(th(0x626873, 0xa0a7b2)))
                                 .child(folder.clone()),
                         )
                         .child(Input::new(&self.password_input).small())
@@ -10793,7 +10849,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x8a8f99))
+                                .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
                                 .child(if protected {
                                     if self.password_status.is_empty() {
                                         format!("Hint: {hint}")
@@ -11258,13 +11314,13 @@ impl Aerie {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xe8edf5))
+                                .text_color(rgb(th(0xe8edf5, 0x2d3542)))
                                 .child(asset.extension.to_uppercase()),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x8792a3))
+                                .text_color(rgb(th(0x8792a3, 0xa3a9b4)))
                                 .child(format!("{line_count} lines")),
                         ),
                 )
@@ -11280,7 +11336,7 @@ impl Aerie {
                                 .font_family("monospace")
                                 .text_xs()
                                 .line_height(px(18.0))
-                                .text_color(rgb(0xd6e0ee))
+                                .text_color(rgb(th(0xd6e0ee, 0x455064)))
                                 .child(text.as_str().to_string()),
                         ),
                 )
@@ -11462,7 +11518,7 @@ impl Aerie {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(th(0xffffff, 0x24262d)))
                     .child("Video preview unavailable")
                     .into_any_element()
             }
@@ -11501,7 +11557,7 @@ impl Aerie {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(rgb(0xffffff))
+                        .text_color(rgb(th(0xffffff, 0x24262d)))
                         .child(asset.extension.to_uppercase()),
                 );
             }
@@ -11658,7 +11714,7 @@ impl Aerie {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(rgb(0xffffff))
+                        .text_color(rgb(th(0xffffff, 0x24262d)))
                         .child("PDF preview unavailable"),
                 );
             }
@@ -11695,7 +11751,7 @@ impl Aerie {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0xffffff))
+                                        .text_color(rgb(th(0xffffff, 0x24262d)))
                                         .child(format!("{page} / {page_count}")),
                                 )
                                 .child(
@@ -11726,7 +11782,7 @@ impl Aerie {
                 .w(px(520.0))
                 .h(px(320.0))
                 .rounded_xl()
-                .bg(rgb(0xffffff))
+                .bg(rgb(th(0xffffff, 0x24262d)))
                 .items_center()
                 .justify_center()
                 .gap_3()
@@ -11740,7 +11796,7 @@ impl Aerie {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x777d88))
+                        .text_color(rgb(th(0x777d88, 0x9aa1ad)))
                         .child("Quick preview for this file type is not implemented yet."),
                 )
                 .into_any_element()
@@ -11785,7 +11841,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0xffffff))
+                                .text_color(rgb(th(0xffffff, 0x24262d)))
                                 .child(asset.name.clone()),
                         )
                         .children(if asset.is_image() {
@@ -11805,7 +11861,7 @@ impl Aerie {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(0xffffff))
+                                            .text_color(rgb(th(0xffffff, 0x24262d)))
                                             .child(format!("{:.0}%", self.preview_zoom * 100.0)),
                                     )
                                     .child(
@@ -11971,8 +12027,8 @@ impl Render for Aerie {
             }))
             .relative()
             .size_full()
-            .bg(rgb(0xf1f2f4))
-            .text_color(rgb(0x22252b))
+            .bg(rgb(th(0xf1f2f4, 0x292c33)))
+            .text_color(rgb(th(0x22252b, 0xe8eaf0)))
             .child(
                 h_flex()
                     .size_full()
@@ -12000,13 +12056,13 @@ impl Render for Aerie {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(0x777d89))
+                                                        .text_color(rgb(th(0x777d89, 0x9aa1ad)))
                                                         .child(format!("{count} assets")),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(0x777d89))
+                                                        .text_color(rgb(th(0x777d89, 0x9aa1ad)))
                                                         .child(self.status.clone()),
                                                 ),
                                         )
@@ -12288,7 +12344,7 @@ fn section_label(text: &'static str) -> impl IntoElement {
     div()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(0x858a94))
+        .text_color(rgb(th(0x858a94, 0xa3a9b4)))
         .child(text)
 }
 
@@ -12296,7 +12352,12 @@ fn meta_row(label: &'static str, value: String) -> impl IntoElement {
     h_flex()
         .justify_between()
         .gap_3()
-        .child(div().text_xs().text_color(rgb(0x878c96)).child(label))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(th(0x878c96, 0xa3a9b4)))
+                .child(label),
+        )
         .child(
             div()
                 .text_xs()
@@ -12325,7 +12386,7 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
         return div()
             .w(width)
             .h(height)
-            .bg(rgb(0xe8e9ed))
+            .bg(rgb(th(0xe8e9ed, 0x33363e)))
             .child(img(path).object_fit(ObjectFit::Cover).size_full())
             .into_any_element();
     }
@@ -12338,7 +12399,7 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
     v_flex()
         .w(width)
         .h(height)
-        .bg(rgb(0xecedf1))
+        .bg(rgb(th(0xecedf1, 0x30343c)))
         .items_center()
         .justify_center()
         .gap_2()
@@ -12348,7 +12409,7 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
                 .py_1()
                 .rounded_md()
                 .bg(rgb(accent))
-                .text_color(rgb(0xffffff))
+                .text_color(rgb(th(0xffffff, 0x24262d)))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(asset.extension.to_uppercase()),
@@ -12356,7 +12417,7 @@ fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElem
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(0x777d88))
+                .text_color(rgb(th(0x777d88, 0x9aa1ad)))
                 .child(asset.kind()),
         )
         .into_any_element()
