@@ -2329,6 +2329,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         "fbx" => parse_fbx_wireframe(source)?,
         "ply" => parse_ply_wireframe(source)?,
         "3mf" => parse_3mf_wireframe(source)?,
+        "3ds" => parse_3ds_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2463,6 +2464,130 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                 }
             }
         }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_3ds_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    fn chunk_vertices(bytes: &[u8], start: usize, end: usize) -> Vec<[f32; 3]> {
+        let mut output = Vec::new();
+        if start + 2 > end {
+            return output;
+        }
+        let count =
+            u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap_or_default()) as usize;
+        let mut offset = start + 2;
+        for _ in 0..count {
+            if offset + 12 > end {
+                break;
+            }
+            let mut vertex = [0.0; 3];
+            for axis in 0..3 {
+                let at = offset + axis * 4;
+                vertex[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
+            }
+            output.push(vertex);
+            offset += 12;
+        }
+        output
+    }
+
+    fn chunk_faces(bytes: &[u8], start: usize, end: usize) -> Vec<[usize; 3]> {
+        let mut output = Vec::new();
+        if start + 2 > end {
+            return output;
+        }
+        let count =
+            u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap_or_default()) as usize;
+        let mut offset = start + 2;
+        for _ in 0..count {
+            if offset + 8 > end {
+                break;
+            }
+            let face = [
+                u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap_or_default())
+                    as usize,
+                u16::from_le_bytes(bytes[offset + 2..offset + 4].try_into().unwrap_or_default())
+                    as usize,
+                u16::from_le_bytes(bytes[offset + 4..offset + 6].try_into().unwrap_or_default())
+                    as usize,
+            ];
+            output.push(face);
+            offset += 8;
+        }
+        output
+    }
+
+    fn scan(
+        bytes: &[u8],
+        start: usize,
+        end: usize,
+        vertices: &mut Vec<[f32; 3]>,
+        edges: &mut Vec<(usize, usize)>,
+    ) {
+        let mut offset = start;
+        while offset + 6 <= end {
+            let id = u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap_or_default());
+            let length =
+                u32::from_le_bytes(bytes[offset + 2..offset + 6].try_into().unwrap_or_default())
+                    as usize;
+            if length < 6 || offset + length > end {
+                break;
+            }
+            let content_start = offset + 6;
+            let content_end = offset + length;
+            if id == 0x4100 {
+                let mut local_vertices = Vec::new();
+                let mut local_faces = Vec::new();
+                let mut child = content_start;
+                while child + 6 <= content_end {
+                    let child_id =
+                        u16::from_le_bytes(bytes[child..child + 2].try_into().unwrap_or_default());
+                    let child_length = u32::from_le_bytes(
+                        bytes[child + 2..child + 6].try_into().unwrap_or_default(),
+                    ) as usize;
+                    if child_length < 6 || child + child_length > content_end {
+                        break;
+                    }
+                    if child_id == 0x4110 {
+                        local_vertices = chunk_vertices(bytes, child + 6, child + child_length);
+                    } else if child_id == 0x4120 {
+                        local_faces = chunk_faces(bytes, child + 6, child + child_length);
+                    }
+                    child += child_length;
+                }
+                let base = vertices.len();
+                vertices.extend(local_vertices);
+                for face in local_faces {
+                    let [a, b, c] = face;
+                    edges.extend([
+                        (a + base, b + base),
+                        (b + base, c + base),
+                        (c + base, a + base),
+                    ]);
+                }
+            } else {
+                let nested_start = if id == 0x4000 {
+                    bytes[content_start..content_end]
+                        .iter()
+                        .position(|byte| *byte == 0)
+                        .map(|position| content_start + position + 1)
+                        .unwrap_or(content_end)
+                } else {
+                    content_start
+                };
+                scan(bytes, nested_start, content_end, vertices, edges);
+            }
+            offset += length;
+        }
+    }
+
+    let bytes = fs::read(source)?;
+    let mut vertices = Vec::new();
+    let mut edges = Vec::new();
+    scan(&bytes, 0, bytes.len(), &mut vertices, &mut edges);
+    if vertices.len() < 2 || edges.is_empty() {
+        bail!("3DS mesh is incomplete");
     }
     Ok((vertices, edges))
 }
@@ -4732,6 +4857,46 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_3ds_wireframe_and_generates_thumbnail() {
+        fn chunk(id: u16, content: &[u8]) -> Vec<u8> {
+            let mut output = id.to_le_bytes().to_vec();
+            output.extend(((content.len() + 6) as u32).to_le_bytes());
+            output.extend(content);
+            output
+        }
+
+        let root = std::env::temp_dir().join(format!("aerie-3ds-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.3ds");
+        let mut positions = 4_u16.to_le_bytes().to_vec();
+        for value in [
+            -1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0,
+        ] {
+            positions.extend((value as f32).to_le_bytes());
+        }
+        let mut faces = 2_u16.to_le_bytes().to_vec();
+        for face in [[0_u16, 1, 2], [0, 2, 3]] {
+            for index in face {
+                faces.extend(index.to_le_bytes());
+            }
+            faces.extend(0_u16.to_le_bytes());
+        }
+        let mesh = [chunk(0x4110, &positions), chunk(0x4120, &faces)].concat();
+        let object = [b"object ".as_slice(), &chunk(0x4100, &mesh)].concat();
+        let editor = chunk(0x4000, &object);
+        let main = chunk(0x3d3d, &editor);
+        let file = chunk(0x4d4d, &main);
+        fs::write(&source, file).unwrap();
+        let (vertices, edges) = parse_3ds_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
