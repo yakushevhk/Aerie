@@ -253,6 +253,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             }
         }
         (Method::Get, "/api/v2/item/get")
+        | (Method::Get, "/api/item/get")
         | (Method::Post, "/api/v2/item/get")
         | (Method::Get, "/api/item/list")
         | (Method::Get, "/api/item/info") => with_library(root, |library| {
@@ -260,28 +261,31 @@ async function send(){const out=document.getElementById('output');out.textConten
             sort_assets_by_request(&mut assets, &query, &body_json, None, true);
             paginate(assets, &query, &body_json)
         }),
-        (Method::Post, "/api/v2/item/query") => with_library(root, |library| {
-            let needle = string_arg(&query, &body_json, "query").to_lowercase();
-            let mut assets = library.assets()?;
-            if !needle.is_empty() {
-                assets.retain(|asset| {
-                    asset.name.to_lowercase().contains(&needle)
-                        || asset.notes.to_lowercase().contains(&needle)
-                        || asset.extension.to_lowercase().contains(&needle)
-                        || asset
-                            .tags
-                            .iter()
-                            .any(|tag| tag.to_lowercase().contains(&needle))
-                        || asset
-                            .folders
-                            .iter()
-                            .any(|folder| folder.to_lowercase().contains(&needle))
-                });
-            }
-            sort_assets_by_request(&mut assets, &query, &body_json, None, true);
-            paginate(assets, &query, &body_json)
-        }),
+        (Method::Post, "/api/v2/item/query") | (Method::Post, "/api/item/query") => {
+            with_library(root, |library| {
+                let needle = string_arg(&query, &body_json, "query").to_lowercase();
+                let mut assets = library.assets()?;
+                if !needle.is_empty() {
+                    assets.retain(|asset| {
+                        asset.name.to_lowercase().contains(&needle)
+                            || asset.notes.to_lowercase().contains(&needle)
+                            || asset.extension.to_lowercase().contains(&needle)
+                            || asset
+                                .tags
+                                .iter()
+                                .any(|tag| tag.to_lowercase().contains(&needle))
+                            || asset
+                                .folders
+                                .iter()
+                                .any(|folder| folder.to_lowercase().contains(&needle))
+                    });
+                }
+                sort_assets_by_request(&mut assets, &query, &body_json, None, true);
+                paginate(assets, &query, &body_json)
+            })
+        }
         (Method::Post, "/api/v2/item/add")
+        | (Method::Post, "/api/item/add")
         | (Method::Post, "/api/item/addFromPath")
         | (Method::Post, "/api/item/addFromPaths") => with_library_mut(root, |library| {
             let mut paths = Vec::new();
@@ -682,40 +686,49 @@ async function send(){const out=document.getElementById('output');out.textConten
                 library.set_custom_thumbnail(&id, &PathBuf::from(path))?
             ))
         }),
-        (Method::Get, "/api/v2/item/countAll") => with_library(root, |library| {
-            Ok(json!({ "count": library.assets()?.iter().filter(|asset| !asset.trashed).count() }))
-        }),
-        (Method::Get, "/api/v2/item/getComments") => with_library(root, |library| {
-            let id = string_arg(&query, &body_json, "id");
-            let item_id = string_arg(&query, &body_json, "itemId");
-            let asset_id = if id.is_empty() { item_id } else { id };
-            if asset_id.is_empty() {
-                anyhow::bail!("missing id or itemId");
-            }
-            Ok(json!(library.comments(&asset_id)?))
-        }),
-        (Method::Post, "/api/v2/item/addComment") => with_library_mut(root, |library| {
-            let id = string_arg(&query, &body_json, "id");
-            let item_id = string_arg(&query, &body_json, "itemId");
-            let asset_id = if id.is_empty() { item_id } else { id };
-            let text = body_json
-                .get("text")
-                .or_else(|| body_json.get("content"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if asset_id.is_empty() || text.trim().is_empty() {
-                anyhow::bail!("missing item id or comment text");
-            }
-            let mut comment = library.add_comment(&asset_id, text)?;
-            comment.x = body_json.get("x").and_then(Value::as_f64);
-            comment.y = body_json.get("y").and_then(Value::as_f64);
-            comment.width = body_json.get("width").and_then(Value::as_f64);
-            comment.height = body_json.get("height").and_then(Value::as_f64);
-            comment.duration = body_json.get("duration").and_then(Value::as_f64);
-            library.save_comment(&comment)?;
-            Ok(json!(comment))
-        }),
-        (Method::Post, "/api/v2/item/updateComment") => with_library_mut(root, |library| {
+        (Method::Get, "/api/v2/item/countAll") | (Method::Get, "/api/item/countAll") => {
+            with_library(root, |library| {
+                Ok(
+                    json!({ "count": library.assets()?.iter().filter(|asset| !asset.trashed).count() }),
+                )
+            })
+        }
+        (Method::Get, "/api/v2/item/getComments") | (Method::Get, "/api/item/getComments") => {
+            with_library(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let item_id = string_arg(&query, &body_json, "itemId");
+                let asset_id = if id.is_empty() { item_id } else { id };
+                if asset_id.is_empty() {
+                    anyhow::bail!("missing id or itemId");
+                }
+                Ok(json!(library.comments(&asset_id)?))
+            })
+        }
+        (Method::Post, "/api/v2/item/addComment") | (Method::Post, "/api/item/addComment") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let item_id = string_arg(&query, &body_json, "itemId");
+                let asset_id = if id.is_empty() { item_id } else { id };
+                let text = body_json
+                    .get("text")
+                    .or_else(|| body_json.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if asset_id.is_empty() || text.trim().is_empty() {
+                    anyhow::bail!("missing item id or comment text");
+                }
+                let mut comment = library.add_comment(&asset_id, text)?;
+                comment.x = body_json.get("x").and_then(Value::as_f64);
+                comment.y = body_json.get("y").and_then(Value::as_f64);
+                comment.width = body_json.get("width").and_then(Value::as_f64);
+                comment.height = body_json.get("height").and_then(Value::as_f64);
+                comment.duration = body_json.get("duration").and_then(Value::as_f64);
+                library.save_comment(&comment)?;
+                Ok(json!(comment))
+            })
+        }
+        (Method::Post, "/api/v2/item/updateComment")
+        | (Method::Post, "/api/item/updateComment") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             let comment_id = string_arg(&query, &body_json, "commentId");
             let comment_id = if id.is_empty() { comment_id } else { id };
@@ -730,7 +743,8 @@ async function send(){const out=document.getElementById('output');out.textConten
             library.update_comment(&comment_id, text)?;
             Ok(json!({ "updated": true }))
         }),
-        (Method::Post, "/api/v2/item/removeComment") => with_library_mut(root, |library| {
+        (Method::Post, "/api/v2/item/removeComment")
+        | (Method::Post, "/api/item/removeComment") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             let comment_id = string_arg(&query, &body_json, "commentId");
             let comment_id = if id.is_empty() { comment_id } else { id };
@@ -741,11 +755,13 @@ async function send(){const out=document.getElementById('output');out.textConten
             Ok(json!({ "removed": true }))
         }),
         (Method::Get, "/api/v2/folder/get")
+        | (Method::Get, "/api/folder/get")
         | (Method::Post, "/api/v2/folder/get")
         | (Method::Get, "/api/folder/list") => with_library(root, |library| {
             paginate(folder_values(library)?, &query, &body_json)
         }),
         (Method::Get, "/api/v2/tag/get")
+        | (Method::Get, "/api/tag/get")
         | (Method::Post, "/api/v2/tag/get")
         | (Method::Get, "/api/tag/list")
         | (Method::Get, "/api/tag/all") => with_library(root, |library| {
@@ -899,20 +915,22 @@ async function send(){const out=document.getElementById('output');out.textConten
             }
             Ok(json!({ "updated": true }))
         }),
-        (Method::Get, "/api/v2/tag/getRecentTags") | (Method::Get, "/api/tag/listRecent") => {
+        (Method::Get, "/api/v2/tag/getRecentTags")
+        | (Method::Get, "/api/tag/getRecentTags")
+        | (Method::Get, "/api/tag/listRecent") => with_library(root, |library| {
+            let mut tags = tag_values(library)?;
+            tags.truncate(50);
+            paginate(tags, &query, &body_json)
+        }),
+        (Method::Get, "/api/v2/tag/getStarredTags") | (Method::Get, "/api/tag/getStarredTags") => {
             with_library(root, |library| {
-                let mut tags = tag_values(library)?;
-                tags.truncate(50);
+                let tags = tag_values(library)?
+                    .into_iter()
+                    .filter(|tag| tag.get("starred").and_then(Value::as_bool).unwrap_or(false))
+                    .collect::<Vec<_>>();
                 paginate(tags, &query, &body_json)
             })
         }
-        (Method::Get, "/api/v2/tag/getStarredTags") => with_library(root, |library| {
-            let tags = tag_values(library)?
-                .into_iter()
-                .filter(|tag| tag.get("starred").and_then(Value::as_bool).unwrap_or(false))
-                .collect::<Vec<_>>();
-            paginate(tags, &query, &body_json)
-        }),
         (Method::Post, "/api/v2/tag/update") | (Method::Post, "/api/tag/update") => {
             with_library_mut(root, |library| {
                 let old_name = string_arg(&query, &body_json, "name");
@@ -937,72 +955,79 @@ async function send(){const out=document.getElementById('output');out.textConten
                 Ok(json!({ "updated": true }))
             })
         }
-        (Method::Post, "/api/v2/tag/merge") => with_library_mut(root, |library| {
-            let source = string_arg(&query, &body_json, "source");
-            let source = if source.is_empty() {
-                string_arg(&query, &body_json, "from")
-            } else {
-                source
-            };
-            let target = string_arg(&query, &body_json, "target");
-            let target = if target.is_empty() {
-                string_arg(&query, &body_json, "to")
-            } else {
-                target
-            };
-            library.merge_tags(&source, &target)?;
-            Ok(json!({ "merged": true }))
-        }),
-        (Method::Get, "/api/v2/tagGroup/get") | (Method::Get, "/api/tag/groups") => {
-            with_library(root, |library| {
-                paginate(library.tag_groups()?, &query, &body_json)
-            })
-        }
-        (Method::Post, "/api/v2/tagGroup/create") | (Method::Post, "/api/v2/tagGroup/update") => {
+        (Method::Post, "/api/v2/tag/merge") | (Method::Post, "/api/tag/merge") => {
             with_library_mut(root, |library| {
-                let group = crate::model::TagGroup {
-                    id: string_arg(&query, &body_json, "id"),
-                    name: string_arg(&query, &body_json, "name"),
-                    tags: body_json
-                        .get("tags")
-                        .and_then(Value::as_array)
-                        .map(|tags| {
-                            tags.iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    color: {
-                        let color = string_arg(&query, &body_json, "color");
-                        (!color.is_empty()).then_some(color)
-                    },
+                let source = string_arg(&query, &body_json, "source");
+                let source = if source.is_empty() {
+                    string_arg(&query, &body_json, "from")
+                } else {
+                    source
                 };
-                let group = crate::model::TagGroup {
-                    id: if group.id.is_empty() {
-                        uuid::Uuid::new_v4().simple().to_string()
-                    } else {
-                        group.id
-                    },
-                    ..group
+                let target = string_arg(&query, &body_json, "target");
+                let target = if target.is_empty() {
+                    string_arg(&query, &body_json, "to")
+                } else {
+                    target
                 };
-                if group.name.is_empty() {
-                    anyhow::bail!("missing tag group name");
-                }
-                library.save_tag_group(&group)?;
-                Ok(json!(group))
+                library.merge_tags(&source, &target)?;
+                Ok(json!({ "merged": true }))
             })
         }
-        (Method::Post, "/api/v2/tagGroup/remove") => with_library_mut(root, |library| {
-            let id = string_arg(&query, &body_json, "id");
-            if id.is_empty() {
-                anyhow::bail!("missing tag group id");
-            }
-            library.remove_tag_group(&id)?;
-            Ok(json!({ "removed": true }))
+        (Method::Get, "/api/v2/tagGroup/get")
+        | (Method::Get, "/api/tagGroup/get")
+        | (Method::Get, "/api/tag/groups") => with_library(root, |library| {
+            paginate(library.tag_groups()?, &query, &body_json)
         }),
+        (Method::Post, "/api/v2/tagGroup/create")
+        | (Method::Post, "/api/tagGroup/create")
+        | (Method::Post, "/api/v2/tagGroup/update")
+        | (Method::Post, "/api/tagGroup/update") => with_library_mut(root, |library| {
+            let group = crate::model::TagGroup {
+                id: string_arg(&query, &body_json, "id"),
+                name: string_arg(&query, &body_json, "name"),
+                tags: body_json
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|tags| {
+                        tags.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                color: {
+                    let color = string_arg(&query, &body_json, "color");
+                    (!color.is_empty()).then_some(color)
+                },
+            };
+            let group = crate::model::TagGroup {
+                id: if group.id.is_empty() {
+                    uuid::Uuid::new_v4().simple().to_string()
+                } else {
+                    group.id
+                },
+                ..group
+            };
+            if group.name.is_empty() {
+                anyhow::bail!("missing tag group name");
+            }
+            library.save_tag_group(&group)?;
+            Ok(json!(group))
+        }),
+        (Method::Post, "/api/v2/tagGroup/remove") | (Method::Post, "/api/tagGroup/remove") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing tag group id");
+                }
+                library.remove_tag_group(&id)?;
+                Ok(json!({ "removed": true }))
+            })
+        }
         (Method::Post, "/api/v2/tagGroup/addTags")
-        | (Method::Post, "/api/v2/tagGroup/removeTags") => with_library_mut(root, |library| {
+        | (Method::Post, "/api/tagGroup/addTags")
+        | (Method::Post, "/api/v2/tagGroup/removeTags")
+        | (Method::Post, "/api/tagGroup/removeTags") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             let mut groups = library.tag_groups()?;
             let Some(group) = groups.iter_mut().find(|group| group.id == id) else {
@@ -1018,7 +1043,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            if path == "/api/v2/tagGroup/addTags" {
+            if path.ends_with("/tagGroup/addTags") {
                 group.tags.extend(tags);
                 group.tags.sort();
                 group.tags.dedup();
@@ -1028,13 +1053,16 @@ async function send(){const out=document.getElementById('output');out.textConten
             library.save_tag_group(group)?;
             Ok(json!(group))
         }),
-        (Method::Get, "/api/v2/smartFolder/get") | (Method::Post, "/api/v2/smartFolder/get") => {
-            with_library(root, |library| {
-                paginate(library.smart_folders()?, &query, &body_json)
-            })
-        }
+        (Method::Get, "/api/v2/smartFolder/get")
+        | (Method::Post, "/api/v2/smartFolder/get")
+        | (Method::Get, "/api/smartFolder/get")
+        | (Method::Post, "/api/smartFolder/get") => with_library(root, |library| {
+            paginate(library.smart_folders()?, &query, &body_json)
+        }),
         (Method::Post, "/api/v2/smartFolder/create")
-        | (Method::Post, "/api/v2/smartFolder/update") => with_library_mut(root, |library| {
+        | (Method::Post, "/api/smartFolder/create")
+        | (Method::Post, "/api/v2/smartFolder/update")
+        | (Method::Post, "/api/smartFolder/update") => with_library_mut(root, |library| {
             let name = body_json
                 .get("name")
                 .and_then(Value::as_str)
@@ -1148,7 +1176,8 @@ async function send(){const out=document.getElementById('output');out.textConten
             library.save_smart_folder(&folder)?;
             Ok(json!(folder))
         }),
-        (Method::Post, "/api/v2/smartFolder/remove") => with_library_mut(root, |library| {
+        (Method::Post, "/api/v2/smartFolder/remove")
+        | (Method::Post, "/api/smartFolder/remove") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             if id.is_empty() {
                 anyhow::bail!("missing smart folder id");
@@ -1157,7 +1186,9 @@ async function send(){const out=document.getElementById('output');out.textConten
             Ok(json!({ "removed": true }))
         }),
         (Method::Get, "/api/v2/smartFolder/getItems")
-        | (Method::Post, "/api/v2/smartFolder/getItems") => with_library(root, |library| {
+        | (Method::Post, "/api/v2/smartFolder/getItems")
+        | (Method::Get, "/api/smartFolder/getItems")
+        | (Method::Post, "/api/smartFolder/getItems") => with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             let smart_folders = library.smart_folders()?;
             let folder = smart_folders
@@ -1181,7 +1212,8 @@ async function send(){const out=document.getElementById('output');out.textConten
             );
             paginate(matching, &query, &body_json)
         }),
-        (Method::Get, "/api/v2/smartFolder/getRules") => Ok(json!({
+        (Method::Get, "/api/v2/smartFolder/getRules")
+        | (Method::Get, "/api/smartFolder/getRules") => Ok(json!({
             "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","duration","color","shape","type","createTime","mtime","btime","timestamp","fontActivated","trashed","duplicate","createdWithinDays","modified_within_days"],
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
