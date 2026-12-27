@@ -4634,6 +4634,72 @@ impl Aerie {
         cx.notify()
     }
 
+    fn rename_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SidebarSelection::Folder(old_name) = self.selection.clone() else {
+            return;
+        };
+        let new_name = self.new_folder_input.read(cx).value().trim().to_string();
+        if new_name.is_empty() {
+            self.status = "Type the new folder name first".into();
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.rename_folder(&old_name, &new_name) {
+                Ok(()) => {
+                    let resolved = if new_name.contains('/') {
+                        new_name.clone()
+                    } else if let Some((parent, _)) = old_name.rsplit_once('/') {
+                        format!("{parent}/{new_name}")
+                    } else {
+                        new_name.clone()
+                    };
+                    self.selection = SidebarSelection::Folder(resolved.clone());
+                    self.status = format!("Folder renamed · {resolved}");
+                    self.new_folder_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Folder rename failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn delete_selected_folder(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::Folder(folder) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.delete_folder(&folder) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::All;
+                    self.status = format!("Folder removed · {folder}");
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Folder delete failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn delete_selected_smart_folder(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::SmartFolder(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.remove_smart_folder(&id) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::All;
+                    self.status = "Smart folder removed".into();
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Smart folder delete failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn create_folder_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_folder_input.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -5465,6 +5531,14 @@ impl Aerie {
                                         this.edit_selected_smart_folder(window, cx)
                                     }))
                                     .into_any_element(),
+                                Button::new("delete-smart-folder")
+                                    .danger()
+                                    .xsmall()
+                                    .label("Delete smart folder")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.delete_selected_smart_folder(cx)
+                                    }))
+                                    .into_any_element(),
                             ]
                         } else {
                             Vec::new()
@@ -5567,6 +5641,22 @@ impl Aerie {
                                         cx.notify();
                                     }
                                 }))
+                                .into_any_element(),
+                            Button::new("rename-selected-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Rename from input")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.rename_selected_folder(window, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("delete-selected-folder")
+                                .danger()
+                                .xsmall()
+                                .label("Delete folder")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.delete_selected_folder(cx)),
+                                )
                                 .into_any_element(),
                         ]
                     } else {

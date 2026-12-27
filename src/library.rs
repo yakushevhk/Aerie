@@ -1144,6 +1144,34 @@ impl Library {
         Ok(())
     }
 
+    pub fn delete_folder(&mut self, name: &str) -> Result<()> {
+        if name.trim().is_empty() {
+            bail!("missing folder name");
+        }
+        let prefix = format!("{name}/");
+        let entries = self.folder_entries()?;
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.name == name || entry.name.starts_with(&prefix))
+        {
+            self.conn.execute(
+                "DELETE FROM folder_entries WHERE name=?1",
+                params![entry.name],
+            )?;
+        }
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let before = asset.folders.clone();
+            asset
+                .folders
+                .retain(|folder| folder != name && !folder.starts_with(&prefix));
+            if asset.folders != before {
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn quick_access(&self) -> Result<Vec<QuickAccessItem>> {
         let mut stmt = self
             .conn
@@ -5754,6 +5782,42 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn deletes_folder_hierarchy_without_deleting_assets() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-delete-folder-test-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-delete-folder-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("folder.png");
+        image::RgbImage::from_fn(4, 4, |_x, _y| image::Rgb([240, 60, 40]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[seed]).unwrap();
+        let mut asset = report.assets[0].clone();
+        asset.folders = vec!["parent".into(), "parent/child".into(), "other".into()];
+        library.update_asset(&asset).unwrap();
+        library.create_folder("parent/child", None).unwrap();
+        library.delete_folder("parent").unwrap();
+        let asset = library
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert_eq!(asset.folders, vec!["other"]);
+        assert!(
+            library
+                .folder_entries()
+                .unwrap()
+                .iter()
+                .all(|entry| !entry.name.starts_with("parent"))
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
