@@ -1,42 +1,53 @@
 const API_PORTS = [41595, 41695, 41795];
 let apiConnectionPromise;
 
+async function storedConnection() {
+  const stored = await chrome.storage.local.get(["aerieApiBase", "aerieToken"]);
+  if (!stored.aerieApiBase || !stored.aerieToken) return undefined;
+  try {
+    const check = await fetch(`${stored.aerieApiBase}/api/v2/app/info`, {
+      headers: { authorization: `Bearer ${stored.aerieToken}` },
+    });
+    if (check.ok) return { base: stored.aerieApiBase, token: stored.aerieToken };
+  } catch {}
+  await chrome.storage.local.remove(["aerieApiBase", "aerieToken"]);
+  return undefined;
+}
+
+async function pairAerie(pairingCode) {
+  const code = String(pairingCode || "").trim().toUpperCase();
+  if (code.length < 8) throw new Error("Enter the pairing code shown in the Aerie desktop app");
+  const errors = [];
+  for (const port of API_PORTS) {
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const health = await fetch(`${base}/api/health`);
+      if (!health.ok) continue;
+      const pair = await fetch(`${base}/api/v2/auth/pair`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client: "aerie-web-capture", pairingCode: code }),
+      });
+      const payload = await pair.json().catch(() => ({}));
+      if (!pair.ok || payload.status === "error" || !payload.data?.token) {
+        throw new Error(payload.message || `Pairing returned ${pair.status}`);
+      }
+      const connection = { base, token: payload.data.token };
+      await chrome.storage.local.set({ aerieApiBase: base, aerieToken: connection.token });
+      return connection;
+    } catch (error) {
+      errors.push(`${port}: ${error.message}`);
+    }
+  }
+  throw new Error(`Aerie app is not reachable or pairing was refused (${errors.join("; ") || "no local API"})`);
+}
+
 async function connectAerie() {
   if (apiConnectionPromise) return apiConnectionPromise;
   apiConnectionPromise = (async () => {
-    const stored = await chrome.storage.local.get(["aerieApiBase", "aerieToken"]);
-    if (stored.aerieApiBase && stored.aerieToken) {
-      try {
-        const check = await fetch(`${stored.aerieApiBase}/api/v2/app/info`, {
-          headers: { authorization: `Bearer ${stored.aerieToken}` },
-        });
-        if (check.ok) return { base: stored.aerieApiBase, token: stored.aerieToken };
-      } catch {}
-      await chrome.storage.local.remove(["aerieApiBase", "aerieToken"]);
-    }
-    const errors = [];
-    for (const port of API_PORTS) {
-      const base = `http://127.0.0.1:${port}`;
-      try {
-        const health = await fetch(`${base}/api/health`);
-        if (!health.ok) continue;
-        const pair = await fetch(`${base}/api/v2/auth/pair`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ client: "aerie-web-capture" }),
-        });
-        const payload = await pair.json().catch(() => ({}));
-        if (!pair.ok || payload.status === "error" || !payload.data?.token) {
-          throw new Error(payload.message || `Pairing returned ${pair.status}`);
-        }
-        const connection = { base, token: payload.data.token };
-        await chrome.storage.local.set({ aerieApiBase: base, aerieToken: connection.token });
-        return connection;
-      } catch (error) {
-        errors.push(`${port}: ${error.message}`);
-      }
-    }
-    throw new Error(`Aerie app is not reachable or pairing was refused (${errors.join("; ") || "no local API"})`);
+    const stored = await storedConnection();
+    if (stored) return stored;
+    throw new Error("Pair the extension with the code from Aerie → Library tools → Copy API pairing code");
   })().catch((error) => {
     apiConnectionPromise = undefined;
     throw error;

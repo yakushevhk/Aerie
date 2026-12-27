@@ -17,7 +17,7 @@
   .grid button { text-align: left; }
   .scanbar { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; margin: 10px 0 8px; }
   label { display: block; font-size: 10px; color: #77808e; }
-  input[type=number] { box-sizing: border-box; width: 100%; margin-top: 2px; border: 1px solid #d9dce3; border-radius: 7px; padding: 6px; background: white; }
+  input[type=number], input[type=text] { box-sizing: border-box; width: 100%; margin-top: 2px; border: 1px solid #d9dce3; border-radius: 7px; padding: 6px; background: white; }
   .toolbar { display: flex; gap: 6px; align-items: center; margin: 7px 0; }
   .toolbar button { padding: 4px 7px; font-size: 11px; }
   #summary { flex: 1; color: #68707d; font-size: 11px; }
@@ -34,6 +34,10 @@
 <body>
   <div class="brand"><h1>Aerie Capture</h1><span class="badge">local library</span></div>
   <p>Save pages, screenshots, or scan images from the current page.</p>
+  <div id="pairing" style="display:none;margin-bottom:10px">
+    <label>Desktop pairing code<input id="pairingCode" type="text" autocomplete="off" placeholder="Paste code from Aerie"></label>
+    <button id="pair" class="primary" style="width:100%;margin-top:6px">Pair extension</button>
+  </div>
   <div class="grid">
     <button id="screenshot" class="primary">Capture visible area</button>
     <button id="fullpage">Capture full page</button>

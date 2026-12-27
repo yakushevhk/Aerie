@@ -9,6 +9,8 @@ pub struct ApiSecurityConfig {
     pub mutate_token: String,
     #[serde(default)]
     pub extension_tokens: BTreeMap<String, String>,
+    #[serde(default)]
+    pub pairing_code: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +26,10 @@ fn token() -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     )
+}
+
+fn pairing_code() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_uppercase()
 }
 
 pub fn security_path() -> PathBuf {
@@ -43,6 +49,10 @@ pub fn load_or_create() -> ApiSecurityConfig {
                         || origin.starts_with("moz-extension://"))
                         && token.len() >= 32
                 });
+                if config.pairing_code.len() < 12 {
+                    config.pairing_code = pairing_code();
+                    let _ = save(&config);
+                }
                 return config;
             }
         }
@@ -52,6 +62,7 @@ pub fn load_or_create() -> ApiSecurityConfig {
         read_token: token(),
         mutate_token: token(),
         extension_tokens: BTreeMap::new(),
+        pairing_code: pairing_code(),
     };
     let _ = save(&config);
     config
@@ -95,6 +106,10 @@ impl ApiSecurityConfig {
         } else {
             None
         }
+    }
+
+    pub fn pairing_code_matches(&self, candidate: &str) -> bool {
+        token_matches(candidate.trim(), &self.pairing_code)
     }
 
     pub fn pair_extension(&mut self, origin: &str) -> String {
@@ -157,7 +172,10 @@ mod tests {
             read_token: "r".repeat(32),
             mutate_token: "m".repeat(32),
             extension_tokens: BTreeMap::new(),
+            pairing_code: "ABCDEF123456".into(),
         };
+        assert!(config.pairing_code_matches("ABCDEF123456"));
+        assert!(!config.pairing_code_matches("ABCDEF123457"));
         let first = config.pair_extension("chrome-extension://fixture");
         assert_eq!(first, config.pair_extension("chrome-extension://fixture"));
         assert_ne!(first, config.pair_extension("chrome-extension://other"));

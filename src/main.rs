@@ -1431,15 +1431,15 @@ fn asset_bookmark_url(asset: &Asset) -> Option<String> {
     if direct.starts_with("http://") || direct.starts_with("https://") {
         return Some(direct.to_string());
     }
-    if asset.extension == "url" {
-        if let Ok(contents) = std::fs::read_to_string(&asset.managed_path) {
-            for line in contents.lines() {
-                let line = line.trim();
-                if line.len() > 4 && line[..4].eq_ignore_ascii_case("url=") {
-                    let url = line[4..].trim();
-                    if url.starts_with("http://") || url.starts_with("https://") {
-                        return Some(url.to_string());
-                    }
+    if asset.extension == "url"
+        && let Ok(contents) = std::fs::read_to_string(&asset.managed_path)
+    {
+        for line in contents.lines() {
+            let line = line.trim();
+            if line.len() > 4 && line[..4].eq_ignore_ascii_case("url=") {
+                let url = line[4..].trim();
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    return Some(url.to_string());
                 }
             }
         }
@@ -1875,22 +1875,20 @@ impl Aerie {
                         if !this.video_frames.is_empty() {
                             this.video_preparing = None;
                         }
-                        if this.video_frames.len() >= 2 {
-                            if let Some(position) = this.pending_video_seek.take() {
-                                this.video_position_seconds = position;
-                                let last = this.video_frames.len() - 1;
-                                let stream_position =
-                                    (position - this.video_stream_offset).max(0.0);
-                                this.video_frame_index = (stream_position * this.video_fps)
-                                    .floor()
-                                    .clamp(0.0, last as f64)
-                                    as usize;
-                                if let Some(sink) = &this.audio_sink {
-                                    let _ =
-                                        sink.try_seek(std::time::Duration::from_secs_f64(position));
-                                }
-                                this.restart_video_stream_if_needed(position);
+                        if this.video_frames.len() >= 2
+                            && let Some(position) = this.pending_video_seek.take()
+                        {
+                            this.video_position_seconds = position;
+                            let last = this.video_frames.len() - 1;
+                            let stream_position = (position - this.video_stream_offset).max(0.0);
+                            this.video_frame_index = (stream_position * this.video_fps)
+                                .floor()
+                                .clamp(0.0, last as f64)
+                                as usize;
+                            if let Some(sink) = &this.audio_sink {
+                                let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
                             }
+                            this.restart_video_stream_if_needed(position);
                         }
                         let finished = this
                             .playback_process
@@ -2471,10 +2469,10 @@ impl Aerie {
                 };
                 folder.order_by = next.clone();
                 let folder = folder.clone();
-                if let Some(library) = self.library.as_mut() {
-                    if let Err(error) = library.save_smart_folder(&folder) {
-                        self.status = format!("Smart folder order failed: {error:#}");
-                    }
+                if let Some(library) = self.library.as_mut()
+                    && let Err(error) = library.save_smart_folder(&folder)
+                {
+                    self.status = format!("Smart folder order failed: {error:#}");
                 }
             }
             _ => return,
@@ -2573,10 +2571,10 @@ impl Aerie {
                     folder.order_by = Some("IMPORT".into());
                 }
                 let folder = folder.clone();
-                if let Some(library) = self.library.as_mut() {
-                    if let Err(error) = library.save_smart_folder(&folder) {
-                        self.status = format!("Sort direction failed: {error:#}");
-                    }
+                if let Some(library) = self.library.as_mut()
+                    && let Err(error) = library.save_smart_folder(&folder)
+                {
+                    self.status = format!("Sort direction failed: {error:#}");
                 }
             }
             _ => return,
@@ -2747,10 +2745,8 @@ impl Aerie {
             .collect();
         match self.sort_mode {
             SortMode::Newest => assets.sort_by(|a, b| b.imported_at.cmp(&a.imported_at)),
-            SortMode::Oldest => assets.sort_by(|a, b| a.imported_at.cmp(&b.imported_at)),
-            SortMode::Name => {
-                assets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            }
+            SortMode::Oldest => assets.sort_by_key(|a| a.imported_at),
+            SortMode::Name => assets.sort_by_key(|a| a.name.to_lowercase()),
             SortMode::Size => assets.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes)),
             SortMode::Rating => assets.sort_by(|a, b| b.rating.cmp(&a.rating)),
             SortMode::Duration => assets.sort_by(|a, b| {
@@ -2797,21 +2793,21 @@ impl Aerie {
                 hasher.finish()
             });
         }
-        if let Some(entry) = self.selected_folder_entry() {
-            if entry.order_by.as_deref() != Some("RANDOM") {
-                sort_assets_pinned(&mut assets, &entry.id);
-            }
+        if let Some(entry) = self.selected_folder_entry()
+            && entry.order_by.as_deref() != Some("RANDOM")
+        {
+            sort_assets_pinned(&mut assets, &entry.id);
         }
-        if let Some(key) = self.ai_search_keys().first().cloned() {
-            if let Some(scores) = self.ai_search_results.get(&key) {
-                assets.sort_by(|left, right| {
-                    let right_score = scores.get(&right.id).copied().unwrap_or(0.0);
-                    let left_score = scores.get(&left.id).copied().unwrap_or(0.0);
-                    right_score
-                        .partial_cmp(&left_score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-            }
+        if let Some(key) = self.ai_search_keys().first().cloned()
+            && let Some(scores) = self.ai_search_results.get(&key)
+        {
+            assets.sort_by(|left, right| {
+                let right_score = scores.get(&right.id).copied().unwrap_or(0.0);
+                let left_score = scores.get(&left.id).copied().unwrap_or(0.0);
+                right_score
+                    .partial_cmp(&left_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
         }
         *self.card_annotation_counts.borrow_mut() = annotations;
         assets
@@ -2847,10 +2843,10 @@ impl Aerie {
             return Vec::new();
         }
         let signature = self.duplicate_cache_signature();
-        if let Some((cached_signature, groups)) = &*self.similar_duplicate_cache.borrow() {
-            if *cached_signature == signature {
-                return groups.clone();
-            }
+        if let Some((cached_signature, groups)) = &*self.similar_duplicate_cache.borrow()
+            && *cached_signature == signature
+        {
+            return groups.clone();
         }
         let Some(library) = self.library.as_ref() else {
             return Vec::new();
@@ -3559,10 +3555,10 @@ impl Aerie {
     fn palette_counts(&self) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
         for asset in &self.assets {
-            if !asset.trashed {
-                if let Some(color) = asset.palette.first() {
-                    *counts.entry(color.clone()).or_insert(0) += 1;
-                }
+            if !asset.trashed
+                && let Some(color) = asset.palette.first()
+            {
+                *counts.entry(color.clone()).or_insert(0) += 1;
             }
         }
         let mut colors: Vec<_> = counts.into_iter().collect();
@@ -5895,17 +5891,16 @@ impl Aerie {
             this.update(cx, |app, cx| {
                 match result {
                     Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.first() {
-                            if let Some(library) = app.library.as_mut() {
-                                match library.set_custom_thumbnail(&asset.id, path) {
-                                    Ok(_) => {
-                                        app.status =
-                                            format!("Custom thumbnail set · {}", asset.name);
-                                        app.reload_assets(cx);
-                                    }
-                                    Err(error) => {
-                                        app.status = format!("Custom thumbnail failed: {error:#}")
-                                    }
+                        if let Some(path) = paths.first()
+                            && let Some(library) = app.library.as_mut()
+                        {
+                            match library.set_custom_thumbnail(&asset.id, path) {
+                                Ok(_) => {
+                                    app.status = format!("Custom thumbnail set · {}", asset.name);
+                                    app.reload_assets(cx);
+                                }
+                                Err(error) => {
+                                    app.status = format!("Custom thumbnail failed: {error:#}")
                                 }
                             }
                         }
@@ -6310,10 +6305,10 @@ impl Aerie {
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.duplicate_scan_similar = !this.duplicate_scan_similar;
-                                    if this.duplicate_scan_similar {
-                                        if let Some(library) = this.library.as_mut() {
-                                            library.ensure_perceptual_hashes(&this.assets);
-                                        }
+                                    if this.duplicate_scan_similar
+                                        && let Some(library) = this.library.as_mut()
+                                    {
+                                        library.ensure_perceptual_hashes(&this.assets);
                                     }
                                     this.status = if this.duplicate_scan_similar {
                                         "Perceptual similar-image duplicate scan".into()
@@ -6839,18 +6834,17 @@ impl Aerie {
                 return;
             }
         }
-        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
-            if let Ok(file) = std::fs::File::open(&source) {
-                if let Ok(decoder) = rodio::Decoder::try_from(file) {
-                    let sink = rodio::Sink::connect_new(stream.mixer());
-                    sink.set_volume(self.playback_volume);
-                    sink.set_speed(self.playback_speed);
-                    sink.append(decoder);
-                    sink.play();
-                    self.audio_sink = Some(sink);
-                    self.audio_stream = Some(stream);
-                }
-            }
+        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream()
+            && let Ok(file) = std::fs::File::open(&source)
+            && let Ok(decoder) = rodio::Decoder::try_from(file)
+        {
+            let sink = rodio::Sink::connect_new(stream.mixer());
+            sink.set_volume(self.playback_volume);
+            sink.set_speed(self.playback_speed);
+            sink.append(decoder);
+            sink.play();
+            self.audio_sink = Some(sink);
+            self.audio_stream = Some(stream);
         }
         self.playback_asset = Some(asset_id);
         self.status = if cached_complete {
@@ -7191,6 +7185,17 @@ impl Aerie {
             .ok();
         })
         .detach();
+    }
+
+    fn copy_api_pairing_code(&mut self, cx: &mut Context<Self>) {
+        if let Some(code) = api::pairing_code() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+            self.status =
+                "API pairing code copied · paste it in the Aerie browser extension".into();
+        } else {
+            self.status = "API pairing code is unavailable until the local API starts".into();
+        }
+        cx.notify();
     }
 
     fn toggle_local_api(&mut self, cx: &mut Context<Self>) {
@@ -8315,10 +8320,11 @@ impl Aerie {
         row_index: usize,
         cx: &mut Context<Self>,
     ) {
-        if let Some(condition) = self.smart_conditions.get_mut(condition_index) {
-            if condition.rows.len() > 1 && row_index < condition.rows.len() {
-                condition.rows.remove(row_index);
-            }
+        if let Some(condition) = self.smart_conditions.get_mut(condition_index)
+            && condition.rows.len() > 1
+            && row_index < condition.rows.len()
+        {
+            condition.rows.remove(row_index);
         }
         cx.notify();
     }
@@ -8640,6 +8646,17 @@ impl Aerie {
                                     })
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-api-pairing-code")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy API pairing code")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.copy_api_pairing_code(cx)
+                                        }),
                                     ),
                             )
                             .child(
@@ -9184,11 +9201,11 @@ impl Aerie {
                 rgb(th(0x4a4e56, 0xc9ced7))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let SidebarSelection::Folder(folder) = &click_selection {
-                    if this.folder_is_locked(folder) {
-                        this.password_folder = Some(folder.clone());
-                        this.password_status.clear();
-                    }
+                if let SidebarSelection::Folder(folder) = &click_selection
+                    && this.folder_is_locked(folder)
+                {
+                    this.password_folder = Some(folder.clone());
+                    this.password_status.clear();
                 }
                 this.selection = click_selection.clone();
                 this.selected_color = None;
@@ -9948,12 +9965,11 @@ impl Aerie {
             asset.kind(),
             detail
         );
-        if self.show_card_annotations {
-            if let Some((count, rectangles)) = self.card_annotation_counts.borrow().get(&asset.id) {
-                if *count > 0 {
-                    meta.push_str(&format!(" · {count} annotations/{rectangles} rects"));
-                }
-            }
+        if self.show_card_annotations
+            && let Some((count, rectangles)) = self.card_annotation_counts.borrow().get(&asset.id)
+            && *count > 0
+        {
+            meta.push_str(&format!(" · {count} annotations/{rectangles} rects"));
         }
         let art = artwork(&asset, card_width, art_height, false);
         let card = v_flex()
@@ -13009,10 +13025,10 @@ impl Aerie {
         ) {
             return None;
         }
-        if let Some((id, text)) = self.text_preview_cache.borrow().as_ref() {
-            if id == &asset.id {
-                return Some(text.clone());
-            }
+        if let Some((id, text)) = self.text_preview_cache.borrow().as_ref()
+            && id == &asset.id
+        {
+            return Some(text.clone());
         }
         let metadata = std::fs::metadata(&asset.managed_path).ok()?;
         let limit = 256_usize * 1024;

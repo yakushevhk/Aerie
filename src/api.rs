@@ -29,6 +29,12 @@ pub fn set_local_api_enabled(enabled: bool) -> bool {
     save_security(&config).is_ok()
 }
 
+pub fn pairing_code() -> Option<String> {
+    API_SECURITY_STATE
+        .get()
+        .and_then(|state| state.read().ok().map(|config| config.pairing_code.clone()))
+}
+
 pub fn local_api_enabled() -> bool {
     API_SECURITY_STATE
         .get()
@@ -312,10 +318,18 @@ async function send(){const out=document.getElementById('output');out.textConten
         if client.len() > 80 || client.trim().is_empty() {
             return security_error(400, "invalid pairing client");
         }
-        let result = security.write().map_err(|_| ()).map(|mut config| {
+        let pairing_code = body_json
+            .get("pairingCode")
+            .or_else(|| body_json.get("pairing_code"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let result = security.write().map_err(|_| true).and_then(|mut config| {
+            if !config.pairing_code_matches(pairing_code) {
+                return Err(false);
+            }
             let token = config.pair_extension(extension_origin);
             let _ = save_security(&config);
-            token
+            Ok(token)
         });
         return match result {
             Ok(token) => json_response(
@@ -330,7 +344,11 @@ async function send(){const out=document.getElementById('output');out.textConten
                     }
                 }),
             ),
-            Err(()) => security_error(500, "security state is unavailable"),
+            Err(false) => security_error(
+                403,
+                "extension pairing requires the current desktop pairing code",
+            ),
+            Err(true) => security_error(500, "security state is unavailable"),
         };
     }
 
@@ -366,15 +384,19 @@ async function send(){const out=document.getElementById('output');out.textConten
         if !config.enabled {
             return security_error(403, "local API is disabled in security.json");
         }
-        let granted = if let Some(extension_origin) = origin
-            .as_deref()
-            .filter(|origin| is_extension_origin(origin))
-        {
-            config
-                .extension_tokens
-                .get(extension_origin)
-                .filter(|paired| crate::security::token_matches(paired, &supplied))
-                .map(|_| ApiScope::Mutate)
+        let paired_extension = config
+            .extension_tokens
+            .iter()
+            .find(|(_, paired)| crate::security::token_matches(paired, &supplied));
+        let granted = if let Some((paired_origin, _)) = paired_extension {
+            if origin
+                .as_deref()
+                .is_some_and(|origin| is_extension_origin(origin) && origin != paired_origin)
+            {
+                None
+            } else {
+                Some(ApiScope::Mutate)
+            }
         } else {
             config.master_scope(&supplied).map(|scope| {
                 if origin.as_deref().is_some_and(|origin| {
@@ -392,7 +414,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         if granted < required {
             return security_error(403, "local API token does not authorize this operation");
         }
-        let limit = if required == ApiScope::Mutate {
+        let limit = if required >= ApiScope::Mutate {
             120
         } else {
             240
