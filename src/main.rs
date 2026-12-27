@@ -195,6 +195,7 @@ actions!(
         ToggleCardMetadata,
         OpenPreferences,
         ToggleSubfolderItems,
+        ToggleCardAnnotations,
         UndoImageEdit,
         RedoImageEdit
     ]
@@ -758,6 +759,11 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-7",
     },
     ShortcutSpec {
+        action: "ToggleCardAnnotations",
+        label: "Toggle asset annotations",
+        default: "ctrl-alt-6",
+    },
+    ShortcutSpec {
         action: "UndoImageEdit",
         label: "Undo operation",
         default: "ctrl-z",
@@ -782,6 +788,7 @@ struct Preferences {
     show_card_names: Option<bool>,
     show_card_metadata: Option<bool>,
     include_subfolders: Option<bool>,
+    show_card_annotations: Option<bool>,
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
@@ -1273,6 +1280,7 @@ struct Aerie {
     show_card_names: bool,
     show_card_metadata: bool,
     include_subfolders: bool,
+    show_card_annotations: bool,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -1331,6 +1339,7 @@ struct Aerie {
     editing_comment: Option<String>,
     duplicate_scan_similar: bool,
     similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
+    card_annotation_counts: RefCell<HashMap<String, (usize, usize)>>,
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
@@ -2070,6 +2079,7 @@ impl Aerie {
             show_card_names: preferences.show_card_names.unwrap_or(true),
             show_card_metadata: preferences.show_card_metadata.unwrap_or(true),
             include_subfolders: preferences.include_subfolders.unwrap_or(true),
+            show_card_annotations: preferences.show_card_annotations.unwrap_or(true),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -2128,6 +2138,7 @@ impl Aerie {
             editing_comment: None,
             duplicate_scan_similar: false,
             similar_duplicate_cache: RefCell::new(None),
+            card_annotation_counts: RefCell::new(HashMap::new()),
             auto_import_seen: HashMap::new(),
             unlocked_folders: HashSet::new(),
             password_folder: None,
@@ -2566,14 +2577,11 @@ impl Aerie {
         let duplicate_hashes = self.duplicate_hashes();
         let similar_duplicate_ids = self.similar_duplicate_ids();
         let locked_folders = self.locked_folder_names();
-        let annotations = if self.annotation_filter == AnnotationFilter::Any {
-            std::collections::HashMap::new()
-        } else {
-            self.library
-                .as_ref()
-                .and_then(|library| library.annotation_asset_ids().ok())
-                .unwrap_or_default()
-        };
+        let annotations = self
+            .library
+            .as_ref()
+            .and_then(|library| library.annotation_asset_ids().ok())
+            .unwrap_or_default();
         let advanced_filter_active = self.shape_filter != ShapeFilter::Any
             || self.annotation_filter != AnnotationFilter::Any
             || self.font_filter != FontFilter::Any
@@ -2778,6 +2786,7 @@ impl Aerie {
                 });
             }
         }
+        *self.card_annotation_counts.borrow_mut() = annotations;
         assets
     }
 
@@ -3561,6 +3570,8 @@ impl Aerie {
                         self.show_card_names = preferences.show_card_names.unwrap_or(true);
                         self.show_card_metadata = preferences.show_card_metadata.unwrap_or(true);
                         self.include_subfolders = preferences.include_subfolders.unwrap_or(true);
+                        self.show_card_annotations =
+                            preferences.show_card_annotations.unwrap_or(true);
                         self.selected_color = preferences.selected_color.clone();
                         self.color_accuracy =
                             preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -3786,6 +3797,7 @@ impl Aerie {
                 show_card_names: Some(self.show_card_names),
                 show_card_metadata: Some(self.show_card_metadata),
                 include_subfolders: Some(self.include_subfolders),
+                show_card_annotations: Some(self.show_card_annotations),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
@@ -4465,6 +4477,17 @@ impl Aerie {
         } else {
             "Subfolder items hidden".into()
         };
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_toggle_card_annotations(
+        &mut self,
+        _: &ToggleCardAnnotations,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_card_annotations = !self.show_card_annotations;
         self.save_preferences();
         cx.notify();
     }
@@ -6007,6 +6030,8 @@ impl Aerie {
                                         preferences.show_card_metadata.unwrap_or(true);
                                     app.include_subfolders =
                                         preferences.include_subfolders.unwrap_or(true);
+                                    app.show_card_annotations =
+                                        preferences.show_card_annotations.unwrap_or(true);
                                     app.selected_color = preferences.selected_color.clone();
                                     app.color_accuracy =
                                         preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -9736,12 +9761,19 @@ impl Aerie {
         let pinned_in_folder = self
             .selected_folder_entry()
             .is_some_and(|entry| asset.pinned.contains_key(&entry.id));
-        let meta = format!(
+        let mut meta = format!(
             "{}{} · {}",
             if pinned_in_folder { "PIN · " } else { "" },
             asset.kind(),
             detail
         );
+        if self.show_card_annotations {
+            if let Some((count, rectangles)) = self.card_annotation_counts.borrow().get(&asset.id) {
+                if *count > 0 {
+                    meta.push_str(&format!(" · {count} annotations/{rectangles} rects"));
+                }
+            }
+        }
         let art = artwork(&asset, card_width, art_height, false);
         let card = v_flex()
             .id(("asset", index))
@@ -13906,6 +13938,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_card_metadata))
             .on_action(cx.listener(Self::on_open_preferences))
             .on_action(cx.listener(Self::on_toggle_subfolder_items))
+            .on_action(cx.listener(Self::on_toggle_card_annotations))
             .on_action(cx.listener(Self::on_undo_image_edit))
             .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -14376,6 +14409,13 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ToggleSubfolderItems",
                 "ctrl-alt-7",
                 ToggleSubfolderItems,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardAnnotations",
+                "ctrl-alt-6",
+                ToggleCardAnnotations,
             ),
             binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
             binding(
