@@ -1532,7 +1532,10 @@ impl Library {
             font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "pdf" {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(asset.extension.as_str(), "obj" | "stl" | "glb" | "dae") {
+        } else if matches!(
+            asset.extension.as_str(),
+            "obj" | "stl" | "glb" | "dae" | "fbx"
+        ) {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -1978,7 +1981,7 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "obj" | "stl" | "glb" | "dae") {
+        } else if matches!(extension.as_str(), "obj" | "stl" | "glb" | "dae" | "fbx") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2320,6 +2323,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         "obj" => parse_obj_wireframe(source)?,
         "glb" => parse_glb_wireframe(source)?,
         "dae" => parse_dae_wireframe(source)?,
+        "fbx" => parse_fbx_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2453,6 +2457,52 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                     }
                 }
             }
+        }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_fbx_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let text = fs::read_to_string(source)
+        .map_err(|error| anyhow::anyhow!("binary FBX wireframes are unsupported: {error}"))?;
+    let array = |name: &str| -> Result<Vec<f64>> {
+        let pattern = format!(r"(?s){name}\s*:\s*\*?\d*\s*\{{\s*a:\s*(.*?)\}}");
+        let body = regex::Regex::new(&pattern)?
+            .captures(&text)
+            .and_then(|captures| captures.get(1))
+            .ok_or_else(|| anyhow::anyhow!("ASCII FBX {name} array not found"))?
+            .as_str();
+        Ok(body
+            .split(',')
+            .filter_map(|value| value.trim().parse::<f64>().ok())
+            .collect())
+    };
+    let positions = array("Vertices")?;
+    let vertices = positions
+        .chunks_exact(3)
+        .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32])
+        .collect::<Vec<_>>();
+    let indices = array("PolygonVertexIndex")?
+        .into_iter()
+        .map(|index| index as isize)
+        .collect::<Vec<_>>();
+    if vertices.len() < 2 || indices.len() < 2 {
+        bail!("ASCII FBX geometry is incomplete");
+    }
+    let mut edges = Vec::new();
+    let mut polygon = Vec::new();
+    for raw in indices {
+        let end = raw < 0;
+        let index = if end { !raw } else { raw } as usize;
+        polygon.push(index);
+        if end {
+            for window in polygon.windows(2) {
+                edges.push((window[0], window[1]));
+            }
+            if let (Some(first), Some(last)) = (polygon.first(), polygon.last()) {
+                edges.push((*last, *first));
+            }
+            polygon.clear();
         }
     }
     Ok((vertices, edges))
@@ -4162,6 +4212,35 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_ascii_fbx_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-fbx-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.fbx");
+        fs::write(
+            &source,
+            r#"FBXHeaderExtension: {
+}
+Geometry: {
+    Vertices: *12 {
+        a: -1,-1,0,1,-1,0,1,1,0,-1,1,0
+    }
+    PolygonVertexIndex: *8 {
+        a: 0,1,-3,0,2,-4
+    }
+}
+"#,
+        )
+        .unwrap();
+        let (vertices, edges) = parse_fbx_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
