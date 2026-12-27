@@ -74,6 +74,7 @@ impl Library {
                 order_json TEXT NOT NULL DEFAULT '{}',
                 pinned_json TEXT NOT NULL DEFAULT '{}',
                 palette_json TEXT NOT NULL DEFAULT '[]',
+                palette_ratios_json TEXT NOT NULL DEFAULT '[]',
                 sha256 TEXT NOT NULL,
                 imported_at TEXT NOT NULL,
                 modified_at TEXT,
@@ -169,6 +170,12 @@ impl Library {
         if !column_exists(&conn, "assets", "pinned_json")? {
             conn.execute(
                 "ALTER TABLE assets ADD COLUMN pinned_json TEXT NOT NULL DEFAULT '{}'",
+                [],
+            )?;
+        }
+        if !column_exists(&conn, "assets", "palette_ratios_json")? {
+            conn.execute(
+                "ALTER TABLE assets ADD COLUMN palette_ratios_json TEXT NOT NULL DEFAULT '[]'",
                 [],
             )?;
         }
@@ -472,6 +479,31 @@ impl Library {
             if let Some(duration) = asset.duration_seconds {
                 metadata.insert("duration".into(), Value::from(duration));
             }
+            if !asset.palette.is_empty() {
+                metadata.insert(
+                    "palettes".into(),
+                    serde_json::to_value(
+                        asset
+                            .palette
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, color)| {
+                                let hex = color.trim().strip_prefix('#').unwrap_or(color.trim());
+                                if hex.len() != 6 {
+                                    return None;
+                                }
+                                let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                                let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                                let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                                Some(json!({
+                                    "color": [red, green, blue],
+                                    "ratio": asset.palette_ratios.get(index).copied().unwrap_or(0.0),
+                                }))
+                            })
+                            .collect::<Vec<_>>(),
+                    )?,
+                );
+            }
             if let Some(bpm) = asset.bpm {
                 metadata.insert("bpm".into(), Value::from(bpm));
             }
@@ -764,6 +796,31 @@ impl Library {
         if let Some(modification_time) = metadata.get("modificationTime").and_then(Value::as_i64) {
             asset.modified_at = DateTime::from_timestamp_millis(modification_time);
         }
+        if let Some(palettes) = metadata.get("palettes").and_then(Value::as_array) {
+            let imported = palettes
+                .iter()
+                .filter_map(|entry| {
+                    let color = entry.get("color")?.as_array()?;
+                    let rgb = color
+                        .iter()
+                        .take(3)
+                        .filter_map(Value::as_u64)
+                        .map(|value| value.min(255) as u8)
+                        .collect::<Vec<_>>();
+                    if rgb.len() != 3 {
+                        return None;
+                    }
+                    Some((
+                        format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
+                        entry.get("ratio").and_then(Value::as_f64).unwrap_or(0.0),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            if !imported.is_empty() {
+                asset.palette = imported.iter().map(|(color, _)| color.clone()).collect();
+                asset.palette_ratios = imported.iter().map(|(_, ratio)| *ratio).collect();
+            }
+        }
         let eagle_thumbnail = info_dir.join("_thumbnail.png");
         if eagle_thumbnail.is_file() {
             let thumbnail_path = self
@@ -771,8 +828,12 @@ impl Library {
                 .join("thumbnails")
                 .join(format!("{}.png", asset.id));
             fs::copy(&eagle_thumbnail, &thumbnail_path)?;
-            if let Ok(image) = image::open(&thumbnail_path) {
-                asset.palette = palette_from_image(&image);
+            if asset.palette.is_empty() {
+                if let Ok(image) = image::open(&thumbnail_path) {
+                    let details = palette_details_from_image(&image);
+                    asset.palette = details.0;
+                    asset.palette_ratios = details.1;
+                }
             }
             asset.thumbnail_path = Some(thumbnail_path);
         }
@@ -818,7 +879,7 @@ impl Library {
 
     pub fn assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm FROM assets ORDER BY imported_at DESC",
+            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,palette_ratios_json FROM assets ORDER BY imported_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(AssetRow {
@@ -852,6 +913,7 @@ impl Library {
                 shutter_speed: row.get(27)?,
                 captured_at: row.get(28)?,
                 bpm: row.get(29)?,
+                palette_ratios_json: row.get(30)?,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
@@ -1235,7 +1297,9 @@ impl Library {
         fs::copy(source, &target)?;
         asset.thumbnail_path = Some(target.clone());
         if let Ok(image) = image::open(&target) {
-            asset.palette = palette_from_image(&image);
+            let details = palette_details_from_image(&image);
+            asset.palette = details.0;
+            asset.palette_ratios = details.1;
         }
         self.update_asset(&asset)?;
         Ok(asset)
@@ -1374,8 +1438,9 @@ impl Library {
                     .root
                     .join("thumbnails")
                     .join(format!("{}.jpg", restored.id));
-                if let Ok(colors) = write_thumbnail_and_palette(&image, &thumbnail_path) {
+                if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
                     restored.palette = colors;
+                    restored.palette_ratios = ratios;
                     restored.thumbnail_path = Some(thumbnail_path);
                 }
             }
@@ -1476,8 +1541,9 @@ impl Library {
             .root
             .join("thumbnails")
             .join(format!("{}.jpg", asset.id));
-        if let Ok(colors) = write_thumbnail_and_palette(&image, &thumbnail_path) {
+        if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
             asset.palette = colors;
+            asset.palette_ratios = ratios;
             asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
@@ -1586,8 +1652,9 @@ impl Library {
             .root
             .join("thumbnails")
             .join(format!("{}.jpg", asset.id));
-        if let Ok(colors) = write_thumbnail_and_palette(transformed, &thumb_path) {
+        if let Ok((colors, ratios)) = write_thumbnail_and_palette(transformed, &thumb_path) {
             asset.palette = colors;
+            asset.palette_ratios = ratios;
             asset.thumbnail_path = Some(thumb_path);
         }
         self.update_asset(asset)?;
@@ -1605,8 +1672,9 @@ impl Library {
             image::open(&asset.managed_path)
                 .ok()
                 .and_then(|image| write_thumbnail_and_palette(&image, &thumb_path).ok())
-                .map(|colors| {
+                .map(|(colors, ratios)| {
                     asset.palette = colors;
+                    asset.palette_ratios = ratios;
                 })
                 .is_some()
         } else if is_video_extension(&asset.extension) {
@@ -1636,7 +1704,9 @@ impl Library {
             bail!("could not regenerate thumbnail for this format");
         }
         if let Ok(image) = image::open(&thumb_path) {
-            asset.palette = palette_from_image(&image);
+            let details = palette_details_from_image(&image);
+            asset.palette = details.0;
+            asset.palette_ratios = details.1;
             asset.thumbnail_path = Some(thumb_path);
         }
         self.update_asset(&asset)?;
@@ -2017,6 +2087,7 @@ impl Library {
         let mut height = None;
         let mut thumbnail_path = None;
         let mut palette = Vec::new();
+        let mut palette_ratios = Vec::new();
         if is_raster_extension(&extension) {
             if let Ok((w, h)) = image::image_dimensions(&managed_path) {
                 width = Some(w);
@@ -2024,9 +2095,10 @@ impl Library {
             }
             if let Ok(image) = image::open(&managed_path) {
                 let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-                if let Ok(colors) = write_thumbnail_and_palette(&image, &thumb_path) {
+                if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumb_path) {
                     thumbnail_path = Some(thumb_path);
                     palette = colors;
+                    palette_ratios = ratios;
                 }
             }
         } else if is_video_extension(&extension) {
@@ -2036,7 +2108,9 @@ impl Library {
                     width = width.or(image_dimensions_from_ffprobe(&managed_path).map(|(w, _)| w));
                     height =
                         height.or(image_dimensions_from_ffprobe(&managed_path).map(|(_, h)| h));
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             } else if let Some((w, h)) = image_dimensions_from_ffprobe(&managed_path) {
@@ -2047,7 +2121,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if audio_waveform_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2055,7 +2131,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if font_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2063,7 +2141,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if pdf_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2071,7 +2151,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if epub_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2079,7 +2161,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2087,7 +2171,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2095,7 +2181,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if legacy_office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2103,7 +2191,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2111,7 +2201,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if text_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                 }
             }
@@ -2139,7 +2231,9 @@ impl Library {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
-                    palette = palette_from_image(&image);
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                     if let Ok((w, h)) = image::image_dimensions(&managed_path) {
                         width = Some(w);
@@ -2179,6 +2273,7 @@ impl Library {
             order: Default::default(),
             pinned: Default::default(),
             palette,
+            palette_ratios,
             sha256,
             imported_at: Utc::now(),
             modified_at,
@@ -2261,7 +2356,7 @@ impl Library {
 
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
+            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,palette_ratios_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
             params![
                 asset.id,
                 asset.name,
@@ -2281,6 +2376,7 @@ impl Library {
                 serde_json::to_string(&asset.order)?,
                 serde_json::to_string(&asset.pinned)?,
                 serde_json::to_string(&asset.palette)?,
+                serde_json::to_string(&asset.palette_ratios)?,
                 asset.sha256,
                 asset.imported_at.to_rfc3339(),
                 asset.modified_at.map(|v| v.to_rfc3339()),
@@ -2313,7 +2409,7 @@ impl Library {
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,pinned_json=?29,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
+            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,pinned_json=?29,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,palette_ratios_json=?30,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
             params![
                 asset.id,
                 asset.name,
@@ -2344,6 +2440,7 @@ impl Library {
                 asset.sha256,
                 serde_json::to_string(&asset.order)?,
                 serde_json::to_string(&asset.pinned)?,
+                serde_json::to_string(&asset.palette_ratios)?,
             ],
         )?;
         self.conn
@@ -4057,6 +4154,10 @@ fn calculate_visual_embedding(asset: &Asset) -> Option<Vec<f32>> {
 }
 
 pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
+    palette_details_from_image(image).0
+}
+
+pub(crate) fn palette_details_from_image(image: &image::DynamicImage) -> (Vec<String>, Vec<f64>) {
     let small = image.thumbnail(64, 64);
     let rgb = small.to_rgb8();
     let mut buckets: Vec<(u32, u64, u64, u64)> = vec![(0, 0, 0, 0); 12];
@@ -4075,6 +4176,7 @@ pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
         bucket.2 += g as u64;
         bucket.3 += b as u64;
     }
+    let total = (rgb.as_raw().len() / 3).max(1) as f64;
     let mut colors: Vec<_> = buckets
         .into_iter()
         .filter(|(count, _, _, _)| *count > 0)
@@ -4087,11 +4189,18 @@ pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
                     g / u64::from(count),
                     b / u64::from(count)
                 ),
+                count as f64 * 100.0 / total,
             )
         })
         .collect();
-    colors.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
-    colors.into_iter().take(5).map(|(_, color)| color).collect()
+    colors.sort_by_key(|(count, _, _)| std::cmp::Reverse(*count));
+    colors
+        .into_iter()
+        .take(5)
+        .map(|(_, color, ratio)| (color, ratio))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .unzip()
 }
 
 fn is_raster_extension(extension: &str) -> bool {
@@ -4101,44 +4210,13 @@ fn is_raster_extension(extension: &str) -> bool {
     )
 }
 
-fn write_thumbnail_and_palette(image: &image::DynamicImage, path: &Path) -> Result<Vec<String>> {
+fn write_thumbnail_and_palette(
+    image: &image::DynamicImage,
+    path: &Path,
+) -> Result<(Vec<String>, Vec<f64>)> {
     let thumbnail = image.thumbnail(560, 560);
     thumbnail.save(path)?;
-    let small = image.thumbnail(64, 64);
-    let rgb = small.to_rgb8();
-    let mut buckets: Vec<(u32, u64, u64, u64)> = vec![(0, 0, 0, 0); 12];
-    for pixel in rgb.pixels() {
-        let [r, g, b] = pixel.0;
-        let max = r.max(g).max(b);
-        let min = r.min(g).min(b);
-        if max.saturating_sub(min) < 10 || max < 24 || min > 232 {
-            continue;
-        }
-        let (h, _, _) = rgb_to_hsl(r, g, b);
-        let index = ((h / 30.0).floor() as usize).min(11);
-        let bucket = &mut buckets[index];
-        bucket.0 += 1;
-        bucket.1 += r as u64;
-        bucket.2 += g as u64;
-        bucket.3 += b as u64;
-    }
-    let mut colors: Vec<_> = buckets
-        .into_iter()
-        .filter(|(count, _, _, _)| *count > 0)
-        .map(|(count, r, g, b)| {
-            (
-                count,
-                format!(
-                    "#{:02x}{:02x}{:02x}",
-                    r / u64::from(count),
-                    g / u64::from(count),
-                    b / u64::from(count)
-                ),
-            )
-        })
-        .collect();
-    colors.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
-    Ok(colors.into_iter().take(5).map(|(_, color)| color).collect())
+    Ok(palette_details_from_image(image))
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -4873,6 +4951,7 @@ struct AssetRow {
     order_json: String,
     pinned_json: String,
     palette_json: String,
+    palette_ratios_json: String,
     sha256: String,
     imported_at: String,
     modified_at: Option<String>,
@@ -4911,6 +4990,7 @@ impl AssetRow {
             order: serde_json::from_str(&self.order_json).unwrap_or_default(),
             pinned: serde_json::from_str(&self.pinned_json).unwrap_or_default(),
             palette: serde_json::from_str(&self.palette_json).unwrap_or_default(),
+            palette_ratios: serde_json::from_str(&self.palette_ratios_json).unwrap_or_default(),
             sha256: self.sha256,
             imported_at: DateTime::parse_from_rfc3339(&self.imported_at)
                 .map(|date| date.with_timezone(&Utc))
@@ -5033,11 +5113,14 @@ mod tests {
                 .is_some_and(|path| path.exists())
         );
         assert!(!asset.palette.is_empty());
+        assert_eq!(asset.palette.len(), asset.palette_ratios.len());
         let mut ordered = asset.clone();
         ordered.order.insert("folder".into(), 7.5);
         ordered.pinned.insert("folder".into(), 99);
         library.update_asset(&ordered).unwrap();
-        assert_eq!(library.assets().unwrap()[0].order.get("folder"), Some(&7.5));
+        let reloaded = library.assets().unwrap();
+        assert_eq!(reloaded[0].order.get("folder"), Some(&7.5));
+        assert_eq!(reloaded[0].palette_ratios, asset.palette_ratios);
         assert!(
             root.join("metadata")
                 .join(format!("{}.json", asset.id))
@@ -5066,7 +5149,7 @@ mod tests {
             .unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"palettes":[{"color":[200,40,60],"ratio":72.5}],"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
         )
         .unwrap();
 
@@ -5082,6 +5165,8 @@ mod tests {
         assert!(asset.tags.contains(&"folder-auto".to_string()));
         assert_eq!(asset.folders, vec!["Inspiration"]);
         assert_eq!(asset.rating, 4);
+        assert_eq!(asset.palette, vec!["#c8283c"]);
+        assert_eq!(asset.palette_ratios, vec![72.5]);
         assert_eq!(asset.order.get("FOLDER1"), Some(&123.5));
         assert_eq!(asset.pinned.get("FOLDER1"), Some(&1760000000000));
         assert_eq!(asset.notes, "client reference");
@@ -5229,6 +5314,11 @@ mod tests {
         assert_eq!(print_folder["orderBy"], "MANUAL");
         assert_eq!(print_folder["sortIncrease"], true);
         assert_eq!(pack_json["images"][0]["id"], asset.id);
+        assert!(
+            pack_json["images"][0]["palettes"][0]["ratio"]
+                .as_f64()
+                .is_some_and(|ratio| ratio > 90.0)
+        );
         let smart_json = pack_json["smartFolders"]
             .as_array()
             .unwrap()
@@ -5250,6 +5340,8 @@ mod tests {
         assert_eq!(imported.notes, "pack note");
         assert_eq!(imported.tags, vec!["pack", "print-ready"]);
         assert_eq!(imported.folders, vec!["Inspiration/Print"]);
+        assert_eq!(imported.palette.len(), imported.palette_ratios.len());
+        assert!(imported.palette_ratios.iter().any(|ratio| *ratio > 90.0));
         let print_entry = target
             .folder_entries()
             .unwrap()
@@ -5561,6 +5653,24 @@ mod tests {
         assert!(redone.managed_path.exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn palette_ratios_measure_whole_image_coverage() {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 64, |x, _y| {
+            if x < 32 {
+                image::Rgb([220, 30, 30])
+            } else {
+                image::Rgb([245, 245, 245])
+            }
+        }));
+        let (colors, ratios) = palette_details_from_image(&image);
+        assert_eq!(colors.len(), 1);
+        assert!(
+            (ratios[0] - 50.0).abs() < 2.0,
+            "expected about 50%, got {:?}",
+            ratios
+        );
     }
 
     #[test]

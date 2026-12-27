@@ -8,7 +8,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Import files/folders | Implemented | Recursive folder scan; asynchronous UI import; Eagle/Aerie library directories detected and merged |
 | Raster thumbnails | Implemented | PNG/JPEG/GIF/WebP/BMP/ICO/TIFF decoding through `image` |
 | Video thumbnails | Implemented | FFmpeg frame extraction and FFprobe dimensions |
-| Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
+| Color palette extraction/filter | Implemented | Hue-bucketed palettes with Eagle-compatible ratio metadata roundtrips, CIEDE2000 color matching and palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
 | Folder passwords | Partial | Eagle-compatible password/passwordTips metadata imports/exports; UI can protect, unlock and remove locks, stronger encrypted protection remains missing |
 | Image editing | Partial | Lossless-style rotate/flip operations plus interactive freeform rectangle crop and center-aspect cropping through library/API/UI; persistent undo/redo history restores pixels, metadata and conversion format; the desktop runtime also orders cross-asset metadata edits and image edits in one persistent undo/redo stack, while folder/smart-folder/order-direction operations remain missing |

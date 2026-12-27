@@ -43,6 +43,8 @@ pub struct Asset {
     #[serde(default)]
     pub pinned: BTreeMap<String, i64>,
     pub palette: Vec<String>,
+    #[serde(default)]
+    pub palette_ratios: Vec<f64>,
     pub sha256: String,
     pub imported_at: DateTime<Utc>,
     pub modified_at: Option<DateTime<Utc>>,
@@ -454,17 +456,32 @@ impl SmartRule {
             "color" => {
                 if self.op == "grayscale" {
                     !asset.palette.is_empty()
-                        && asset.palette.iter().all(|color| {
-                            parse_hex_color(color).is_some_and(|(r, g, b)| {
-                                (r - g).abs() < 8.0 && (r - b).abs() < 8.0 && (g - b).abs() < 8.0
-                            })
+                        && asset.palette.iter().enumerate().all(|(index, color)| {
+                            asset
+                                .palette_ratios
+                                .get(index)
+                                .is_none_or(|ratio| *ratio >= 2.0)
+                                && parse_hex_color(color).is_some_and(|(r, g, b)| {
+                                    (r - g).abs() < 8.0
+                                        && (r - b).abs() < 8.0
+                                        && (g - b).abs() < 8.0
+                                })
                         })
                 } else {
-                    let threshold = if self.op == "accuracy" { 20.0 } else { 42.0 };
-                    asset.palette.iter().any(|color| {
-                        color.eq_ignore_ascii_case(value)
-                            || color_distance(color, value) < threshold
-                    })
+                    let threshold = if self.op == "accuracy" { 10.0 } else { 20.0 };
+                    asset
+                        .palette
+                        .iter()
+                        .take(2)
+                        .enumerate()
+                        .any(|(index, color)| {
+                            color.eq_ignore_ascii_case(value)
+                                || (asset
+                                    .palette_ratios
+                                    .get(index)
+                                    .is_none_or(|ratio| *ratio > 33.0)
+                                    && color_distance(color, value) < threshold)
+                        })
                 }
             }
             "tag" | "tags" => compare_list(&asset.tags, &self.op, value),
@@ -756,10 +773,98 @@ fn parse_hex_color(value: &str) -> Option<(f32, f32, f32)> {
 
 fn color_distance(a: &str, b: &str) -> f32 {
     match (parse_hex_color(a), parse_hex_color(b)) {
-        (Some((ar, ag, ab)), Some((br, bg, bb))) => {
-            ((ar - br).powi(2) + (ag - bg).powi(2) + (ab - bb).powi(2)).sqrt()
-        }
+        (Some(left), Some(right)) => delta_e_2000(rgb_to_lab(left), rgb_to_lab(right)) as f32,
         _ => 500.0,
+    }
+}
+
+fn rgb_to_lab((red, green, blue): (f32, f32, f32)) -> (f64, f64, f64) {
+    fn linear(channel: f32) -> f64 {
+        let channel = channel as f64 / 255.0;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let red = linear(red);
+    let green = linear(green);
+    let blue = linear(blue);
+    let x = (red * 0.4124 + green * 0.3576 + blue * 0.1805) / 0.95047;
+    let y = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    let z = (red * 0.0193 + green * 0.1192 + blue * 0.9505) / 1.08883;
+    fn pivot(value: f64) -> f64 {
+        if value > 0.008856 {
+            value.powf(1.0 / 3.0)
+        } else {
+            7.787 * value + 16.0 / 116.0
+        }
+    }
+    let x = pivot(x);
+    let y = pivot(y);
+    let z = pivot(z);
+    (116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z))
+}
+
+fn delta_e_2000((l1, a1, b1): (f64, f64, f64), (l2, a2, b2): (f64, f64, f64)) -> f64 {
+    let c1 = (a1 * a1 + b1 * b1).sqrt();
+    let c2 = (a2 * a2 + b2 * b2).sqrt();
+    let average_c = (c1 + c2) / 2.0;
+    let average_c7 = average_c.powi(7);
+    let g = 0.5 * (1.0 - (average_c7 / (average_c7 + 25.0_f64.powi(7))).sqrt());
+    let a1_prime = a1 * (1.0 + g);
+    let a2_prime = a2 * (1.0 + g);
+    let c1_prime = (a1_prime * a1_prime + b1 * b1).sqrt();
+    let c2_prime = (a2_prime * a2_prime + b2 * b2).sqrt();
+    let h1 = hue_angle(b1, a1_prime);
+    let h2 = hue_angle(b2, a2_prime);
+    let delta_l = l2 - l1;
+    let delta_c = c2_prime - c1_prime;
+    let delta_h = if c1_prime * c2_prime == 0.0 {
+        0.0
+    } else if (h2 - h1).abs() <= 180.0 {
+        h2 - h1
+    } else if h2 <= h1 {
+        h2 - h1 + 360.0
+    } else {
+        h2 - h1 - 360.0
+    };
+    let delta_h_prime = 2.0 * (c1_prime * c2_prime).sqrt() * (delta_h.to_radians() / 2.0).sin();
+    let average_l = (l1 + l2) / 2.0;
+    let average_c_prime = (c1_prime + c2_prime) / 2.0;
+    let average_h = if c1_prime * c2_prime == 0.0 {
+        h1 + h2
+    } else if (h1 - h2).abs() <= 180.0 {
+        (h1 + h2) / 2.0
+    } else if h1 + h2 < 360.0 {
+        (h1 + h2 + 360.0) / 2.0
+    } else {
+        (h1 + h2 - 360.0) / 2.0
+    };
+    let t = 1.0 - 0.17 * (average_h - 30.0).to_radians().cos()
+        + 0.24 * (2.0 * average_h).to_radians().cos()
+        + 0.32 * (3.0 * average_h + 6.0).to_radians().cos()
+        - 0.20 * (4.0 * average_h - 63.0).to_radians().cos();
+    let s_l = 1.0 + 0.015 * (average_l - 50.0).powi(2) / (20.0 + (average_l - 50.0).powi(2)).sqrt();
+    let s_c = 1.0 + 0.045 * average_c_prime;
+    let s_h = 1.0 + 0.015 * average_c_prime * t;
+    let average_c_prime7 = average_c_prime.powi(7);
+    let r_c = 2.0
+        * (average_c_prime7 / (average_c_prime7 + 25.0_f64.powi(7))).sqrt()
+        * (-((average_h - 275.0) / 25.0).powi(2)).exp();
+    ((delta_l / s_l).powi(2)
+        + (delta_c / s_c).powi(2)
+        + (delta_h_prime / s_h).powi(2)
+        + r_c * (delta_c / s_c) * (delta_h_prime / s_h))
+        .sqrt()
+}
+
+fn hue_angle(b: f64, a_prime: f64) -> f64 {
+    if a_prime == 0.0 && b == 0.0 {
+        0.0
+    } else {
+        let angle = b.atan2(a_prime).to_degrees();
+        if angle < 0.0 { angle + 360.0 } else { angle }
     }
 }
 
@@ -780,6 +885,12 @@ pub fn palette_color_similarity_match(asset: &Asset, target_hex: &str) -> bool {
         .iter()
         .enumerate()
         .filter_map(|(index, color)| parse_hex_rgb(color).map(|rgb| (index, rgb)))
+        .filter(|(index, _)| {
+            asset
+                .palette_ratios
+                .get(*index)
+                .is_none_or(|ratio| *ratio >= 5.0)
+        })
         .any(|(index, rgb)| {
             let dr = rgb[0] as f64 - target[0] as f64;
             let dg = rgb[1] as f64 - target[1] as f64;
@@ -1049,6 +1160,7 @@ mod tests {
             order: Default::default(),
             pinned: Default::default(),
             palette: vec![],
+            palette_ratios: vec![],
             sha256: "hash".into(),
             imported_at: Utc::now(),
             modified_at: None,
@@ -1113,6 +1225,7 @@ mod tests {
             order: Default::default(),
             pinned: Default::default(),
             palette: vec!["#c83232".into()],
+            palette_ratios: vec![100.0],
             sha256: String::new(),
             imported_at: Utc::now(),
             modified_at: None,
@@ -1174,6 +1287,7 @@ mod tests {
             order: Default::default(),
             pinned: Default::default(),
             palette: Vec::new(),
+            palette_ratios: Vec::new(),
             sha256: String::new(),
             imported_at: Utc::now(),
             modified_at: None,
