@@ -10,6 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use image::AnimationDecoder as _;
 use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
@@ -40,6 +41,16 @@ enum PreviewDragAction {
     Create,
     Move(String),
     Resize(String),
+}
+
+#[derive(Default)]
+struct GifPreviewState {
+    asset_id: Option<String>,
+    frames: Vec<PathBuf>,
+    delays: Vec<f32>,
+    index: usize,
+    elapsed_ms: f32,
+    playing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1171,6 +1182,8 @@ struct Aerie {
     preview_grayscale: bool,
     preview_grayscale_images: Rc<RefCell<HashMap<String, PathBuf>>>,
     preview_grayscale_pending: Rc<RefCell<HashSet<String>>>,
+    gif_preview_state: Rc<RefCell<GifPreviewState>>,
+    gif_preview_pending: Rc<RefCell<HashSet<String>>>,
     text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
@@ -1351,6 +1364,77 @@ fn scan_video_frames(directory: &std::path::Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     frames.sort();
     frames
+}
+
+fn gif_cache_frames(directory: &std::path::Path) -> Vec<PathBuf> {
+    let mut frames = std::fs::read_dir(directory)
+        .ok()
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    frames.sort();
+    frames
+}
+
+fn load_gif_cache(directory: &std::path::Path) -> Option<(Vec<PathBuf>, Vec<f32>)> {
+    if !directory.join("complete").is_file() {
+        return None;
+    }
+    let frames = gif_cache_frames(directory);
+    if frames.is_empty() {
+        return None;
+    }
+    let delays = std::fs::read_to_string(directory.join("delays.txt"))
+        .ok()?
+        .lines()
+        .filter_map(|line| line.parse::<f32>().ok())
+        .collect::<Vec<_>>();
+    if delays.len() != frames.len() {
+        return None;
+    }
+    Some((frames, delays))
+}
+
+fn extract_gif_frames(
+    source: &std::path::Path,
+    directory: &std::path::Path,
+) -> anyhow::Result<(Vec<PathBuf>, Vec<f32>)> {
+    let _ = std::fs::remove_dir_all(directory);
+    std::fs::create_dir_all(directory)?;
+    let file = std::fs::File::open(source)?;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))?;
+    let frames = decoder.into_frames().collect_frames()?;
+    if frames.is_empty() {
+        anyhow::bail!("GIF contains no frames");
+    }
+    let mut paths = Vec::new();
+    let mut delays = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        let path = directory.join(format!("frame-{index:04}.png"));
+        frame.buffer().save(&path)?;
+        let (numerator, denominator) = frame.delay().numer_denom_ms();
+        let milliseconds = numerator as f32 / denominator.max(1) as f32;
+        delays.push(if milliseconds <= 0.0 {
+            100.0
+        } else {
+            milliseconds.max(10.0)
+        });
+        paths.push(path);
+    }
+    std::fs::write(
+        directory.join("delays.txt"),
+        delays
+            .iter()
+            .map(|delay| delay.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )?;
+    std::fs::write(directory.join("complete"), b"complete")?;
+    Ok((paths, delays))
 }
 
 fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
@@ -1677,6 +1761,36 @@ impl Aerie {
                             }
                         }
                     }
+                    let mut gif_active = false;
+                    if this.preview_open
+                        && this
+                            .selected()
+                            .is_some_and(|asset| asset.extension.eq_ignore_ascii_case("gif"))
+                    {
+                        let selected_id = this.selected_asset.clone();
+                        let mut state = this.gif_preview_state.borrow_mut();
+                        if state.asset_id == selected_id && state.playing && state.frames.len() > 1
+                        {
+                            gif_active = true;
+                            state.elapsed_ms += 66.0;
+                            while state.elapsed_ms
+                                >= state
+                                    .delays
+                                    .get(state.index)
+                                    .copied()
+                                    .unwrap_or(100.0)
+                                    .max(10.0)
+                            {
+                                state.elapsed_ms -= state
+                                    .delays
+                                    .get(state.index)
+                                    .copied()
+                                    .unwrap_or(100.0)
+                                    .max(10.0);
+                                state.index = (state.index + 1) % state.frames.len();
+                            }
+                        }
+                    }
                     let video_active = this.video_playing && !this.video_frames.is_empty();
                     if video_active {
                         let audio_position = this.audio_sink.as_ref().map(|sink| sink.get_pos());
@@ -1724,6 +1838,7 @@ impl Aerie {
                         }
                     }
                     if video_active
+                        || gif_active
                         || this.slideshow_active
                         || this
                             .audio_sink
@@ -1834,6 +1949,8 @@ impl Aerie {
             preview_grayscale: preferences.preview_grayscale.unwrap_or(false),
             preview_grayscale_images: Rc::new(RefCell::new(HashMap::new())),
             preview_grayscale_pending: Rc::new(RefCell::new(HashSet::new())),
+            gif_preview_state: Rc::new(RefCell::new(GifPreviewState::default())),
+            gif_preview_pending: Rc::new(RefCell::new(HashSet::new())),
             text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
@@ -4169,6 +4286,22 @@ impl Aerie {
         if self.preview_open
             && self
                 .selected()
+                .is_some_and(|asset| asset.extension.eq_ignore_ascii_case("gif"))
+        {
+            let mut state = self.gif_preview_state.borrow_mut();
+            state.playing = !state.playing;
+            self.status = if state.playing {
+                "GIF playback resumed".into()
+            } else {
+                "GIF playback paused".into()
+            };
+            drop(state);
+            cx.notify();
+            return;
+        }
+        if self.preview_open
+            && self
+                .selected()
                 .is_some_and(|asset| asset.is_audio() || asset.is_video())
         {
             self.toggle_playback(cx);
@@ -6385,6 +6518,21 @@ impl Aerie {
         let Some(asset) = self.selected().cloned() else {
             return;
         };
+        if asset.extension.eq_ignore_ascii_case("gif") {
+            let mut state = self.gif_preview_state.borrow_mut();
+            if state.asset_id.as_deref() != Some(asset.id.as_str()) || state.frames.is_empty() {
+                return;
+            }
+            state.playing = false;
+            let last = state.frames.len().saturating_sub(1) as isize;
+            let index = (state.index as isize + frames).clamp(0, last) as usize;
+            state.index = index;
+            state.elapsed_ms = 0.0;
+            self.status = format!("GIF frame {} · {}", index + 1, asset.name);
+            drop(state);
+            cx.notify();
+            return;
+        }
         if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
             return;
         }
@@ -10653,7 +10801,78 @@ impl Aerie {
         cx.notify();
     }
 
+    fn gif_preview_frame_path(&self, asset: &Asset, cx: &mut Context<Self>) -> Option<PathBuf> {
+        if !asset.extension.eq_ignore_ascii_case("gif") {
+            return None;
+        }
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return None;
+        };
+        let directory = root.join("cache").join("gif-frames").join(&asset.id);
+        {
+            let mut state = self.gif_preview_state.borrow_mut();
+            if state.asset_id.as_deref() != Some(asset.id.as_str()) {
+                if let Some((frames, delays)) = load_gif_cache(&directory) {
+                    *state = GifPreviewState {
+                        asset_id: Some(asset.id.clone()),
+                        frames,
+                        delays,
+                        index: 0,
+                        elapsed_ms: 0.0,
+                        playing: true,
+                    };
+                } else {
+                    *state = GifPreviewState {
+                        asset_id: Some(asset.id.clone()),
+                        playing: true,
+                        ..Default::default()
+                    };
+                }
+            }
+            if !state.frames.is_empty() {
+                let index = state.index.min(state.frames.len() - 1);
+                return state.frames.get(index).cloned();
+            }
+        }
+        if !self
+            .gif_preview_pending
+            .borrow_mut()
+            .insert(asset.id.clone())
+        {
+            return None;
+        }
+        let source = asset.managed_path.clone();
+        let asset_id = asset.id.clone();
+        let task = cx.background_spawn(async move { extract_gif_frames(&source, &directory) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.gif_preview_pending.borrow_mut().remove(&asset_id);
+                match result {
+                    Ok((frames, delays)) => {
+                        let mut state = app.gif_preview_state.borrow_mut();
+                        if state.asset_id.as_deref() == Some(asset_id.as_str()) {
+                            state.frames = frames;
+                            state.delays = delays;
+                            state.index = 0;
+                            state.elapsed_ms = 0.0;
+                            state.playing = true;
+                        }
+                    }
+                    Err(error) => app.status = format!("GIF decode failed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        None
+    }
+
     fn preview_source_path(&self, asset: &Asset, cx: &mut Context<Self>) -> PathBuf {
+        if let Some(path) = self.gif_preview_frame_path(asset, cx) {
+            return path;
+        }
         if !self.preview_grayscale {
             return asset.managed_path.clone();
         }
