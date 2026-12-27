@@ -7814,28 +7814,6 @@ impl Aerie {
                         },
                     ))
                     .child(
-                        div()
-                            .w(px(92.0))
-                            .child(Input::new(&self.color_filter_input).small()),
-                    )
-                    .child(
-                        Button::new("cycle-color-accuracy")
-                            .outline()
-                            .xsmall()
-                            .label(format!("±{}", self.color_accuracy.round() as u32))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.color_accuracy = match this.color_accuracy.round() as u32 {
-                                    5 => 10.0,
-                                    10 => 20.0,
-                                    20 => 30.0,
-                                    30 => 40.0,
-                                    _ => 5.0,
-                                };
-                                this.save_preferences();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         Button::new("cycle-kind")
                             .outline()
                             .xsmall()
@@ -7857,29 +7835,6 @@ impl Aerie {
                                     1 => 3,
                                     3 => 5,
                                     _ => 0,
-                                };
-                                this.save_preferences();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("cycle-exact-rating")
-                            .outline()
-                            .xsmall()
-                            .label(
-                                self.exact_rating
-                                    .map(|rating| format!("Rating ={rating}"))
-                                    .unwrap_or_else(|| "Exact rating".into()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.exact_rating = match this.exact_rating {
-                                    None => Some(0),
-                                    Some(0) => Some(1),
-                                    Some(1) => Some(2),
-                                    Some(2) => Some(3),
-                                    Some(3) => Some(4),
-                                    Some(4) => Some(5),
-                                    _ => None,
                                 };
                                 this.save_preferences();
                                 cx.notify();
@@ -7939,6 +7894,51 @@ impl Aerie {
                         .items_center()
                         .gap_2()
                         .flex_wrap()
+                        .child(
+                            div()
+                                .w(px(92.0))
+                                .child(Input::new(&self.color_filter_input).small()),
+                        )
+                        .child(
+                            Button::new("cycle-color-accuracy")
+                                .outline()
+                                .xsmall()
+                                .label(format!("±{}", self.color_accuracy.round() as u32))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.color_accuracy = match this.color_accuracy.round() as u32 {
+                                        5 => 10.0,
+                                        10 => 20.0,
+                                        20 => 30.0,
+                                        30 => 40.0,
+                                        _ => 5.0,
+                                    };
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-exact-rating")
+                                .outline()
+                                .xsmall()
+                                .label(
+                                    self.exact_rating
+                                        .map(|rating| format!("Rating ={rating}"))
+                                        .unwrap_or_else(|| "Exact rating".into()),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.exact_rating = match this.exact_rating {
+                                        None => Some(0),
+                                        Some(0) => Some(1),
+                                        Some(1) => Some(2),
+                                        Some(2) => Some(3),
+                                        Some(3) => Some(4),
+                                        Some(4) => Some(5),
+                                        _ => None,
+                                    };
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
                         .child(
                             Button::new("cycle-shape-filter")
                                 .outline()
