@@ -772,7 +772,24 @@ impl Aerie {
                 let result = this.update(cx, |this, cx| {
                     let video_active = this.video_playing && !this.video_frames.is_empty();
                     if video_active {
-                        if this.video_frame_index + 1 >= this.video_frames.len() {
+                        let audio_position = this.audio_sink.as_ref().map(|sink| sink.get_pos());
+                        let duration = this
+                            .playback_asset
+                            .as_deref()
+                            .and_then(|id| this.assets.iter().find(|asset| asset.id == id))
+                            .and_then(|asset| asset.duration_seconds)
+                            .filter(|duration| *duration > 0.0);
+                        if let (Some(position), Some(duration)) = (audio_position, duration) {
+                            let last = this.video_frames.len() - 1;
+                            let target = ((position.as_secs_f64() / duration) * last as f64)
+                                .round()
+                                .clamp(0.0, last as f64)
+                                as usize;
+                            this.video_frame_index = target;
+                            if target >= last && position.as_secs_f64() >= duration - 0.08 {
+                                this.video_playing = false;
+                            }
+                        } else if this.video_frame_index + 1 >= this.video_frames.len() {
                             this.video_playing = false;
                         } else {
                             this.video_frame_index += 1;
