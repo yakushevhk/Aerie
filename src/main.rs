@@ -604,6 +604,43 @@ fn smart_rule_fields() -> &'static [SmartRuleFieldSpec] {
     ]
 }
 
+fn executable_available(command: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .any(|directory| directory.join(command).is_file())
+}
+
+fn dependency_rows() -> Vec<(&'static str, &'static str, bool, &'static str)> {
+    vec![
+        (
+            "FFmpeg",
+            "video/audio metadata, thumbnails and frame decoding",
+            executable_available("ffmpeg") && executable_available("ffprobe"),
+            "sudo apt install ffmpeg",
+        ),
+        (
+            "Poppler",
+            "PDF page rendering and multi-page quick preview",
+            executable_available("pdftoppm"),
+            "sudo apt install poppler-utils",
+        ),
+        (
+            "LibreOffice",
+            "DOC/DOCX/XLS/XLSX/PPT/PPTX layout previews",
+            executable_available("soffice"),
+            "sudo apt install libreoffice-writer",
+        ),
+        (
+            "Node.js",
+            "Eagle-style plugin thumbnail hooks",
+            executable_available("node"),
+            "sudo apt install nodejs",
+        ),
+    ]
+}
+
 struct Aerie {
     library: Option<Library>,
     focus_handle: FocusHandle,
@@ -714,6 +751,7 @@ struct Aerie {
     editing_smart_folder: Option<String>,
     url_import_open: bool,
     library_actions_open: bool,
+    dependencies_open: bool,
     pending_restore: Option<PathBuf>,
     import_control: Option<Arc<ImportControl>>,
     pending_import_resume: Vec<PathBuf>,
@@ -1536,6 +1574,7 @@ impl Aerie {
             editing_smart_folder: None,
             url_import_open: false,
             library_actions_open: false,
+            dependencies_open: false,
             pending_restore: None,
             import_control: None,
             pending_import_resume: Vec::new(),
@@ -8240,6 +8279,17 @@ impl Aerie {
                                     ),
                             )
                             .child(
+                                Button::new("open-dependencies")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Dependencies…"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.library_actions_open = false;
+                                        this.dependencies_open = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 Button::new("open-plugins")
                                     .ghost()
                                     .xsmall()
@@ -9721,9 +9771,14 @@ impl Aerie {
                 .into_any_element();
         }
 
+        let compact_chrome = window.viewport_size().width.as_f32() < 1360.0;
         let panel_width = 42.0
             + if self.show_sidebar { 252.0 } else { 0.0 }
-            + if self.show_inspector { 322.0 } else { 0.0 };
+            + if self.show_inspector && !compact_chrome {
+                322.0
+            } else {
+                0.0
+            };
         let available_width = (window.viewport_size().width.as_f32() - panel_width).max(420.0);
         match self.layout_mode {
             LayoutMode::Grid => {
@@ -12418,6 +12473,108 @@ impl Aerie {
         )
     }
 
+    fn dependencies_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.dependencies_open {
+            return None;
+        }
+        let rows = dependency_rows()
+            .into_iter()
+            .map(|(name, capability, installed, install)| {
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .mt(px(5.0))
+                            .size(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(if installed { 0x2fa66a } else { 0xd94b4b })),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                                format!(
+                                    "{} · {}",
+                                    name,
+                                    if installed { "installed" } else { "missing" }
+                                ),
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(th(0x6c737f, 0x9aa1ad)))
+                                    .child(capability),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family("monospace")
+                                    .text_color(rgb(th(0x49505b, 0xb8c0cc)))
+                                    .child(if installed {
+                                        format!("{} (already available)", install)
+                                    } else {
+                                        format!("Install on Ubuntu/Debian: {install}")
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .id("dependencies-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.5))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.dependencies_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("dependencies-panel")
+                        .w(px(520.0))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("System dependencies")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x6c737f, 0x9aa1ad)))
+                                .child("Missing dependencies disable only the matching preview or plugin capability; the library remains usable offline."),
+                        )
+                        .children(rows)
+                        .child(
+                            h_flex().justify_end().child(
+                                Button::new("close-dependencies")
+                                    .primary()
+                                    .xsmall()
+                                    .label(tr("Close"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.dependencies_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                        ),
+                ),
+        )
+    }
+
     fn password_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let folder = self.password_folder.clone()?;
         let entry = self.library.as_ref().and_then(|library| {
@@ -13914,6 +14071,7 @@ impl Render for Aerie {
             .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(window, cx))
             .children(self.shortcut_overlay(window, cx))
+            .children(self.dependencies_overlay(cx))
             .children(self.password_overlay(cx))
     }
 }

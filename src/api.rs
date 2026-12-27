@@ -163,6 +163,186 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
     }
 }
 
+fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
+    let Some(object) = body.as_object() else {
+        return Err("JSON body must be an object".into());
+    };
+    let reject_unknown = |allowed: &[&str]| {
+        object
+            .keys()
+            .find(|key| !allowed.contains(&key.as_str()))
+            .map(|key| format!("unsupported field `{key}`"))
+    };
+    let valid_string = |key: &str, max: usize, required: bool| -> Result<(), String> {
+        match object.get(key) {
+            None if required => Err(format!("missing `{key}`")),
+            None => Ok(()),
+            Some(value) => match value.as_str() {
+                Some(text) if !text.is_empty() && text.len() <= max => Ok(()),
+                Some(_) => Err(format!("invalid `{key}` length")),
+                None => Err(format!("`{key}` must be a string")),
+            },
+        }
+    };
+    let valid_string_array = |key: &str, max_items: usize, max_len: usize| -> Result<(), String> {
+        match object.get(key) {
+            None => Ok(()),
+            Some(value) => {
+                let Some(items) = value.as_array() else {
+                    return Err(format!("`{key}` must be an array"));
+                };
+                if items.len() > max_items {
+                    return Err(format!("`{key}` has too many entries"));
+                }
+                if items.iter().any(|item| {
+                    item.as_str()
+                        .is_none_or(|text| text.is_empty() || text.len() > max_len)
+                }) {
+                    return Err(format!("`{key}` entries must be bounded strings"));
+                }
+                Ok(())
+            }
+        }
+    };
+    match path {
+        "/api/v2/auth/pair" => {
+            if let Some(error) = reject_unknown(&["client", "pairingCode", "pairing_code"]) {
+                return Err(error);
+            }
+            valid_string("client", 80, false)?;
+            let has_camel = object.contains_key("pairingCode");
+            let has_snake = object.contains_key("pairing_code");
+            if !has_camel && !has_snake {
+                return Err("missing valid pairing code".into());
+            }
+            if has_camel {
+                valid_string("pairingCode", 64, true)?;
+            }
+            if has_snake {
+                valid_string("pairing_code", 64, true)?;
+            }
+            Ok(())
+        }
+        "/api/v2/item/add"
+        | "/api/item/add"
+        | "/api/item/addFromPath"
+        | "/api/item/addFromPaths" => {
+            if let Some(error) = reject_unknown(&["path", "paths", "items"]) {
+                return Err(error);
+            }
+            valid_string("path", 4096, false)?;
+            valid_string_array("paths", 512, 4096)?;
+            if let Some(items) = object.get("items") {
+                let Some(items) = items.as_array() else {
+                    return Err("`items` must be an array".into());
+                };
+                if items.len() > 512 {
+                    return Err("`items` has too many entries".into());
+                }
+                for item in items {
+                    let Some(item) = item.as_object() else {
+                        return Err("`items` entries must be objects".into());
+                    };
+                    if let Some(key) = item.keys().find(|key| {
+                        ![
+                            "path",
+                            "name",
+                            "tags",
+                            "folders",
+                            "url",
+                            "annotation",
+                            "notes",
+                            "star",
+                            "rating",
+                        ]
+                        .contains(&key.as_str())
+                    }) {
+                        return Err(format!("unsupported item field `{key}`"));
+                    }
+                    if item
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .is_none_or(|path| path.is_empty() || path.len() > 4096)
+                    {
+                        return Err("`items[].path` must be a bounded string".into());
+                    }
+                }
+            }
+            Ok(())
+        }
+        "/api/item/addFromURL" | "/api/item/addFromURLs" => {
+            if let Some(error) = reject_unknown(&["url", "urls"]) {
+                return Err(error);
+            }
+            valid_string("url", 2048, false)?;
+            valid_string_array("urls", 64, 2048)
+        }
+        "/api/item/addFromBase64" | "/api/v2/item/addFromBase64" => {
+            if let Some(error) = reject_unknown(&["base64", "name", "url"]) {
+                return Err(error);
+            }
+            valid_string("base64", 48 * 1024 * 1024, true)?;
+            valid_string("name", 512, false)?;
+            valid_string("url", 2048, false)
+        }
+        "/api/item/moveToTrash" => {
+            if let Some(error) = reject_unknown(&["id", "ids"]) {
+                return Err(error);
+            }
+            valid_string("id", 128, false)?;
+            valid_string_array("ids", 1000, 128)
+        }
+        "/api/v2/plugin/open-path" => {
+            if let Some(error) = reject_unknown(&["path"]) {
+                return Err(error);
+            }
+            valid_string("path", 4096, true)
+        }
+        "/api/item/batchSave" => {
+            if let Some(error) = reject_unknown(&["items"]) {
+                return Err(error);
+            }
+            let Some(items) = object.get("items").and_then(Value::as_array) else {
+                return Err("`items` must be an array".into());
+            };
+            if items.len() > 256 {
+                return Err("`items` has too many entries".into());
+            }
+            for item in items {
+                let Some(item) = item.as_object() else {
+                    return Err("`items` entries must be objects".into());
+                };
+                if let Some(key) = item.keys().find(|key| {
+                    ![
+                        "id",
+                        "name",
+                        "rating",
+                        "star",
+                        "notes",
+                        "annotation",
+                        "tags",
+                        "folders",
+                        "order",
+                        "pinned",
+                    ]
+                    .contains(&key.as_str())
+                }) {
+                    return Err(format!("unsupported item field `{key}`"));
+                }
+                if item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| id.is_empty() || id.len() > 128)
+                {
+                    return Err("`items[].id` must be a bounded string".into());
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn handle(
     request: &mut tiny_http::Request,
     shared_root: &Arc<RwLock<PathBuf>>,
@@ -270,6 +450,12 @@ fn handle(
     } else {
         json!({})
     };
+
+    if method == Method::Post
+        && let Err(error) = validate_payload_schema(&path, &body_json)
+    {
+        return security_error(400, &format!("invalid request payload: {error}"));
+    }
 
     if method == Method::Get && path == "/api/status" {
         return json_response(
@@ -3311,5 +3497,34 @@ mod tests {
         assert!(safe_plugin_relative_path(&["index.html".into()]).is_some());
         assert!(safe_plugin_relative_path(&["..".into(), "secret".into()]).is_none());
         assert!(safe_plugin_relative_path(&["nested\\secret".into()]).is_none());
+    }
+
+    #[test]
+    fn sensitive_payload_schemas_reject_unknown_and_wrong_types() {
+        assert!(
+            validate_payload_schema(
+                "/api/item/moveToTrash",
+                &json!({ "ids": ["asset"], "shell": true }),
+            )
+            .is_err()
+        );
+        assert!(validate_payload_schema("/api/item/moveToTrash", &json!({ "ids": [1] })).is_err());
+        assert!(
+            validate_payload_schema("/api/item/moveToTrash", &json!({ "ids": ["asset"] })).is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/add",
+                &json!({ "items": [{ "path": "/tmp/a.png", "command": "x" }] }),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/add",
+                &json!({ "items": [{ "path": "/tmp/a.png" }] }),
+            )
+            .is_ok()
+        );
     }
 }
