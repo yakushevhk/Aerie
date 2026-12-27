@@ -32,7 +32,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 ## Run
 
-Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages and FFmpeg for video thumbnails.
+Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews.
 
 ```bash
 cargo run

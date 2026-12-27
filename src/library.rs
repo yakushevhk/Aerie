@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -3431,6 +3432,26 @@ fn epub_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
 }
 
 fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let output_base = std::env::temp_dir().join(format!("aerie-pdf-{}", Uuid::new_v4()));
+    let generated = output_base.with_extension("jpg");
+    let poppler_status = std::process::Command::new("pdftoppm")
+        .args(["-f", "1", "-singlefile", "-jpeg", "-scale-to", "1000"])
+        .arg(source)
+        .arg(&output_base)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if poppler_status.is_ok_and(|status| status.success()) && generated.exists() {
+        if let Ok(image) = image::open(&generated) {
+            let result = write_thumbnail_and_palette(&image, destination).map(|_| ());
+            let _ = fs::remove_file(&generated);
+            if result.is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    let _ = fs::remove_file(&generated);
     let first_page = format!("{}[0]", source.display());
     let status = std::process::Command::new("convert")
         .arg(first_page)
@@ -3447,7 +3468,7 @@ fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     if status.success() && destination.exists() {
         Ok(())
     } else {
-        bail!("ImageMagick could not create a PDF preview")
+        bail!("no PDF renderer could create a preview")
     }
 }
 
@@ -7036,6 +7057,72 @@ mod tests {
             )
             .unwrap();
         assert!(stored.len() > 100);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn renders_pdf_preview_with_available_system_renderer() {
+        if std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("aerie-pdf-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-pdf-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("document.pdf");
+        fs::write(
+            &source,
+            br#"%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 46 >>
+stream
+BT /F1 24 Tf 40 90 Td (PDF preview test) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f
+0000000009 00000 n
+0000000058 00000 n
+0000000115 00000 n
+0000000241 00000 n
+0000000311 00000 n
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+407
+%%EOF
+"#,
+        )
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert!(
+            report.assets[0]
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
