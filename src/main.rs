@@ -331,7 +331,9 @@ struct Preferences {
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
+    shape_filter_exclude: Option<bool>,
     annotation_filter: Option<AnnotationFilter>,
+    annotation_filter_exclude: Option<bool>,
     advanced_filter_exclude: Option<bool>,
     duration_filter: Option<String>,
     size_filter: Option<String>,
@@ -706,7 +708,9 @@ struct Aerie {
     selected_color: Option<String>,
     filter_panel_open: bool,
     shape_filter: ShapeFilter,
+    shape_filter_exclude: bool,
     annotation_filter: AnnotationFilter,
+    annotation_filter_exclude: bool,
     advanced_filter_exclude: bool,
     duration_filter: String,
     size_filter: String,
@@ -1148,9 +1152,11 @@ impl Aerie {
             selected_color: None,
             filter_panel_open: preferences.filter_panel_open.unwrap_or(false),
             shape_filter: preferences.shape_filter.unwrap_or(ShapeFilter::Any),
+            shape_filter_exclude: preferences.shape_filter_exclude.unwrap_or(false),
             annotation_filter: preferences
                 .annotation_filter
                 .unwrap_or(AnnotationFilter::Any),
+            annotation_filter_exclude: preferences.annotation_filter_exclude.unwrap_or(false),
             advanced_filter_exclude: preferences.advanced_filter_exclude.unwrap_or(false),
             duration_filter: preferences.duration_filter.clone().unwrap_or_default(),
             size_filter: preferences.size_filter.clone().unwrap_or_default(),
@@ -1673,57 +1679,62 @@ impl Aerie {
             let matches_filter =
                 |active: bool, matches: bool| !active || matches != self.advanced_filter_exclude;
             let (count, rectangles) = annotations.get(&asset.id).copied().unwrap_or((0, 0));
-            matches_filter(
-                self.shape_filter != ShapeFilter::Any,
-                self.shape_filter.matches(asset),
-            ) && matches_filter(
-                self.annotation_filter != AnnotationFilter::Any,
-                match self.annotation_filter {
-                    AnnotationFilter::Any => true,
-                    AnnotationFilter::Has => count > 0,
-                    AnnotationFilter::None => count == 0,
-                    AnnotationFilter::Rectangles => rectangles > 0,
-                },
-            ) && matches_filter(
-                !self.duration_filter.is_empty(),
-                numeric_query_match(asset.duration_seconds, &self.duration_filter),
-            ) && matches_filter(
-                !self.bpm_filter.is_empty(),
-                numeric_query_match(asset.bpm, &self.bpm_filter),
-            ) && matches_filter(
-                !self.size_filter.is_empty(),
-                scaled_size_query_match(asset.size_bytes as f64, &self.size_filter),
-            ) && matches_filter(!self.camera_filter.is_empty(), {
-                let query = self.camera_filter.trim().to_lowercase();
-                let (negated, query) = query
-                    .strip_prefix('!')
-                    .map_or((false, query.as_str()), |query| (true, query));
-                asset
-                    .camera
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_lowercase()
-                    .contains(query)
-                    != negated
-            }) && matches_filter(
-                !self.width_filter.is_empty(),
-                asset.width.is_some_and(|width| {
-                    numeric_query_match(Some(width as f64), &self.width_filter)
-                }),
-            ) && matches_filter(
-                !self.height_filter.is_empty(),
-                asset.height.is_some_and(|height| {
-                    numeric_query_match(Some(height as f64), &self.height_filter)
-                }),
-            ) && matches_filter(
-                !self.imported_date_filter.is_empty(),
-                date_query_match(asset.imported_at, &self.imported_date_filter),
-            ) && matches_filter(
-                !self.modified_date_filter.is_empty(),
-                asset
-                    .modified_at
-                    .is_some_and(|modified| date_query_match(modified, &self.modified_date_filter)),
-            )
+            (self.shape_filter == ShapeFilter::Any
+                || self.shape_filter.matches(asset) != self.shape_filter_exclude)
+                && (self.annotation_filter == AnnotationFilter::Any
+                    || match self.annotation_filter {
+                        AnnotationFilter::Any => true,
+                        AnnotationFilter::Has => count > 0,
+                        AnnotationFilter::None => count == 0,
+                        AnnotationFilter::Rectangles => rectangles > 0,
+                    } != self.annotation_filter_exclude)
+                && matches_filter(
+                    !self.duration_filter.is_empty(),
+                    numeric_query_match(asset.duration_seconds, &self.duration_filter),
+                )
+                && matches_filter(
+                    !self.bpm_filter.is_empty(),
+                    numeric_query_match(asset.bpm, &self.bpm_filter),
+                )
+                && matches_filter(
+                    !self.size_filter.is_empty(),
+                    scaled_size_query_match(asset.size_bytes as f64, &self.size_filter),
+                )
+                && matches_filter(!self.camera_filter.is_empty(), {
+                    let query = self.camera_filter.trim().to_lowercase();
+                    let (negated, query) = query
+                        .strip_prefix('!')
+                        .map_or((false, query.as_str()), |query| (true, query));
+                    asset
+                        .camera
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_lowercase()
+                        .contains(query)
+                        != negated
+                })
+                && matches_filter(
+                    !self.width_filter.is_empty(),
+                    asset.width.is_some_and(|width| {
+                        numeric_query_match(Some(width as f64), &self.width_filter)
+                    }),
+                )
+                && matches_filter(
+                    !self.height_filter.is_empty(),
+                    asset.height.is_some_and(|height| {
+                        numeric_query_match(Some(height as f64), &self.height_filter)
+                    }),
+                )
+                && matches_filter(
+                    !self.imported_date_filter.is_empty(),
+                    date_query_match(asset.imported_at, &self.imported_date_filter),
+                )
+                && matches_filter(
+                    !self.modified_date_filter.is_empty(),
+                    asset.modified_at.is_some_and(|modified| {
+                        date_query_match(modified, &self.modified_date_filter)
+                    }),
+                )
         };
         let mut assets: Vec<Asset> = self
             .assets
@@ -2696,7 +2707,9 @@ impl Aerie {
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
+                shape_filter_exclude: Some(self.shape_filter_exclude),
                 annotation_filter: Some(self.annotation_filter),
+                annotation_filter_exclude: Some(self.annotation_filter_exclude),
                 advanced_filter_exclude: Some(self.advanced_filter_exclude),
                 duration_filter: Some(self.duration_filter.clone()),
                 size_filter: Some(self.size_filter.clone()),
@@ -2793,7 +2806,9 @@ impl Aerie {
         }
         self.filter_panel_open = false;
         self.shape_filter = ShapeFilter::Any;
+        self.shape_filter_exclude = false;
         self.annotation_filter = AnnotationFilter::Any;
+        self.annotation_filter_exclude = false;
         self.advanced_filter_exclude = false;
         self.duration_filter.clear();
         self.size_filter.clear();
@@ -4043,9 +4058,13 @@ impl Aerie {
                                         preferences.filter_panel_open.unwrap_or(false);
                                     app.shape_filter =
                                         preferences.shape_filter.unwrap_or(ShapeFilter::Any);
+                                    app.shape_filter_exclude =
+                                        preferences.shape_filter_exclude.unwrap_or(false);
                                     app.annotation_filter = preferences
                                         .annotation_filter
                                         .unwrap_or(AnnotationFilter::Any);
+                                    app.annotation_filter_exclude =
+                                        preferences.annotation_filter_exclude.unwrap_or(false);
                                     app.advanced_filter_exclude =
                                         preferences.advanced_filter_exclude.unwrap_or(false);
                                     app.duration_filter =
@@ -7139,6 +7158,37 @@ impl Aerie {
                                 })),
                         )
                         .child(
+                            Button::new("toggle-shape-filter-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.shape_filter_exclude {
+                                    "Shape: exclude"
+                                } else {
+                                    "Shape: include"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shape_filter_exclude = !this.shape_filter_exclude;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("toggle-annotation-filter-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.annotation_filter_exclude {
+                                    "Notes: exclude"
+                                } else {
+                                    "Notes: include"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.annotation_filter_exclude =
+                                        !this.annotation_filter_exclude;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             Button::new("toggle-advanced-filter-mode")
                                 .outline()
                                 .xsmall()
@@ -7200,6 +7250,8 @@ impl Aerie {
                                 .label("Clear filters")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.shape_filter = ShapeFilter::Any;
+                                    this.shape_filter_exclude = false;
+                                    this.annotation_filter_exclude = false;
                                     this.advanced_filter_exclude = false;
                                     this.save_preferences();
                                     this.duration_filter.clear();
