@@ -31,7 +31,20 @@ pub(crate) fn meta_row(label: &'static str, value: String) -> impl IntoElement {
         )
 }
 
-pub(crate) fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool) -> AnyElement {
+pub(crate) fn artwork(
+    asset: &Asset,
+    width: Pixels,
+    height: Pixels,
+    large: bool,
+    thumbnail_background: crate::ThumbnailBackground,
+) -> AnyElement {
+    let background: Background = match thumbnail_background {
+        crate::ThumbnailBackground::None => rgb(th(0xe8e9ed, 0x33363e)).into(),
+        crate::ThumbnailBackground::Light => rgb(0xffffff).into(),
+        crate::ThumbnailBackground::Gray => rgb(0x777777).into(),
+        crate::ThumbnailBackground::Dark => rgb(0x111111).into(),
+        crate::ThumbnailBackground::Grid => checkerboard(rgb(0xc9ccd2), 8.0),
+    };
     let image_path = if large {
         if asset.is_image() {
             Some(asset.managed_path.clone())
@@ -50,7 +63,7 @@ pub(crate) fn artwork(asset: &Asset, width: Pixels, height: Pixels, large: bool)
         return div()
             .w(width)
             .h(height)
-            .bg(rgb(th(0xe8e9ed, 0x33363e)))
+            .bg(background)
             .child(img(path).object_fit(ObjectFit::Cover).size_full())
             .into_any_element();
     }

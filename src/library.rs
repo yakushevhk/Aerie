@@ -3127,10 +3127,7 @@ impl Library {
         }
         if is_raster_extension(&restored.extension) {
             if let Ok(image) = image::open(&restored.managed_path) {
-                let thumbnail_path = self
-                    .root
-                    .join("thumbnails")
-                    .join(format!("{}.jpg", restored.id));
+                let thumbnail_path = raster_thumbnail_path(&self.root, &restored.id, &image);
                 if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
                     restored.palette = colors;
                     restored.palette_ratios = ratios;
@@ -3230,10 +3227,7 @@ impl Library {
         if old_path != asset.managed_path {
             let _ = fs::remove_file(old_path);
         }
-        let thumbnail_path = self
-            .root
-            .join("thumbnails")
-            .join(format!("{}.jpg", asset.id));
+        let thumbnail_path = raster_thumbnail_path(&self.root, &asset.id, &image);
         if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
             asset.palette = colors;
             asset.palette_ratios = ratios;
@@ -3341,10 +3335,7 @@ impl Library {
         asset.width = Some(transformed.width());
         asset.height = Some(transformed.height());
         asset.modified_at = Some(Utc::now());
-        let thumb_path = self
-            .root
-            .join("thumbnails")
-            .join(format!("{}.jpg", asset.id));
+        let thumb_path = raster_thumbnail_path(&self.root, &asset.id, transformed);
         if let Ok((colors, ratios)) = write_thumbnail_and_palette(transformed, &thumb_path) {
             asset.palette = colors;
             asset.palette_ratios = ratios;
@@ -3360,7 +3351,7 @@ impl Library {
             .into_iter()
             .find(|asset| asset.id == id)
             .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
-        let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+        let mut thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
         let generated = if crate::plugins::thumbnail_hook_for_extension(&asset.extension).is_some()
         {
             match crate::plugins::plugin_preview_thumbnail(
@@ -3383,7 +3374,10 @@ impl Library {
         } else if is_raster_extension(&asset.extension) {
             image::open(&asset.managed_path)
                 .ok()
-                .and_then(|image| write_thumbnail_and_palette(&image, &thumb_path).ok())
+                .and_then(|image| {
+                    thumb_path = raster_thumbnail_path(&self.root, &asset.id, &image);
+                    write_thumbnail_and_palette(&image, &thumb_path).ok()
+                })
                 .map(|(colors, ratios)| {
                     asset.palette = colors;
                     asset.palette_ratios = ratios;
@@ -4059,7 +4053,7 @@ impl Library {
                 }
             }
             if let Ok(image) = open_image_oriented(&managed_path) {
-                let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+                let thumb_path = raster_thumbnail_path(&self.root, &id, &image);
                 if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumb_path) {
                     thumbnail_path = Some(thumb_path);
                     palette = colors;
@@ -8609,6 +8603,34 @@ fn open_image_oriented(path: &Path) -> image::ImageResult<image::DynamicImage> {
     image::open(path).map(|image| apply_exif_orientation(image, exif_orientation(path)))
 }
 
+fn image_has_transparency(image: &image::DynamicImage) -> bool {
+    match image {
+        image::DynamicImage::ImageLumaA8(buffer) => {
+            buffer.pixels().any(|pixel| pixel.0[1] < u8::MAX)
+        }
+        image::DynamicImage::ImageRgba8(buffer) => {
+            buffer.pixels().any(|pixel| pixel.0[3] < u8::MAX)
+        }
+        image::DynamicImage::ImageLumaA16(buffer) => {
+            buffer.pixels().any(|pixel| pixel.0[1] < u16::MAX)
+        }
+        image::DynamicImage::ImageRgba16(buffer) => {
+            buffer.pixels().any(|pixel| pixel.0[3] < u16::MAX)
+        }
+        image::DynamicImage::ImageRgba32F(buffer) => buffer.pixels().any(|pixel| pixel.0[3] < 1.0),
+        _ => false,
+    }
+}
+
+fn raster_thumbnail_path(root: &Path, id: &str, image: &image::DynamicImage) -> PathBuf {
+    let extension = if image_has_transparency(image) {
+        "png"
+    } else {
+        "jpg"
+    };
+    root.join("thumbnails").join(format!("{id}.{extension}"))
+}
+
 fn write_thumbnail_and_palette(
     image: &image::DynamicImage,
     path: &Path,
@@ -9533,6 +9555,35 @@ mod tests {
         let decoded = image::open(&horizontal).unwrap().to_rgba8();
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
         assert_eq!(decoded.get_pixel(10, 5).0, [0, 0, 255, 255]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn transparent_image_thumbnail_preserves_alpha_as_png() {
+        let root = std::env::temp_dir().join(format!("aerie-alpha-lib-{}", Uuid::new_v4()));
+        let seed = std::env::temp_dir().join(format!("aerie-alpha-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed).unwrap();
+        let source = seed.join("transparent.png");
+        let mut image = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 0]));
+        for y in 8..24 {
+            for x in 8..24 {
+                image.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            }
+        }
+        image.save(&source).unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.imported, 1);
+        let asset = library.assets().unwrap().remove(0);
+        let thumbnail = asset.thumbnail_path.unwrap();
+        assert_eq!(
+            thumbnail.extension().and_then(|ext| ext.to_str()),
+            Some("png")
+        );
+        let decoded = image::open(&thumbnail).unwrap().to_rgba8();
+        assert_eq!(decoded.get_pixel(0, 0).0[3], 0);
+        assert_eq!(decoded.get_pixel(16, 16).0, [255, 0, 0, 255]);
+        let _ = fs::remove_dir_all(seed);
         let _ = fs::remove_dir_all(root);
     }
 

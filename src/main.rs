@@ -159,6 +159,27 @@ impl LayoutMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum ThumbnailBackground {
+    None,
+    Light,
+    Gray,
+    Dark,
+    Grid,
+}
+
+impl ThumbnailBackground {
+    fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Light => "White",
+            Self::Gray => "Gray",
+            Self::Dark => "Black",
+            Self::Grid => "Grid",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum ShapeFilter {
     Any,
     Landscape,
@@ -391,6 +412,7 @@ struct Aerie {
     include_subfolders: bool,
     show_card_annotations: bool,
     show_preview_navigator: bool,
+    thumbnail_background: ThumbnailBackground,
     last_folder: Option<String>,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
@@ -1190,6 +1212,9 @@ impl Aerie {
             include_subfolders: preferences.include_subfolders.unwrap_or(true),
             show_card_annotations: preferences.show_card_annotations.unwrap_or(true),
             show_preview_navigator: preferences.show_preview_navigator.unwrap_or(true),
+            thumbnail_background: preferences
+                .thumbnail_background
+                .unwrap_or(ThumbnailBackground::None),
             last_folder: preferences.last_folder.clone(),
             playback_process: None,
             audio_stream: None,
@@ -1300,6 +1325,7 @@ impl Aerie {
                 include_subfolders: Some(self.include_subfolders),
                 show_card_annotations: Some(self.show_card_annotations),
                 show_preview_navigator: Some(self.show_preview_navigator),
+                thumbnail_background: Some(self.thumbnail_background),
                 last_folder: self.last_folder.clone(),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),

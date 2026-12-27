@@ -680,6 +680,17 @@ impl Aerie {
             .into_any_element()
     }
 
+    pub(crate) fn set_thumbnail_background(
+        &mut self,
+        background: ThumbnailBackground,
+        cx: &mut Context<Self>,
+    ) {
+        self.thumbnail_background = background;
+        self.save_preferences();
+        self.status = format!("Thumbnail background · {}", tr(background.label()));
+        cx.notify();
+    }
+
     pub(crate) fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());

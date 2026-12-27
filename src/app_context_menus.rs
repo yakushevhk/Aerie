@@ -412,6 +412,46 @@ impl Aerie {
                     cx,
                 ),
                 item(
+                    "context-thumbnail-bg-none",
+                    "· Background: none",
+                    Rc::new(|this, _, cx| {
+                        this.set_thumbnail_background(ThumbnailBackground::None, cx)
+                    }),
+                    cx,
+                ),
+                item(
+                    "context-thumbnail-bg-light",
+                    "· Background: white",
+                    Rc::new(|this, _, cx| {
+                        this.set_thumbnail_background(ThumbnailBackground::Light, cx)
+                    }),
+                    cx,
+                ),
+                item(
+                    "context-thumbnail-bg-gray",
+                    "· Background: gray",
+                    Rc::new(|this, _, cx| {
+                        this.set_thumbnail_background(ThumbnailBackground::Gray, cx)
+                    }),
+                    cx,
+                ),
+                item(
+                    "context-thumbnail-bg-dark",
+                    "· Background: black",
+                    Rc::new(|this, _, cx| {
+                        this.set_thumbnail_background(ThumbnailBackground::Dark, cx)
+                    }),
+                    cx,
+                ),
+                item(
+                    "context-thumbnail-bg-grid",
+                    "· Background: grid",
+                    Rc::new(|this, _, cx| {
+                        this.set_thumbnail_background(ThumbnailBackground::Grid, cx)
+                    }),
+                    cx,
+                ),
+                item(
                     "context-custom-thumbnail",
                     "· Use clipboard as thumbnail",
                     Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),

@@ -1771,7 +1771,13 @@ impl Aerie {
         {
             meta.push_str(&format!(" · {count} annotations/{rectangles} rects"));
         }
-        let art = artwork(&asset, card_width, art_height, false);
+        let art = artwork(
+            &asset,
+            card_width,
+            art_height,
+            false,
+            self.thumbnail_background,
+        );
         let card = v_flex()
             .id(("asset", index))
             .rounded_lg()
@@ -2158,7 +2164,13 @@ impl Aerie {
                     cx.notify();
                 }
             }))
-            .child(artwork(&asset, px(48.0), px(48.0), false))
+            .child(artwork(
+                &asset,
+                px(48.0),
+                px(48.0),
+                false,
+                self.thumbnail_background,
+            ))
             .child(
                 v_flex()
                     .w(px(270.0))
@@ -2235,7 +2247,13 @@ impl Aerie {
                 .into_any_element();
         };
 
-        let preview = artwork(&asset, px(288.0), px(190.0), true);
+        let preview = artwork(
+            &asset,
+            px(288.0),
+            px(190.0),
+            true,
+            self.thumbnail_background,
+        );
         let dimensions = match (asset.width, asset.height) {
             (Some(width), Some(height)) => format!("{width}×{height}"),
             _ => "—".into(),

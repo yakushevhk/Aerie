@@ -16,6 +16,7 @@ pub struct Preferences {
     pub include_subfolders: Option<bool>,
     pub show_card_annotations: Option<bool>,
     pub show_preview_navigator: Option<bool>,
+    pub thumbnail_background: Option<crate::ThumbnailBackground>,
     pub last_folder: Option<String>,
     pub selection: Option<SidebarSelection>,
     pub filter_panel_open: Option<bool>,
