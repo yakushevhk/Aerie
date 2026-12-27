@@ -22,7 +22,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Batch export, image-to-WebP conversion, rotate/flip, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and exact/perceptual duplicate resolution
-- Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, responsive embedded text/code quick preview, webpage screenshot capture and browser capture extension
+- Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, responsive embedded text/code quick preview, initial Russian/English interface localization, responsive narrow-viewport chrome, webpage screenshot capture and browser capture extension
 - Verified SQLite online backup and explicit destructive restore, `.aerielib` merge import, CSV metadata export and hardened Eaglepack export/import roundtrip
 - Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; multi-page PDF and LibreOffice-rendered Office quick previews plus PDF/RAW/design previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, text fallbacks for legacy Office plus shaded material-aware thumbnails across supported 3D formats
@@ -128,7 +128,7 @@ Generated preview caches (video streams, animation frames, grayscale images and 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, exhaustive per-route API schemas, true plugin sandboxing, import progress/cancel/resume, broader localization/accessibility and further modularization of the GPUI application shell.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, exhaustive per-route API schemas, true plugin sandboxing, deeper import/archive progress and cancellation, comprehensive localization/accessibility and further modularization of the GPUI application shell.
 
 ## Platforms, dependencies and quality gate
 

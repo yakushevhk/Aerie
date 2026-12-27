@@ -1,6 +1,6 @@
 # DAY-AUDIT-1227 closeout
 
-Verified implementation head: `7304f99` (`feat: add cancellable resumable import progress`). This report update is documentation-only, so `7304f99` is the exact code/data snapshot being assessed. Baseline requested by the owner audit: `fc81e8d`.
+Verified implementation head: `3cd7e30` (`feat: add russian localization and responsive viewport layout`). This report update is documentation-only, so `3cd7e30` is the exact code/data snapshot being assessed. Baseline requested by the owner audit: `fc81e8d`.
 
 Validation host: Linux x86_64, Rust 1.100.0, nested Weston/GPUI desktop, Chromium extension test harness, synthetic fixtures only. No real personal files, destructive tests outside temporary roots, external protected media, paid resources, deployments, merges or force-pushes were used.
 
@@ -17,12 +17,12 @@ Validation host: Linux x86_64, Rust 1.100.0, nested Weston/GPUI desktop, Chromiu
 | CLIP download/offline behavior | PASS | No automatic first-query model download. The UI exposes approximate size, license and source before consent; existing complete caches work offline without consent; otherwise a deterministic normalized 512-dimensional mock is used and explicitly exposed as `deterministic-offline-mock-v1`. Live status on the test machine: `fastembed-clip-vit-b32`, `offlineMock:false`, `cacheReady:true`, `downloadConsent:false` because the cache pre-existed. |
 | Disk budgets/cache eviction | PASS | Generated animation/video/grayscale/Office conversion caches have an explicit persistent budget (256 MiB/1 GiB/4 GiB), least-recently-modified eviction, startup enforcement and a unit test proving managed originals are untouched. |
 | GPUI modularization | PARTIAL | Incremental extraction started without cosmetic rewrite: shortcut specifications moved to `src/shortcuts.rs`, interface theme/color logic to `src/theme.rs`, persisted preferences shape to `src/settings.rs`. `src/main.rs` is still 14,531 lines and requires deeper import/navigation/preview/transport extraction. |
-| Localization/accessibility/high-DPI | UNSUPPORTED | Full RU/EN localization, systematic accessibility semantics, focus/contrast audit and min-viewport/high-DPI verification were not completed in this bounded stage. Existing themes/keyboard bindings remain, but they are not a completed accessibility pass. |
+| Localization/accessibility/high-DPI | PARTIAL | Initial persistent English/Russian localization is implemented and visually verified across primary navigation, library tools and import controls; system locale selects the default when no preference exists. At 1280×800 the inspector is responsively suppressed and toolbar controls switch to compact labels, eliminating the observed clipping. Systematic accessibility semantics, focus/contrast audit, complete translation coverage and high-DPI scaling verification remain incomplete. |
 | Import progress/cancel/resume | PARTIAL | Imports now expose cooperative file-granularity progress in the toolbar, a cancel button and exact skipped-file tracking. After cancellation a `Resume import` button imports only files that were not started. Cancellation is cooperative rather than instantaneous mid-file, nested archive/container imports do not yet expose item-level progress, and insufficient-disk behavior remains unverified. |
 | Documentation truthfulness | PASS | README and parity matrix now describe opt-in security, token usage, plugin non-sandboxing, backup/restore, cache budgets, offline CLIP behavior, dependencies, Linux-only validation and remaining limitations. Roadmap entries already implemented were removed. |
 | Runnable CI definition | PASS | `.github/workflows/ci.yml` exists and runs format, locked Clippy, locked tests and uploads the test log on Ubuntu. It does not use `-D warnings` because Clippy currently exits 0 with 15 warnings. |
 | Hosted CI result | PARTIAL | The first real GitHub Actions run for `ac9d3b1` completed successfully in 12m33s. A later run for the newer head is still compiling at the time of this report; no green result is claimed for that newer head yet. Local equivalents passed. |
-| Workflow evidence | PASS | Three synthetic workflow captures are committed under `docs/evidence/`: extension batch import, desktop library/security tools, and plugin host with authorized thumbnails. |
+| Workflow evidence | PASS | Synthetic workflow captures are committed under `docs/evidence/`: extension batch import, desktop library/security tools, plugin host with authorized thumbnails, Russian localization and the responsive 1280×800 viewport. |
 | Import/query benchmark | PARTIAL | Release-binary 1k and 10k synthetic import/query measurements are below. 50k assets, UI scroll/frame timing, desktop startup and full-machine CPU/RAM telemetry were not measured. |
 
 ## Workflow evidence
@@ -32,6 +32,10 @@ Validation host: Linux x86_64, Rust 1.100.0, nested Weston/GPUI desktop, Chromiu
 ![Desktop library and security tools](evidence/workflow-library-tools.png)
 
 ![Isolated plugin host with authorized thumbnails](evidence/workflow-plugin-host.png)
+
+![Russian localized desktop chrome](evidence/workflow-russian-ui.png)
+
+![Responsive 1280×800 viewport](evidence/workflow-1280x800.png)
 
 ## Benchmarks
 
@@ -64,6 +68,6 @@ Interpretation: import throughput is approximately linear in this fixture; full 
 2. P0/P1: true optional plugin sandboxing or clearer hard refusal of unsafe execution outside a sandbox; per-plugin session/origin isolation.
 3. P1: item-level archive/backup progress, mid-file cancellation and insufficient-disk verification; ordinary file import now has basic cooperative progress/cancel/resume.
 4. P1: continue modularizing `src/main.rs` into import manager, navigation/selection, preview/transport, plugin/settings and testable reducers.
-5. P1: RU/EN localization, accessibility semantics/focus/contrast, high-DPI/minimum viewport pass and 1280×800/1440×900 comparison captures.
+5. P1: complete RU/EN translation coverage, accessibility semantics/focus/contrast, high-DPI scaling verification and 1440×900 comparison captures; initial RU/EN chrome localization and 1280×800 responsive behavior are implemented.
 6. P1/P2: 50k synthetic library, UI scroll/frame benchmark, startup benchmark and complete machine-level CPU/RAM/p95 telemetry.
 7. P2: update this report with the real hosted CI conclusion after GitHub finishes; do not treat the workflow definition itself as a green result.
