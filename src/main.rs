@@ -133,6 +133,8 @@ actions!(
         ZoomInShortcut,
         ZoomOutShortcut,
         ZoomActualSize,
+        ZoomFitShortcut,
+        ToggleGrayscalePreview,
         OpenSelectedAsset,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
@@ -445,6 +447,16 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-0",
     },
     ShortcutSpec {
+        action: "ZoomFitShortcut",
+        label: "Zoom to fit",
+        default: "ctrl-9",
+    },
+    ShortcutSpec {
+        action: "ToggleGrayscalePreview",
+        label: "Grayscale preview",
+        default: "ctrl-alt-g",
+    },
+    ShortcutSpec {
         action: "OpenSelectedAsset",
         label: "Open externally",
         default: "shift-enter",
@@ -513,6 +525,7 @@ struct Preferences {
     color_accuracy: Option<f32>,
     dark_mode: Option<bool>,
     interface_theme: Option<String>,
+    preview_grayscale: Option<bool>,
 }
 
 impl LayoutMode {
@@ -963,6 +976,9 @@ struct Aerie {
     preview_pan_y: f32,
     preview_pan_drag: Option<(f32, f32, f32, f32)>,
     preview_zoom_presets_open: bool,
+    preview_grayscale: bool,
+    preview_grayscale_images: Rc<RefCell<HashMap<String, PathBuf>>>,
+    preview_grayscale_pending: Rc<RefCell<HashSet<String>>>,
     text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
@@ -1623,6 +1639,9 @@ impl Aerie {
             preview_pan_y: 0.0,
             preview_pan_drag: None,
             preview_zoom_presets_open: false,
+            preview_grayscale: preferences.preview_grayscale.unwrap_or(false),
+            preview_grayscale_images: Rc::new(RefCell::new(HashMap::new())),
+            preview_grayscale_pending: Rc::new(RefCell::new(HashSet::new())),
             text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
@@ -3364,6 +3383,7 @@ impl Aerie {
                 color_accuracy: Some(self.color_accuracy),
                 dark_mode: Some(interface_theme().is_dark()),
                 interface_theme: Some(interface_theme().name().to_ascii_uppercase()),
+                preview_grayscale: Some(self.preview_grayscale),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -3588,6 +3608,23 @@ impl Aerie {
         self.card_width = 176.0;
         self.save_preferences();
         cx.notify();
+    }
+
+    fn on_zoom_fit(&mut self, _: &ZoomFitShortcut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open {
+            self.set_preview_zoom(1.0, window, cx, false);
+        }
+    }
+
+    fn on_toggle_grayscale_preview(
+        &mut self,
+        _: &ToggleGrayscalePreview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preview_open {
+            self.toggle_preview_grayscale(cx);
+        }
     }
 
     fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
@@ -4862,6 +4899,10 @@ impl Aerie {
                                         .modified_date_filter
                                         .clone()
                                         .unwrap_or_default();
+                                    app.preview_grayscale =
+                                        preferences.preview_grayscale.unwrap_or(false);
+                                    app.preview_grayscale_images.borrow_mut().clear();
+                                    app.preview_grayscale_pending.borrow_mut().clear();
                                     app.pending_preferences_sync = Some(preferences.clone());
                                     app.operation_undo = operation_history.undo;
                                     app.operation_redo = operation_history.redo;
@@ -9922,6 +9963,85 @@ impl Aerie {
         }
     }
 
+    fn toggle_preview_grayscale(&mut self, cx: &mut Context<Self>) {
+        if self.selected().is_none_or(|asset| !asset.is_image()) {
+            return;
+        }
+        self.preview_grayscale = !self.preview_grayscale;
+        self.status = if self.preview_grayscale {
+            "Grayscale preview enabled".into()
+        } else {
+            "Grayscale preview disabled".into()
+        };
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn preview_source_path(&self, asset: &Asset, cx: &mut Context<Self>) -> PathBuf {
+        if !self.preview_grayscale {
+            return asset.managed_path.clone();
+        }
+        let fingerprint = if asset.sha256.is_empty() {
+            asset.id.clone()
+        } else {
+            asset.sha256.clone()
+        };
+        let cache_key = format!("{}:{fingerprint}", asset.id);
+        if let Some(path) = self.preview_grayscale_images.borrow().get(&cache_key) {
+            return path.clone();
+        }
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return asset.managed_path.clone();
+        };
+        let output = root
+            .join("cache")
+            .join(format!("grayscale-{}-{fingerprint}.png", asset.id));
+        if output.is_file() {
+            self.preview_grayscale_images
+                .borrow_mut()
+                .insert(cache_key.clone(), output.clone());
+            return output;
+        }
+        if !self
+            .preview_grayscale_pending
+            .borrow_mut()
+            .insert(cache_key.clone())
+        {
+            return asset.managed_path.clone();
+        }
+        let source = asset.managed_path.clone();
+        let task = cx.background_spawn(async move {
+            if let Some(parent) = output.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let image = image::open(&source)?;
+            image.grayscale().save(&output)?;
+            Ok::<PathBuf, anyhow::Error>(output)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.preview_grayscale_pending
+                    .borrow_mut()
+                    .remove(&cache_key);
+                match result {
+                    Ok(path) => {
+                        app.preview_grayscale_images
+                            .borrow_mut()
+                            .insert(cache_key.clone(), path);
+                    }
+                    Err(error) => {
+                        app.status = format!("Grayscale preview failed: {error:#}");
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        asset.managed_path.clone()
+    }
+
     fn set_preview_zoom(
         &mut self,
         zoom: f32,
@@ -11510,6 +11630,7 @@ impl Aerie {
                 );
             }
             let drag_mode = self.preview_drag_mode;
+            let preview_source = self.preview_source_path(&asset, cx);
             div()
                 .id("preview-image-surface")
                 .relative()
@@ -11576,7 +11697,7 @@ impl Aerie {
                         .w(px(zoomed_width))
                         .h(px(zoomed_height))
                         .child(
-                            img(asset.managed_path.clone())
+                            img(preview_source)
                                 .w(px(zoomed_width))
                                 .h(px(zoomed_height))
                                 .object_fit(ObjectFit::Contain),
@@ -12199,6 +12320,19 @@ impl Aerie {
                                             })),
                                     )
                                     .child(
+                                        Button::new("preview-toggle-grayscale")
+                                            .outline()
+                                            .xsmall()
+                                            .label(if self.preview_grayscale {
+                                                "B&W on"
+                                            } else {
+                                                "B&W"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_preview_grayscale(cx)
+                                            })),
+                                    )
+                                    .child(
                                         Button::new("preview-annotate")
                                             .outline()
                                             .xsmall()
@@ -12374,6 +12508,8 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_zoom_actual))
+            .on_action(cx.listener(Self::on_zoom_fit))
+            .on_action(cx.listener(Self::on_toggle_grayscale_preview))
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
@@ -12569,6 +12705,14 @@ fn register_key_bindings(cx: &mut gpui::App) {
         binding(cx, &overrides, "ZoomInShortcut", "ctrl-=", ZoomInShortcut),
         binding(cx, &overrides, "ZoomOutShortcut", "ctrl--", ZoomOutShortcut),
         binding(cx, &overrides, "ZoomActualSize", "ctrl-0", ZoomActualSize),
+        binding(cx, &overrides, "ZoomFitShortcut", "ctrl-9", ZoomFitShortcut),
+        binding(
+            cx,
+            &overrides,
+            "ToggleGrayscalePreview",
+            "ctrl-alt-g",
+            ToggleGrayscalePreview,
+        ),
         binding(
             cx,
             &overrides,
