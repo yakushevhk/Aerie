@@ -5,3 +5,4 @@ pub mod model;
 pub mod neural;
 pub mod plugins;
 pub mod security;
+pub mod subtitles;

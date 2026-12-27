@@ -555,6 +555,11 @@ impl Aerie {
             ]
         });
         let open_asset = asset.clone();
+        let subtitles_loaded = asset
+            .managed_path
+            .parent()
+            .and_then(|objects| aerie::subtitles::subtitle_sidecar_path(objects, &asset.id))
+            .is_some();
         let viewport_width = window.viewport_size().width.as_f32();
         let viewport_height = window.viewport_size().height.as_f32();
         let menu_width = 280.0_f32.min((viewport_width - 16.0).max(180.0));
@@ -612,6 +617,22 @@ impl Aerie {
                             Rc::new(|this, _, cx| this.pick_replacement_file(cx)),
                             cx,
                         ))
+                        .children(asset.is_video().then(|| {
+                            item(
+                                "context-load-subtitles",
+                                "Load subtitles…",
+                                Rc::new(|this, _, cx| this.load_subtitles_for_selected(cx)),
+                                cx,
+                            )
+                        }))
+                        .children((asset.is_video() && subtitles_loaded).then(|| {
+                            item(
+                                "context-remove-subtitles",
+                                "Remove subtitles",
+                                Rc::new(|this, _, cx| this.remove_subtitles_for_selected(cx)),
+                                cx,
+                            )
+                        }))
                         .child(section(
                             "context-section-copy",
                             "Copy",

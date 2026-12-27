@@ -559,6 +559,40 @@ impl Aerie {
         Some(text)
     }
 
+    pub(crate) fn video_subtitle_cues(&self, asset: &Asset) -> Rc<Vec<SubtitleCue>> {
+        if !asset.is_video() {
+            return Rc::new(Vec::new());
+        }
+        let Some(objects_directory) = asset.managed_path.parent() else {
+            return Rc::new(Vec::new());
+        };
+        let Some(path) = aerie::subtitles::subtitle_sidecar_path(objects_directory, &asset.id)
+        else {
+            return Rc::new(Vec::new());
+        };
+        let fingerprint = std::fs::metadata(&path)
+            .ok()
+            .map(|metadata| {
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or_default();
+                format!("{}:{}:{}", asset.id, metadata.len(), modified)
+            })
+            .unwrap_or_else(|| format!("{}:missing", asset.id));
+        {
+            let cache = self.video_subtitle_cache.borrow();
+            if cache.0.as_deref() == Some(fingerprint.as_str()) {
+                return cache.1.clone();
+            }
+        }
+        let cues = Rc::new(aerie::subtitles::read_subtitle_file(&path).unwrap_or_default());
+        *self.video_subtitle_cache.borrow_mut() = (Some(fingerprint), cues.clone());
+        cues
+    }
+
     pub(crate) fn preview_overlay(
         &self,
         window: &Window,
@@ -853,6 +887,13 @@ impl Aerie {
                 } else {
                     0.0
                 };
+                let subtitle_text = playing_here
+                    .then(|| {
+                        let cues = self.video_subtitle_cues(&asset);
+                        aerie::subtitles::active_subtitle_text(&cues, self.video_position_seconds)
+                            .map(str::to_owned)
+                    })
+                    .flatten();
                 let bounds_cell = self.preview_video_progress_bounds.clone();
                 let click_bounds = self.preview_video_progress_bounds.clone();
                 div()
@@ -864,6 +905,28 @@ impl Aerie {
                     .bg(rgb(0x17181c))
                     .shadow_lg()
                     .child(img(path).object_fit(ObjectFit::Contain))
+                    .children(subtitle_text.map(|text| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(52.0))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .max_w(px(680.0))
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgba(0x000000b8))
+                                    .text_color(rgb(th(0xffffff, 0x24262d)))
+                                    .text_sm()
+                                    .text_center()
+                                    .child(text.replace('\n', "  ")),
+                            )
+                            .into_any_element()
+                    }))
                     .children((playing_here && self.video_frames.len() > 1).then(|| {
                         div()
                             .absolute()

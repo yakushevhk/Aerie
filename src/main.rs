@@ -56,6 +56,7 @@ use aerie::model::{
 use aerie::{
     api,
     library::{ImportControl, Library},
+    subtitles::SubtitleCue,
 };
 use chrono::{Duration, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -432,6 +433,7 @@ struct Aerie {
     video_stream_offset: f64,
     video_decoder_complete: bool,
     video_decode_generation: u64,
+    video_subtitle_cache: RefCell<(Option<String>, Rc<Vec<SubtitleCue>>)>,
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -1241,6 +1243,7 @@ impl Aerie {
             video_stream_offset: 0.0,
             video_decoder_complete: false,
             video_decode_generation: 0,
+            video_subtitle_cache: RefCell::new((None, Rc::new(Vec::new()))),
             audio_progress_bounds: Rc::new(RefCell::new(None)),
             video_progress_bounds: Rc::new(RefCell::new(None)),
             preview_video_progress_bounds: Rc::new(RefCell::new(None)),

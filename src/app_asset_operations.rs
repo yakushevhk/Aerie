@@ -818,6 +818,109 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn load_subtitles_for_selected(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if ids.len() != 1 {
+            self.status = "Select exactly one video to load subtitles".into();
+            cx.notify();
+            return;
+        }
+        let Some(asset) = self.assets.iter().find(|asset| asset.id == ids[0]).cloned() else {
+            return;
+        };
+        if !asset.is_video() {
+            self.status = "Subtitles can only be loaded for video assets".into();
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                format!("Choose an SRT or WebVTT subtitle file for {}", asset.name).into(),
+            ),
+        });
+        self.status = "Waiting for subtitle file selection…".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                        let path = paths.remove(0);
+                        match app.install_subtitle_file(&asset, &path) {
+                            Ok(cue_count) => {
+                                app.status =
+                                    format!("Subtitles loaded · {cue_count} cues · {}", asset.name);
+                            }
+                            Err(error) => {
+                                app.status = format!("Subtitle loading failed: {error:#}");
+                            }
+                        }
+                    }
+                    Ok(Ok(_)) => app.status = "Subtitle selection cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Subtitle picker error: {error:#}"),
+                    Err(error) => app.status = format!("Subtitle picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn install_subtitle_file(
+        &mut self,
+        asset: &Asset,
+        source: &std::path::Path,
+    ) -> anyhow::Result<usize> {
+        let extension = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(extension.as_str(), "srt" | "vtt") {
+            anyhow::bail!("choose an .srt or .vtt subtitle file");
+        }
+        if !asset
+            .id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+        {
+            anyhow::bail!("asset id is not safe for a subtitle sidecar filename");
+        }
+        let cues = aerie::subtitles::read_subtitle_file(source)?;
+        if cues.is_empty() {
+            anyhow::bail!("no valid subtitle cues found");
+        }
+        let Some(objects_directory) = asset.managed_path.parent() else {
+            anyhow::bail!("managed video path has no object directory");
+        };
+        let temporary = objects_directory.join(format!("{}.subtitles.tmp", asset.id));
+        let target = objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
+        std::fs::copy(source, &temporary)?;
+        aerie::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+        if let Err(error) = std::fs::rename(&temporary, &target) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error.into());
+        }
+        *self.video_subtitle_cache.borrow_mut() = (None, Rc::new(Vec::new()));
+        Ok(cues.len())
+    }
+
+    pub(crate) fn remove_subtitles_for_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if let Some(objects_directory) = asset.managed_path.parent() {
+            aerie::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+        }
+        *self.video_subtitle_cache.borrow_mut() = (None, Rc::new(Vec::new()));
+        self.status = format!("Subtitles removed · {}", asset.name);
+        cx.notify();
+    }
+
     pub(crate) fn pick_replacement_file(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.len() != 1 {

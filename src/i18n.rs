@@ -137,6 +137,8 @@ pub fn tr(english: &'static str) -> &'static str {
         "Down" => "Вниз",
         "Duplicate" => "Дублировать",
         "Replace with file…" => "Заменить файлом…",
+        "Load subtitles…" => "Загрузить субтитры…",
+        "Remove subtitles" => "Удалить субтитры",
         "Replace file?" => "Заменить файл?",
         "Replace file" => "Заменить файл",
         "This will overwrite the current file content" => {

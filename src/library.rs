@@ -2190,6 +2190,18 @@ impl Library {
             zip.write_all(serde_json::to_string_pretty(&metadata)?.as_bytes())?;
             zip.start_file(format!("{prefix}/{}", asset.name), options)?;
             zip.write_all(&fs::read(&asset.managed_path)?)?;
+            if let Some(objects_directory) = asset.managed_path.parent()
+                && let Some(subtitle_path) =
+                    crate::subtitles::subtitle_sidecar_path(objects_directory, &asset.id)
+                && let Some(extension) = subtitle_path.extension().and_then(|value| value.to_str())
+            {
+                let stem = asset
+                    .name
+                    .strip_suffix(&format!(".{}", asset.extension))
+                    .unwrap_or(&asset.name);
+                zip.start_file(format!("{prefix}/{stem}.{extension}"), options)?;
+                zip.write_all(&fs::read(&subtitle_path)?)?;
+            }
             if let Some(thumbnail) = &asset.thumbnail_path {
                 if thumbnail.is_file() {
                     zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
@@ -2533,6 +2545,22 @@ impl Library {
             asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
+        if let Some(objects_directory) = asset.managed_path.parent() {
+            crate::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+            for extension in ["srt", "vtt"] {
+                let source = info_dir.join(format!("{name}.{extension}"));
+                if source.is_file()
+                    && crate::subtitles::read_subtitle_file(&source)
+                        .map(|cues| !cues.is_empty())
+                        .unwrap_or(false)
+                {
+                    let target =
+                        objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
+                    let _ = fs::copy(&source, target);
+                    break;
+                }
+            }
+        }
         self.save_source_metadata(&asset.id, &metadata);
         if let Some(comments) = metadata.get("comments").and_then(Value::as_array) {
             for item in comments {
@@ -10928,6 +10956,13 @@ mod tests {
                 sort_increase: Some(false),
             })
             .unwrap();
+        let subtitle_text = "1\n00:00:00,200 --> 00:00:01,500\nRoundtrip subtitle\n";
+        let objects_directory = asset.managed_path.parent().unwrap();
+        fs::write(
+            objects_directory.join(format!("{}.subtitles.srt", asset.id)),
+            subtitle_text,
+        )
+        .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
         source.export_eaglepack(&[asset.clone()], &pack).unwrap();
         let archive_file = fs::File::open(&pack).unwrap();
@@ -10942,6 +10977,15 @@ mod tests {
         assert_eq!(print_folder["orderBy"], "MANUAL");
         assert_eq!(print_folder["sortIncrease"], true);
         assert_eq!(pack_json["images"][0]["id"], asset.id);
+        let mut exported_subtitle = String::new();
+        std::io::Read::read_to_string(
+            &mut archive
+                .by_name(&format!("{}.info/packed.srt", asset.id))
+                .expect("exported subtitle sidecar"),
+            &mut exported_subtitle,
+        )
+        .unwrap();
+        assert_eq!(exported_subtitle, subtitle_text);
         assert!(
             pack_json["images"][0]["palettes"][0]["ratio"]
                 .as_f64()
@@ -10969,6 +11013,15 @@ mod tests {
         assert_eq!(imported.tags, vec!["pack", "print-ready"]);
         assert_eq!(imported.folders, vec!["Inspiration/Print"]);
         assert_eq!(imported.palette.len(), imported.palette_ratios.len());
+        let imported_subtitle = crate::subtitles::subtitle_sidecar_path(
+            imported.managed_path.parent().unwrap(),
+            &imported.id,
+        )
+        .expect("roundtripped subtitle sidecar");
+        assert_eq!(
+            fs::read_to_string(imported_subtitle).unwrap(),
+            subtitle_text
+        );
         assert!(imported.palette_ratios.iter().any(|ratio| *ratio > 90.0));
         let print_entry = target
             .folder_entries()
@@ -11014,6 +11067,16 @@ mod tests {
                 .join(format!("{}.info", asset.id))
                 .join("metadata.json")
                 .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(
+                eagle_export
+                    .join("images")
+                    .join(format!("{}.info", asset.id))
+                    .join("packed.srt")
+            )
+            .unwrap(),
+            subtitle_text
         );
         let reexported_root =
             std::env::temp_dir().join(format!("aerie-library-roundtrip-{}", Uuid::new_v4()));
