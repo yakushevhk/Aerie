@@ -733,6 +733,10 @@ struct Aerie {
     slideshow_elapsed_ms: u64,
     preview_drag_mode: Option<PreviewDragMode>,
     preview_drag: Option<PreviewDrag>,
+    preview_zoom: f32,
+    preview_pan_x: f32,
+    preview_pan_y: f32,
+    preview_pan_drag: Option<(f32, f32, f32, f32)>,
     text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
@@ -1264,6 +1268,10 @@ impl Aerie {
             slideshow_elapsed_ms: 0,
             preview_drag_mode: None,
             preview_drag: None,
+            preview_zoom: 1.0,
+            preview_pan_x: 0.0,
+            preview_pan_y: 0.0,
+            preview_pan_drag: None,
             text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
@@ -3119,19 +3127,31 @@ impl Aerie {
         cx.notify();
     }
 
-    fn on_zoom_in(&mut self, _: &ZoomInShortcut, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_zoom_in(&mut self, _: &ZoomInShortcut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open && self.selected().is_some_and(|asset| asset.is_image()) {
+            self.adjust_preview_zoom(1.25, window, cx);
+            return;
+        }
         self.card_width = (self.card_width + 24.0).min(320.0);
         self.save_preferences();
         cx.notify();
     }
 
-    fn on_zoom_out(&mut self, _: &ZoomOutShortcut, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_zoom_out(&mut self, _: &ZoomOutShortcut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open && self.selected().is_some_and(|asset| asset.is_image()) {
+            self.adjust_preview_zoom(0.8, window, cx);
+            return;
+        }
         self.card_width = (self.card_width - 24.0).max(112.0);
         self.save_preferences();
         cx.notify();
     }
 
-    fn on_zoom_actual(&mut self, _: &ZoomActualSize, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_zoom_actual(&mut self, _: &ZoomActualSize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open && self.selected().is_some_and(|asset| asset.is_image()) {
+            self.set_preview_actual_size(window, cx);
+            return;
+        }
         self.card_width = 176.0;
         self.save_preferences();
         cx.notify();
@@ -3255,6 +3275,10 @@ impl Aerie {
         let id = assets[next].id.clone();
         self.selected_assets.clear();
         self.selected_asset = Some(id);
+        self.preview_zoom = 1.0;
+        self.preview_pan_x = 0.0;
+        self.preview_pan_y = 0.0;
+        self.preview_pan_drag = None;
     }
 
     fn navigate_assets(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -3301,6 +3325,12 @@ impl Aerie {
     fn on_toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
         if self.selected_asset.is_some() {
             self.preview_open = !self.preview_open;
+            if self.preview_open {
+                self.preview_zoom = 1.0;
+                self.preview_pan_x = 0.0;
+                self.preview_pan_y = 0.0;
+                self.preview_pan_drag = None;
+            }
             cx.notify();
         }
     }
@@ -9053,24 +9083,90 @@ impl Aerie {
             .into_any_element()
     }
 
+    fn clamp_preview_pan(&mut self, viewport_width: f32, viewport_height: f32) {
+        let Some(asset) = self.selected() else {
+            return;
+        };
+        let (fit_scale, fit_width, fit_height) =
+            preview_image_metrics(asset, viewport_width, viewport_height);
+        let zoomed_width = asset.width.unwrap_or(1).max(1) as f32 * fit_scale * self.preview_zoom;
+        let zoomed_height = asset.height.unwrap_or(1).max(1) as f32 * fit_scale * self.preview_zoom;
+        if zoomed_width <= fit_width {
+            self.preview_pan_x = 0.0;
+        } else {
+            self.preview_pan_x = self.preview_pan_x.clamp(fit_width - zoomed_width, 0.0);
+        }
+        if zoomed_height <= fit_height {
+            self.preview_pan_y = 0.0;
+        } else {
+            self.preview_pan_y = self.preview_pan_y.clamp(fit_height - zoomed_height, 0.0);
+        }
+    }
+
+    fn set_preview_zoom(
+        &mut self,
+        zoom: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        keep_position: bool,
+    ) {
+        if self.selected().is_none_or(|asset| !asset.is_image()) {
+            return;
+        }
+        self.preview_zoom = zoom.clamp(0.25, 12.0);
+        if !keep_position || self.preview_zoom <= 1.0 {
+            self.preview_pan_x = 0.0;
+            self.preview_pan_y = 0.0;
+        }
+        let viewport = window.viewport_size();
+        self.clamp_preview_pan(viewport.width.as_f32(), viewport.height.as_f32());
+        cx.notify();
+    }
+
+    fn adjust_preview_zoom(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.preview_zoom * factor;
+        self.set_preview_zoom(zoom, window, cx, true);
+    }
+
+    fn set_preview_actual_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let (fit_scale, _, _) =
+            preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+        self.set_preview_zoom(1.0 / fit_scale.max(0.001), window, cx, true);
+    }
+
     fn update_preview_drag(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((start_x, start_y, initial_x, initial_y)) = self.preview_pan_drag {
+            self.preview_pan_x = initial_x + position.x.as_f32() - start_x;
+            self.preview_pan_y = initial_y + position.y.as_f32() - start_y;
+            let viewport = window.viewport_size();
+            self.clamp_preview_pan(viewport.width.as_f32(), viewport.height.as_f32());
+            cx.notify();
+            return;
+        }
         let (Some(draft), Some(asset)) = (self.preview_drag.clone(), self.selected().cloned())
         else {
             return;
         };
         let viewport = window.viewport_size();
-        let (scale, _, _) =
+        let (fit_scale, _, _) =
             preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+        let scale = fit_scale * self.preview_zoom;
         let (origin_x, origin_y) = preview_image_origin(window, &asset);
         let source_width = asset.width.unwrap_or(1) as f32;
         let source_height = asset.height.unwrap_or(1) as f32;
-        let x = ((position.x.as_f32() - origin_x) / scale).clamp(0.0, source_width);
-        let y = ((position.y.as_f32() - origin_y) / scale).clamp(0.0, source_height);
+        let x = ((position.x.as_f32() - origin_x - self.preview_pan_x) / scale)
+            .clamp(0.0, source_width);
+        let y = ((position.y.as_f32() - origin_y - self.preview_pan_y) / scale)
+            .clamp(0.0, source_height);
         self.preview_drag = Some(PreviewDrag {
             current_x: x,
             current_y: y,
@@ -9086,6 +9182,10 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.update_preview_drag(position, window, cx);
+        if self.preview_pan_drag.take().is_some() {
+            cx.notify();
+            return;
+        }
         let (Some(draft), Some(asset)) = (self.preview_drag.take(), self.selected().cloned())
         else {
             return;
@@ -10361,8 +10461,15 @@ impl Aerie {
         let asset = self.selected()?.clone();
         let content = if asset.is_image() {
             let viewport = window.viewport_size();
-            let (scale, preview_width, preview_height) =
+            let (fit_scale, preview_width, preview_height) =
                 preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+            let scale = fit_scale * self.preview_zoom;
+            let source_width = asset.width.unwrap_or(1).max(1) as f32;
+            let source_height = asset.height.unwrap_or(1).max(1) as f32;
+            let zoomed_width = (source_width * scale).max(1.0);
+            let zoomed_height = (source_height * scale).max(1.0);
+            let pan_x = self.preview_pan_x;
+            let pan_y = self.preview_pan_y;
             let drag_asset = asset.clone();
             let mut annotations = self
                 .library
@@ -10399,19 +10506,24 @@ impl Aerie {
                             gpui::MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                                 let viewport = window.viewport_size();
-                                let (scale, _, _) = preview_image_metrics(
+                                let (fit_scale, _, _) = preview_image_metrics(
                                     &edit_asset,
                                     viewport.width.as_f32(),
                                     viewport.height.as_f32(),
                                 );
+                                let scale = fit_scale * this.preview_zoom;
                                 let (origin_x, origin_y) =
                                     preview_image_origin(window, &edit_asset);
                                 let source_width = edit_asset.width.unwrap_or(1) as f32;
                                 let source_height = edit_asset.height.unwrap_or(1) as f32;
-                                let source_x = ((event.position.x.as_f32() - origin_x) / scale)
-                                    .clamp(0.0, source_width);
-                                let source_y = ((event.position.y.as_f32() - origin_y) / scale)
-                                    .clamp(0.0, source_height);
+                                let source_x =
+                                    ((event.position.x.as_f32() - origin_x - this.preview_pan_x)
+                                        / scale)
+                                        .clamp(0.0, source_width);
+                                let source_y =
+                                    ((event.position.y.as_f32() - origin_y - this.preview_pan_y)
+                                        / scale)
+                                        .clamp(0.0, source_height);
                                 let right = x as f32 + width as f32;
                                 let bottom = y as f32 + height as f32;
                                 let resize_slop = 14.0 / scale.max(0.01);
@@ -10497,20 +10609,33 @@ impl Aerie {
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         let Some(mode) = drag_mode else {
+                            if this.preview_zoom > 1.0 {
+                                this.preview_pan_drag = Some((
+                                    event.position.x.as_f32(),
+                                    event.position.y.as_f32(),
+                                    this.preview_pan_x,
+                                    this.preview_pan_y,
+                                ));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
                             return;
                         };
                         let viewport = window.viewport_size();
-                        let (scale, _, _) = preview_image_metrics(
+                        let (fit_scale, _, _) = preview_image_metrics(
                             &drag_asset,
                             viewport.width.as_f32(),
                             viewport.height.as_f32(),
                         );
+                        let scale = fit_scale * this.preview_zoom;
                         let (origin_x, origin_y) = preview_image_origin(window, &drag_asset);
                         let source_width = drag_asset.width.unwrap_or(1) as f32;
                         let source_height = drag_asset.height.unwrap_or(1) as f32;
-                        let x = ((event.position.x.as_f32() - origin_x) / scale)
+                        let x = ((event.position.x.as_f32() - origin_x - this.preview_pan_x)
+                            / scale)
                             .clamp(0.0, source_width);
-                        let y = ((event.position.y.as_f32() - origin_y) / scale)
+                        let y = ((event.position.y.as_f32() - origin_y - this.preview_pan_y)
+                            / scale)
                             .clamp(0.0, source_height);
                         this.preview_drag = Some(PreviewDrag {
                             mode,
@@ -10529,12 +10654,20 @@ impl Aerie {
                     }),
                 )
                 .child(
-                    img(asset.managed_path.clone())
-                        .w(px(preview_width))
-                        .h(px(preview_height))
-                        .object_fit(ObjectFit::Contain),
+                    div()
+                        .absolute()
+                        .left(px(pan_x))
+                        .top(px(pan_y))
+                        .w(px(zoomed_width))
+                        .h(px(zoomed_height))
+                        .child(
+                            img(asset.managed_path.clone())
+                                .w(px(zoomed_width))
+                                .h(px(zoomed_height))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .children(annotations),
                 )
-                .children(annotations)
                 .into_any_element()
         } else if let Some(text) = self.text_preview_content(&asset) {
             let line_count = text.lines().count();
@@ -11059,6 +11192,49 @@ impl Aerie {
                             vec![
                                 h_flex()
                                     .gap_2()
+                                    .items_center()
+                                    .child(
+                                        Button::new("preview-zoom-out")
+                                            .outline()
+                                            .xsmall()
+                                            .label("-")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.adjust_preview_zoom(0.8, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0xffffff))
+                                            .child(format!("{:.0}%", self.preview_zoom * 100.0)),
+                                    )
+                                    .child(
+                                        Button::new("preview-zoom-in")
+                                            .outline()
+                                            .xsmall()
+                                            .label("+")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.adjust_preview_zoom(1.25, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-zoom-actual")
+                                            .outline()
+                                            .xsmall()
+                                            .label("1:1")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.set_preview_actual_size(window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-zoom-fit")
+                                            .outline()
+                                            .xsmall()
+                                            .label("Fit")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.set_preview_zoom(1.0, window, cx, false)
+                                            })),
+                                    )
                                     .child(
                                         Button::new("preview-annotate")
                                             .outline()
