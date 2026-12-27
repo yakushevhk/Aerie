@@ -749,6 +749,7 @@ struct Aerie {
     video_frame_index: usize,
     video_position_seconds: f64,
     video_playing: bool,
+    video_loop: bool,
     video_preparing: Option<String>,
     video_directory: Option<PathBuf>,
     video_fps: f64,
@@ -1169,7 +1170,19 @@ impl Aerie {
                                 as usize;
                             this.video_frame_index = target;
                             if position >= duration - 0.04 {
-                                this.video_playing = false;
+                                if this.video_loop {
+                                    this.video_position_seconds = 0.0;
+                                    this.video_frame_index = 0;
+                                    if let Some(sink) = &this.audio_sink {
+                                        let _ = sink.try_seek(std::time::Duration::ZERO);
+                                        sink.play();
+                                    }
+                                    if !this.video_decoder_complete {
+                                        this.restart_video_stream_if_needed(0.0);
+                                    }
+                                } else {
+                                    this.video_playing = false;
+                                }
                             }
                         } else if this.video_frame_index + 1 >= this.video_frames.len() {
                             this.video_playing = false;
@@ -1284,6 +1297,7 @@ impl Aerie {
             video_frame_index: 0,
             video_position_seconds: 0.0,
             video_playing: false,
+            video_loop: false,
             video_preparing: None,
             video_directory: None,
             video_fps: 12.0,
@@ -10838,6 +10852,21 @@ impl Aerie {
                                             .label("+5s")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.seek_video(5.0, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-loop")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(if self.video_loop { "Loop on" } else { "Loop" })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.video_loop = !this.video_loop;
+                                                this.status = if this.video_loop {
+                                                    "Video loop enabled".into()
+                                                } else {
+                                                    "Video loop disabled".into()
+                                                };
+                                                cx.notify();
                                             })),
                                     )
                                     .child(
