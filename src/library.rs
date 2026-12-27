@@ -4187,6 +4187,191 @@ fn parse_3mf_shaded(source: &Path) -> Result<ShadedModel> {
     Ok(shaded_model(vertices, faces))
 }
 
+fn push_triangulated_shaded_polygon(
+    polygon: &[usize],
+    faces: &mut Vec<ShadedFace>,
+    color: [u8; 3],
+) {
+    for triangle in 1..polygon.len().saturating_sub(1) {
+        if faces.len() >= 30_000 {
+            break;
+        }
+        faces.push(shaded_face(
+            [polygon[0], polygon[triangle], polygon[triangle + 1]],
+            color,
+        ));
+    }
+}
+
+fn collect_binary_fbx_shaded_geometry(
+    nodes: &[BinaryFbxNode],
+    vertices: &mut Vec<[f32; 3]>,
+    faces: &mut Vec<ShadedFace>,
+) {
+    for node in nodes {
+        if node.name == "Geometry" {
+            let positions = node
+                .children
+                .iter()
+                .find(|child| child.name == "Vertices")
+                .and_then(binary_fbx_positions);
+            let indices = node
+                .children
+                .iter()
+                .find(|child| child.name == "PolygonVertexIndex")
+                .and_then(binary_fbx_indices);
+            if let (Some(positions), Some(indices)) = (positions, indices) {
+                let base = vertices.len();
+                vertices.extend(
+                    positions
+                        .chunks_exact(3)
+                        .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32]),
+                );
+                let mut polygon = Vec::new();
+                for raw in indices {
+                    let end = raw < 0;
+                    let index = (if end { !raw } else { raw }) as usize + base;
+                    polygon.push(index);
+                    if end {
+                        push_triangulated_shaded_polygon(&polygon, faces, [126, 150, 184]);
+                        polygon.clear();
+                    }
+                }
+            }
+        }
+        collect_binary_fbx_shaded_geometry(&node.children, vertices, faces);
+    }
+}
+
+fn parse_fbx_shaded(source: &Path) -> Result<ShadedModel> {
+    let bytes = fs::read(source)?;
+    if bytes.starts_with(b"Kaydara FBX Binary") {
+        if bytes.len() < 27 {
+            bail!("invalid binary FBX header");
+        }
+        let version = u32::from_le_bytes(bytes[23..27].try_into()?);
+        let wide = version >= 7500;
+        let null_width = if wide { 25 } else { 13 };
+        let mut offset = 27;
+        let mut nodes = Vec::new();
+        while offset + null_width <= bytes.len() {
+            if binary_fbx_null_record(&bytes, offset, null_width) {
+                break;
+            }
+            let Some(node) = binary_fbx_node(&bytes, &mut offset, wide)? else {
+                break;
+            };
+            nodes.push(node);
+        }
+        let mut vertices = Vec::new();
+        let mut faces = Vec::new();
+        collect_binary_fbx_shaded_geometry(&nodes, &mut vertices, &mut faces);
+        if faces.is_empty() {
+            bail!("binary FBX mesh has no shaded triangles");
+        }
+        return Ok(shaded_model(vertices, faces));
+    }
+    let text = String::from_utf8(bytes).context("FBX is neither binary nor valid ASCII")?;
+    let array = |name: &str| -> Result<Vec<f64>> {
+        let pattern = format!(r"(?s){name}\s*:\s*\*?\d*\s*\{{\s*a:\s*(.*?)\}}");
+        let body = regex::Regex::new(&pattern)?
+            .captures(&text)
+            .and_then(|captures| captures.get(1))
+            .ok_or_else(|| anyhow::anyhow!("ASCII FBX {name} array not found"))?
+            .as_str();
+        Ok(body
+            .split(',')
+            .filter_map(|value| value.trim().parse::<f64>().ok())
+            .collect())
+    };
+    let positions = array("Vertices")?;
+    let vertices = positions
+        .chunks_exact(3)
+        .take(100_000)
+        .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32])
+        .collect::<Vec<_>>();
+    let indices = array("PolygonVertexIndex")?
+        .into_iter()
+        .map(|index| index as isize)
+        .collect::<Vec<_>>();
+    let mut faces = Vec::new();
+    let mut polygon = Vec::new();
+    for raw in indices {
+        let end = raw < 0;
+        let index = (if end { !raw } else { raw }) as usize;
+        if index < vertices.len() {
+            polygon.push(index);
+        }
+        if end {
+            push_triangulated_shaded_polygon(&polygon, &mut faces, [126, 150, 184]);
+            polygon.clear();
+        }
+    }
+    if faces.is_empty() {
+        bail!("ASCII FBX mesh has no shaded triangles");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
+fn parse_ifc_shaded(source: &Path) -> Result<ShadedModel> {
+    let text = fs::read_to_string(source)?;
+    let point_pattern =
+        regex::Regex::new(r"(?is)#(\d+)\s*=\s*IFCCARTESIANPOINT\s*\(\s*\(([^)]*)\)\s*\)")?;
+    let mut point_map = std::collections::HashMap::new();
+    for captures in point_pattern.captures_iter(&text) {
+        let Some(id) = captures
+            .get(1)
+            .and_then(|value| value.as_str().parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let values = captures
+            .get(2)
+            .map(|value| value.as_str())
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|value| value.trim().parse::<f32>().ok())
+            .collect::<Vec<_>>();
+        if values.len() >= 3 {
+            point_map.insert(id, [values[0], values[1], values[2]]);
+        }
+    }
+    let mut point_ids = point_map.keys().copied().collect::<Vec<_>>();
+    point_ids.sort_unstable();
+    let indexes = point_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let vertices = point_ids
+        .iter()
+        .filter_map(|id| point_map.get(id).copied())
+        .collect::<Vec<_>>();
+    let loop_pattern = regex::Regex::new(r"(?is)IFCPOLYLOOP\s*\(\s*\(([^)]*)\)\s*\)")?;
+    let mut faces = Vec::new();
+    for captures in loop_pattern.captures_iter(&text) {
+        let polygon = captures
+            .get(1)
+            .map(|value| value.as_str())
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|reference| {
+                reference
+                    .trim()
+                    .trim_start_matches('#')
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|id| indexes.get(&id).copied())
+            })
+            .collect::<Vec<_>>();
+        push_triangulated_shaded_polygon(&polygon, &mut faces, [126, 150, 184]);
+    }
+    if faces.is_empty() {
+        bail!("IFC polyloop mesh has no shaded triangles");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
 fn parse_3ds_shaded(source: &Path) -> Result<ShadedModel> {
     let (vertices, edges) = parse_3ds_wireframe(source)?;
     let mut faces = Vec::new();
@@ -4953,6 +5138,8 @@ fn shaded_model_preview_thumbnail(source: &Path, destination: &Path) -> Result<(
         "dae" => parse_dae_shaded(source)?,
         "3mf" => parse_3mf_shaded(source)?,
         "3ds" => parse_3ds_shaded(source)?,
+        "fbx" => parse_fbx_shaded(source)?,
+        "ifc" => parse_ifc_shaded(source)?,
         _ => bail!("no shaded parser for this model format"),
     };
     shaded_model_preview(&model, destination)
