@@ -9,7 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -476,7 +476,8 @@ struct Aerie {
     kind_filter: KindFilter,
     minimum_rating: u8,
     card_width: f32,
-    visible_limit: usize,
+    waterfall_list_state: gpui::ListState,
+    waterfall_layout_signature: Cell<u64>,
     layout_mode: LayoutMode,
     query: String,
     quick_search_open: bool,
@@ -770,7 +771,8 @@ impl Aerie {
             kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
             minimum_rating: preferences.minimum_rating.unwrap_or(0),
             card_width: preferences.card_width.unwrap_or(176.0),
-            visible_limit: 160,
+            waterfall_list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(560.0)),
+            waterfall_layout_signature: Cell::new(0),
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
             quick_search_open: false,
@@ -5470,14 +5472,10 @@ impl Aerie {
                 .into_any_element();
         }
 
-        let visible_count = assets.len().min(self.visible_limit);
-        let visible_assets = &assets[..visible_count];
-        let hidden_count = assets.len().saturating_sub(visible_count);
         let panel_width = 42.0
             + if self.show_sidebar { 252.0 } else { 0.0 }
             + if self.show_inspector { 322.0 } else { 0.0 };
         let available_width = (window.viewport_size().width.as_f32() - panel_width).max(420.0);
-        let scroll = div().id("asset-grid").size_full().overflow_y_scroll().p_5();
         match self.layout_mode {
             LayoutMode::Grid => {
                 let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
@@ -5521,41 +5519,84 @@ impl Aerie {
             LayoutMode::Waterfall => {
                 let column_count =
                     (((available_width - 40.0) / (self.card_width + 16.0)).floor() as usize).max(2);
-                let mut columns: Vec<Vec<(usize, Asset)>> = vec![Vec::new(); column_count];
-                let mut heights = vec![0.0_f32; column_count];
-                for (index, asset) in visible_assets.iter().cloned().enumerate() {
+                let band_height = 720.0_f32;
+                let gap = 16.0_f32;
+                let mut column_heights = vec![0.0_f32; column_count];
+                let mut positioned = Vec::with_capacity(assets.len());
+                for (index, asset) in assets.iter().cloned().enumerate() {
                     let ratio = match (asset.width, asset.height) {
                         (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
                         _ => 0.727,
                     };
-                    let estimated = self.card_width * ratio + 92.0;
-                    let column = heights
+                    let art_height = (self.card_width * ratio).clamp(104.0, 320.0);
+                    let estimated = art_height + 108.0;
+                    let column = column_heights
                         .iter()
                         .enumerate()
                         .min_by(|(_, a), (_, b)| a.total_cmp(b))
                         .map(|(index, _)| index)
                         .unwrap_or(0);
-                    heights[column] += estimated;
-                    columns[column].push((index, asset));
+                    let top = column_heights[column];
+                    column_heights[column] += estimated + gap;
+                    positioned.push((index, asset, column, top, estimated));
                 }
-                scroll
+                let content_height = column_heights.iter().copied().fold(0.0, f32::max);
+                let row_count = ((content_height / band_height).ceil() as usize).max(1);
+                let mut rows: Vec<Vec<(usize, Asset, usize, f32, f32)>> =
+                    vec![Vec::new(); row_count];
+                for item in positioned {
+                    let band = ((item.3 / band_height).floor() as usize).min(row_count - 1);
+                    rows[band].push(item);
+                }
+                let mut hasher = DefaultHasher::new();
+                assets.len().hash(&mut hasher);
+                self.card_width.to_bits().hash(&mut hasher);
+                column_count.hash(&mut hasher);
+                for asset in assets.iter() {
+                    asset.id.hash(&mut hasher);
+                    asset.width.hash(&mut hasher);
+                    asset.height.hash(&mut hasher);
+                }
+                let signature = hasher.finish();
+                if self.waterfall_layout_signature.get() != signature {
+                    self.waterfall_list_state.reset(row_count);
+                    self.waterfall_layout_signature.set(signature);
+                }
+                let state = self.waterfall_list_state.clone();
+                div()
+                    .size_full()
+                    .p_5()
                     .child(
-                        h_flex()
-                            .gap_4()
-                            .items_start()
-                            .children(columns.into_iter().map(|column| {
-                                v_flex()
-                                    .w(px(self.card_width))
-                                    .gap_4()
-                                    .children(
-                                        column.into_iter().map(|(index, asset)| {
-                                            self.asset_card(asset, index, cx)
-                                        }),
-                                    )
-                                    .into_any_element()
-                            })),
+                        gpui::list(
+                            state,
+                            cx.processor(move |this, row_index, _, cx| {
+                                rows.get(row_index)
+                                    .map(|row: &Vec<(usize, Asset, usize, f32, f32)>| {
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(px(band_height))
+                                            .children(row.iter().cloned().map(
+                                                |(index, asset, column, top, _)| {
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(
+                                                            column as f32 * (this.card_width + gap)
+                                                        ))
+                                                        .top(px(
+                                                            top - row_index as f32 * band_height
+                                                        ))
+                                                        .child(this.asset_card(asset, index, cx))
+                                                        .into_any_element()
+                                                },
+                                            ))
+                                            .into_any_element()
+                                    })
+                                    .unwrap_or_else(|| div().into_any_element())
+                            }),
+                        )
+                        .size_full(),
                     )
-                    .children(self.load_more_button(hidden_count, cx))
                     .into_any_element()
             }
             LayoutMode::Justified => {
@@ -5651,27 +5692,6 @@ impl Aerie {
                     .into_any_element()
             }
         }
-    }
-
-    fn load_more_button(&self, hidden_count: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if hidden_count == 0 {
-            return Vec::new();
-        }
-        vec![
-            div()
-                .w_full()
-                .pt_4()
-                .child(
-                    Button::new("load-more-assets")
-                        .outline()
-                        .label(format!("Load more · {hidden_count} hidden"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.visible_limit += 160;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        ]
     }
 
     fn asset_list_row(&self, asset: Asset, index: usize, cx: &mut Context<Self>) -> AnyElement {
