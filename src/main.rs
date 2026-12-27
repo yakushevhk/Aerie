@@ -4311,6 +4311,32 @@ impl Aerie {
         cx.notify();
     }
 
+    fn set_video_frame_thumbnail(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+            self.status = "Start video playback before capturing a frame".into();
+            cx.notify();
+            return;
+        }
+        let Some(frame) = self.video_frames.get(self.video_frame_index).cloned() else {
+            self.status = "No decoded video frame is available yet".into();
+            cx.notify();
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.set_custom_thumbnail(&asset.id, &frame) {
+                Ok(_) => {
+                    self.status = format!("Video frame thumbnail set · {}", asset.name);
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Video frame thumbnail failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -9155,6 +9181,15 @@ impl Aerie {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.set_custom_thumbnail_from_clipboard(cx)
                                     })),
+                            )
+                            .child(
+                                Button::new("custom-thumbnail-video-frame")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Frame thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_video_frame_thumbnail(cx)
+                                    })),
                             ),
                     )
                     .child(
@@ -9749,6 +9784,12 @@ impl Aerie {
                     "context-custom-thumbnail",
                     "· Use clipboard as thumbnail",
                     Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),
+                    cx,
+                ),
+                item(
+                    "context-video-frame-thumbnail",
+                    "· Use current video frame",
+                    Rc::new(|this, _, cx| this.set_video_frame_thumbnail(cx)),
                     cx,
                 ),
             ]
