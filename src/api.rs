@@ -770,6 +770,15 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Get, "/api/folder/listRecent") | (Method::Get, "/api/v2/folder/listRecent") => {
             with_library(root, |library| {
                 let mut folders = folder_values(library)?;
+                folders.sort_by_key(|folder| {
+                    std::cmp::Reverse(
+                        folder
+                            .get("lastUsed")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    )
+                });
                 folders.truncate(16);
                 paginate(folders, &query, &body_json)
             })
@@ -1988,9 +1997,23 @@ fn hex_distance(a: &str, b: &str) -> f32 {
 fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
     let assets = library.assets()?;
     let mut counts = BTreeMap::new();
+    let mut latest = BTreeMap::<String, chrono::DateTime<chrono::Utc>>::new();
     for asset in assets.into_iter().filter(|asset| !asset.trashed) {
         for folder in asset.folders {
-            *counts.entry(folder).or_insert(0usize) += 1;
+            *counts.entry(folder.clone()).or_insert(0usize) += 1;
+            let imported = asset.imported_at;
+            let parts = folder.split('/').collect::<Vec<_>>();
+            for depth in 1..=parts.len() {
+                let ancestor = parts[..depth].join("/");
+                latest
+                    .entry(ancestor)
+                    .and_modify(|current| {
+                        if imported > *current {
+                            *current = imported;
+                        }
+                    })
+                    .or_insert(imported);
+            }
         }
     }
     Ok(library
@@ -2016,6 +2039,7 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "sortIncrease": entry.sort_increase,
                 "isLocked": entry.password.is_some(),
                 "count": count,
+                "lastUsed": latest.get(&entry.name).map(|time| time.to_rfc3339()),
             })
         })
         .collect())
