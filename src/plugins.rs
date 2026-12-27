@@ -408,6 +408,51 @@ fn regular_file_bytes_in_tree(root: &Path) -> u64 {
         .sum()
 }
 
+fn expected_thumbnail_format(path: &Path) -> Option<image::ImageFormat> {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => Some(image::ImageFormat::Jpeg),
+        Some("png") => Some(image::ImageFormat::Png),
+        Some("webp") => Some(image::ImageFormat::WebP),
+        Some("gif") => Some(image::ImageFormat::Gif),
+        Some("bmp") => Some(image::ImageFormat::Bmp),
+        Some("ico") => Some(image::ImageFormat::Ico),
+        _ => None,
+    }
+}
+
+fn validate_plugin_thumbnail_output(path: &Path) -> Result<()> {
+    const MAX_DIMENSION: u32 = 8_192;
+    const MAX_PIXELS: u64 = 16_777_216;
+    let bytes = std::fs::read(path)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_PLUGIN_THUMBNAIL_BYTES {
+        bail!("plugin thumbnail hook output has invalid size");
+    }
+    let actual_format = image::guess_format(&bytes)
+        .map_err(|_| anyhow::anyhow!("plugin thumbnail hook output is not a recognized image"))?;
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes.as_slice()))
+        .with_guessed_format()?
+        .into_dimensions()?;
+    if width == 0
+        || height == 0
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
+    {
+        bail!("plugin thumbnail hook output dimensions are outside safe bounds");
+    }
+    let expected_format = expected_thumbnail_format(path)
+        .ok_or_else(|| anyhow::anyhow!("plugin thumbnail destination extension is unsupported"))?;
+    if actual_format != expected_format {
+        image::load_from_memory(&bytes)?.save(path)?;
+    }
+    Ok(())
+}
+
 fn expose_system_runtime_path(command: &mut Command, path: &str, target: &str) {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return;
@@ -664,6 +709,7 @@ const item = JSON.parse(itemJson);
     if !execution_destination.is_file() {
         bail!("plugin thumbnail hook did not create a thumbnail");
     }
+    validate_plugin_thumbnail_output(&execution_destination)?;
     if sandboxed {
         let metadata = std::fs::symlink_metadata(&execution_destination)?;
         if !metadata.file_type().is_file() {
@@ -906,7 +952,8 @@ mod tests {
     socket.once('error', () => resolve());
     setTimeout(() => reject(new Error('network probe did not fail')), 1000).unref();
   });
-  fs.writeFileSync(dest, 'sandboxed-thumbnail');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  fs.writeFileSync(dest, Buffer.from(png, 'base64'));
   return { width: 7, height: 5 };
 };"#,
         )
@@ -936,8 +983,8 @@ mod tests {
             }
         );
         assert_eq!(
-            std::fs::read_to_string(&destination).unwrap(),
-            "sandboxed-thumbnail"
+            std::fs::read(&destination).unwrap()[..8],
+            [137, 80, 78, 71, 13, 10, 26, 10]
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -963,7 +1010,8 @@ mod tests {
             &script,
             r#"module.exports = async ({ dest }) => {
   const fs = require('fs');
-  fs.writeFileSync(dest, 'x');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  fs.writeFileSync(dest, Buffer.from(png, 'base64'));
   const extra = `${dest}.extra`;
   fs.writeFileSync(extra, '');
   fs.truncateSync(extra, 32 * 1024 * 1024);
@@ -989,6 +1037,105 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("output is too large"));
+        assert!(!destination.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sandboxed_thumbnail_hook_normalizes_mismatched_image_output() {
+        if Command::new("bwrap")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-sandbox-normalize-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            r#"module.exports = async ({ dest }) => {
+  const fs = require('fs');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  fs.writeFileSync(dest, Buffer.from(png, 'base64'));
+  return { width: 1, height: 1 };
+};"#,
+        )
+        .unwrap();
+        let source = root.join("input.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
+        let destination = root.join("out.jpg");
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        run_thumbnail_hook_with_timeout(
+            &hook,
+            &source,
+            &destination,
+            "xtest",
+            "input.xtest",
+            5_000,
+        )
+        .unwrap();
+        let bytes = std::fs::read(&destination).unwrap();
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Jpeg
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sandboxed_thumbnail_hook_rejects_non_image_output() {
+        if Command::new("bwrap")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-sandbox-non-image-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            r#"module.exports = async ({ dest }) => {
+  require('fs').writeFileSync(dest, '<html><script>alert(1)</script></html>');
+  return { width: 1, height: 1 };
+};"#,
+        )
+        .unwrap();
+        let source = root.join("input.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
+        let destination = root.join("out.jpg");
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        let error = run_thumbnail_hook_with_timeout(
+            &hook,
+            &source,
+            &destination,
+            "xtest",
+            "input.xtest",
+            5_000,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("not a recognized image"));
         assert!(!destination.exists());
         let _ = std::fs::remove_dir_all(root);
     }
