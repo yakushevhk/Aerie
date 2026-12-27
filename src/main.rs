@@ -1,11 +1,13 @@
 mod i18n;
 mod settings;
 mod shortcuts;
+mod system_dependencies;
 mod theme;
 
 use i18n::{interface_language, language_from_name, set_interface_language, system_language, tr};
 use settings::Preferences;
 use shortcuts::{SHORTCUT_SPECS, ShortcutSpec};
+use system_dependencies::dependency_rows;
 use theme::{
     InterfaceTheme, apply_component_theme, interface_theme, preferences_interface_theme,
     set_interface_theme, set_system_dark, th, window_dark,
@@ -601,43 +603,6 @@ fn smart_rule_fields() -> &'static [SmartRuleFieldSpec] {
             operators: &["activate", "deactivate"],
             placeholder: "no value needed",
         },
-    ]
-}
-
-fn executable_available(command: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .any(|directory| directory.join(command).is_file())
-}
-
-fn dependency_rows() -> Vec<(&'static str, &'static str, bool, &'static str)> {
-    vec![
-        (
-            "FFmpeg",
-            "video/audio metadata, thumbnails and frame decoding",
-            executable_available("ffmpeg") && executable_available("ffprobe"),
-            "sudo apt install ffmpeg",
-        ),
-        (
-            "Poppler",
-            "PDF page rendering and multi-page quick preview",
-            executable_available("pdftoppm"),
-            "sudo apt install poppler-utils",
-        ),
-        (
-            "LibreOffice",
-            "DOC/DOCX/XLS/XLSX/PPT/PPTX layout previews",
-            executable_available("soffice"),
-            "sudo apt install libreoffice-writer",
-        ),
-        (
-            "Node.js",
-            "Eagle-style plugin thumbnail hooks",
-            executable_available("node"),
-            "sudo apt install nodejs",
-        ),
     ]
 }
 
@@ -12473,13 +12438,55 @@ impl Aerie {
         )
     }
 
+    fn dependency_unavailable_message(
+        command: &str,
+        capability: &str,
+        install_command: &str,
+    ) -> String {
+        if dependency_rows()
+            .iter()
+            .any(|row| row.install_command == install_command && row.installed)
+        {
+            format!("{capability} unavailable for this file")
+        } else {
+            let _ = command;
+            format!(
+                "{capability} unavailable · install dependency with `{install_command}`; details under Library tools → Dependencies…"
+            )
+        }
+    }
+
+    fn video_unavailable_message(&self) -> String {
+        Self::dependency_unavailable_message("ffmpeg", "Video preview", "sudo apt install ffmpeg")
+    }
+
+    fn pdf_unavailable_message(&self, asset: &Asset) -> String {
+        if aerie::library::is_office_document_extension(&asset.extension) {
+            Self::dependency_unavailable_message(
+                "soffice",
+                "Office layout preview",
+                "sudo apt install libreoffice-writer",
+            )
+        } else {
+            Self::dependency_unavailable_message(
+                "pdftoppm",
+                "PDF preview",
+                "sudo apt install poppler-utils",
+            )
+        }
+    }
+
     fn dependencies_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.dependencies_open {
             return None;
         }
         let rows = dependency_rows()
             .into_iter()
-            .map(|(name, capability, installed, install)| {
+            .map(|row| {
+                let name = row.name;
+                let capability = row.capability;
+                let installed = row.installed;
+                let install = row.install_command;
                 h_flex()
                     .w_full()
                     .items_start()
@@ -13305,7 +13312,7 @@ impl Aerie {
                     .items_center()
                     .justify_center()
                     .text_color(rgb(th(0xffffff, 0x24262d)))
-                    .child("Video preview unavailable")
+                    .child(self.video_unavailable_message())
                     .into_any_element()
             }
         } else if asset.is_audio() {
@@ -13501,7 +13508,7 @@ impl Aerie {
                         .items_center()
                         .justify_center()
                         .text_color(rgb(th(0xffffff, 0x24262d)))
-                        .child("PDF preview unavailable"),
+                        .child(self.pdf_unavailable_message(&asset)),
                 );
             }
             surface

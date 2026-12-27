@@ -1,0 +1,58 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemDependency {
+    pub name: &'static str,
+    pub capability: &'static str,
+    pub installed: bool,
+    pub install_command: &'static str,
+}
+
+fn executable_available(command: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .any(|directory| directory.join(command).is_file())
+}
+
+pub fn dependency_rows() -> Vec<SystemDependency> {
+    vec![
+        SystemDependency {
+            name: "FFmpeg",
+            capability: "video/audio metadata, thumbnails and frame decoding",
+            installed: executable_available("ffmpeg") && executable_available("ffprobe"),
+            install_command: "sudo apt install ffmpeg",
+        },
+        SystemDependency {
+            name: "Poppler",
+            capability: "PDF page rendering and multi-page quick preview",
+            installed: executable_available("pdftoppm"),
+            install_command: "sudo apt install poppler-utils",
+        },
+        SystemDependency {
+            name: "LibreOffice",
+            capability: "DOC/DOCX/XLS/XLSX/PPT/PPTX layout previews",
+            installed: executable_available("soffice"),
+            install_command: "sudo apt install libreoffice-writer",
+        },
+        SystemDependency {
+            name: "Node.js",
+            capability: "Eagle-style plugin thumbnail hooks",
+            installed: executable_available("node"),
+            install_command: "sudo apt install nodejs",
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_rows_are_actionable() {
+        let rows = dependency_rows();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| {
+            !row.capability.is_empty() && row.install_command.starts_with("sudo apt install ")
+        }));
+    }
+}

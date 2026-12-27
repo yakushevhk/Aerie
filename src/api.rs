@@ -14,6 +14,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -60,6 +61,14 @@ pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
     None
 }
 
+struct ActiveRequestGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveRequestGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn serve(
     server: Server,
     root: Arc<RwLock<PathBuf>>,
@@ -67,38 +76,56 @@ fn serve(
     security: Arc<RwLock<ApiSecurityConfig>>,
     rate_limits: Arc<Mutex<ApiRateLimiter>>,
 ) {
+    let active_requests = Arc::new(AtomicUsize::new(0));
+    const MAX_ACTIVE_REQUESTS: usize = 24;
     for mut request in server.incoming_requests() {
-        let browser_origin = request
-            .headers()
-            .iter()
-            .find(|header| header.field.equiv("Origin"))
-            .map(|header| header.value.as_str().to_string())
-            .filter(|origin| allowed_browser_origin(origin, port));
-        let mut response = handle(&mut request, &root, port, &security, &rate_limits);
-        if let Some(origin) = browser_origin {
-            if let Ok(header) = tiny_http::Header::from_bytes(
-                &b"Access-Control-Allow-Origin"[..],
-                origin.as_bytes(),
-            ) {
-                response.add_header(header);
-            }
-            if let Ok(header) = tiny_http::Header::from_bytes(
-                &b"Access-Control-Allow-Headers"[..],
-                &b"authorization,content-type"[..],
-            ) {
-                response.add_header(header);
-            }
-            if let Ok(header) = tiny_http::Header::from_bytes(
-                &b"Access-Control-Allow-Methods"[..],
-                &b"GET,POST,OPTIONS"[..],
-            ) {
-                response.add_header(header);
-            }
-            if let Ok(header) = tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]) {
-                response.add_header(header);
-            }
+        let active = active_requests.fetch_add(1, Ordering::SeqCst) + 1;
+        if active > MAX_ACTIVE_REQUESTS {
+            active_requests.fetch_sub(1, Ordering::SeqCst);
+            let _ = request.respond(security_error(
+                429,
+                "local API request queue is full; retry after current work finishes",
+            ));
+            continue;
         }
-        let _ = request.respond(response);
+        let root = root.clone();
+        let security = security.clone();
+        let rate_limits = rate_limits.clone();
+        let active_requests = active_requests.clone();
+        thread::spawn(move || {
+            let _active_guard = ActiveRequestGuard(active_requests);
+            let browser_origin = request
+                .headers()
+                .iter()
+                .find(|header| header.field.equiv("Origin"))
+                .map(|header| header.value.as_str().to_string())
+                .filter(|origin| allowed_browser_origin(origin, port));
+            let mut response = handle(&mut request, &root, port, &security, &rate_limits);
+            if let Some(origin) = browser_origin {
+                if let Ok(header) = tiny_http::Header::from_bytes(
+                    &b"Access-Control-Allow-Origin"[..],
+                    origin.as_bytes(),
+                ) {
+                    response.add_header(header);
+                }
+                if let Ok(header) = tiny_http::Header::from_bytes(
+                    &b"Access-Control-Allow-Headers"[..],
+                    &b"authorization,content-type"[..],
+                ) {
+                    response.add_header(header);
+                }
+                if let Ok(header) = tiny_http::Header::from_bytes(
+                    &b"Access-Control-Allow-Methods"[..],
+                    &b"GET,POST,OPTIONS"[..],
+                ) {
+                    response.add_header(header);
+                }
+                if let Ok(header) = tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]) {
+                    response.add_header(header);
+                }
+            }
+            let _ = request.respond(response);
+        });
     }
 }
 
@@ -271,10 +298,12 @@ fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
             Ok(())
         }
         "/api/item/addFromURL" | "/api/item/addFromURLs" => {
-            if let Some(error) = reject_unknown(&["url", "urls"]) {
+            if let Some(error) = reject_unknown(&["url", "urls", "websiteUrl", "name"]) {
                 return Err(error);
             }
             valid_string("url", 2048, false)?;
+            valid_string("websiteUrl", 2048, false)?;
+            valid_string("name", 512, false)?;
             valid_string_array("urls", 64, 2048)
         }
         "/api/item/addFromBase64" | "/api/v2/item/addFromBase64" => {
