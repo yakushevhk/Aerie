@@ -63,7 +63,7 @@ Global shortcut overrides can be placed in `~/.local/share/aerie/shortcuts.json`
 }
 ```
 
-Available action names are `NextAsset`, `PreviousAsset`, `TogglePreview`, `ClosePreview`, `TrashSelection`, `SelectAllAssets`, `FocusSearch`, `QuickSearchOpen`, `PasteImport`, `DuplicateAsset`, `ToggleFilterPanel`, `ResetFilterPanel`, `CopyTagsShortcut`, `PasteTagsShortcut`, `LayoutGridMode`, `LayoutJustifiedMode`, `LayoutWaterfallMode`, `LayoutListMode`, `ViewAllMode`, `ViewUnfiledMode`, `ViewUntaggedMode`, `ViewRecentMode`, `ViewRandomMode`, `ViewTrashMode`, `ZoomInShortcut`, `ZoomOutShortcut`, `ZoomActualSize`, `OpenSelectedAsset`, `ToggleSidebarPanel`, `ToggleInspectorPanel`, `ToggleAllPanels`, `UndoImageEdit` and `RedoImageEdit`. Invalid entries fall back to the default binding.
+Available action names are `NextAsset`, `PreviousAsset`, `TogglePreview`, `ToggleSlideshow`, `ClosePreview`, `TrashSelection`, `SelectAllAssets`, `FocusSearch`, `QuickSearchOpen`, `PasteImport`, `DuplicateAsset`, `ToggleFilterPanel`, `ResetFilterPanel`, `CopyTagsShortcut`, `PasteTagsShortcut`, `LayoutGridMode`, `LayoutJustifiedMode`, `LayoutWaterfallMode`, `LayoutListMode`, `ViewAllMode`, `ViewUnfiledMode`, `ViewUntaggedMode`, `ViewRecentMode`, `ViewRandomMode`, `ViewTrashMode`, `ZoomInShortcut`, `ZoomOutShortcut`, `ZoomActualSize`, `OpenSelectedAsset`, `ToggleSidebarPanel`, `ToggleInspectorPanel`, `ToggleAllPanels`, `UndoImageEdit` and `RedoImageEdit`. Invalid entries fall back to the default binding.
 
 ## Local API
 

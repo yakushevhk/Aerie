@@ -105,6 +105,7 @@ actions!(
         NextAsset,
         PreviousAsset,
         TogglePreview,
+        ToggleSlideshow,
         ClosePreview,
         TrashSelection,
         DuplicateAsset,
@@ -519,6 +520,8 @@ struct Aerie {
     imported_date_filter: String,
     modified_date_filter: String,
     preview_open: bool,
+    slideshow_active: bool,
+    slideshow_elapsed_ms: u64,
     preview_drag_mode: Option<PreviewDragMode>,
     preview_drag: Option<PreviewDrag>,
     random_seed: u64,
@@ -791,6 +794,13 @@ impl Aerie {
                     .timer(std::time::Duration::from_millis(166))
                     .await;
                 let result = this.update(cx, |this, cx| {
+                    if this.slideshow_active && this.preview_open {
+                        this.slideshow_elapsed_ms += 166;
+                        if this.slideshow_elapsed_ms >= 3000 {
+                            this.slideshow_elapsed_ms = 0;
+                            this.select_asset_at_offset(1, true);
+                        }
+                    }
                     let video_active = this.video_playing && !this.video_frames.is_empty();
                     if video_active {
                         let audio_position = this.audio_sink.as_ref().map(|sink| sink.get_pos());
@@ -817,6 +827,7 @@ impl Aerie {
                         }
                     }
                     if video_active
+                        || this.slideshow_active
                         || this
                             .audio_sink
                             .as_ref()
@@ -892,6 +903,8 @@ impl Aerie {
             imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
             modified_date_filter: preferences.modified_date_filter.clone().unwrap_or_default(),
             preview_open: false,
+            slideshow_active: false,
+            slideshow_elapsed_ms: 0,
             preview_drag_mode: None,
             preview_drag: None,
             random_seed: Utc::now().timestamp() as u64,
@@ -2576,7 +2589,7 @@ impl Aerie {
         }
     }
 
-    fn navigate_assets(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_asset_at_offset(&mut self, delta: isize, wrap: bool) {
         let assets = self.active_assets();
         if assets.is_empty() {
             return;
@@ -2586,12 +2599,19 @@ impl Aerie {
             .as_ref()
             .and_then(|id| assets.iter().position(|asset| &asset.id == id));
         let next = match current {
+            Some(index) if wrap => {
+                (index as isize + delta).rem_euclid(assets.len() as isize) as usize
+            }
             Some(index) => (index as isize + delta).clamp(0, assets.len() as isize - 1) as usize,
             None => 0,
         };
         let id = assets[next].id.clone();
         self.selected_assets.clear();
         self.selected_asset = Some(id);
+    }
+
+    fn navigate_assets(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_asset_at_offset(delta, false);
         self.sync_inspector_inputs(window, cx);
         cx.notify();
     }
@@ -2616,9 +2636,25 @@ impl Aerie {
         }
     }
 
+    fn on_toggle_slideshow(&mut self, _: &ToggleSlideshow, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_asset.is_none() {
+            return;
+        }
+        self.slideshow_active = !self.slideshow_active;
+        self.slideshow_elapsed_ms = 0;
+        self.preview_open = self.slideshow_active || self.preview_open;
+        self.status = if self.slideshow_active {
+            "Slideshow started".into()
+        } else {
+            "Slideshow stopped".into()
+        };
+        cx.notify();
+    }
+
     fn on_close_preview(&mut self, _: &ClosePreview, _: &mut Window, cx: &mut Context<Self>) {
         if self.preview_open {
             self.preview_open = false;
+            self.slideshow_active = false;
         } else {
             self.selected_assets.clear();
             self.selected_asset = None;
@@ -8083,6 +8119,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_next_asset))
             .on_action(cx.listener(Self::on_previous_asset))
             .on_action(cx.listener(Self::on_toggle_preview))
+            .on_action(cx.listener(Self::on_toggle_slideshow))
             .on_action(cx.listener(Self::on_close_preview))
             .on_action(cx.listener(Self::on_trash_selection))
             .on_action(cx.listener(Self::on_duplicate_asset))
@@ -8224,6 +8261,7 @@ fn main() {
                 binding(cx, &overrides, "NextAsset", "right", NextAsset),
                 binding(cx, &overrides, "PreviousAsset", "left", PreviousAsset),
                 binding(cx, &overrides, "TogglePreview", "space", TogglePreview),
+                binding(cx, &overrides, "ToggleSlideshow", "f5", ToggleSlideshow),
                 binding(cx, &overrides, "ClosePreview", "escape", ClosePreview),
                 binding(cx, &overrides, "TrashSelection", "delete", TrashSelection),
                 binding(
