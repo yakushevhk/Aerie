@@ -719,6 +719,7 @@ struct Aerie {
     pending_preferences_sync: Option<Preferences>,
     preview_open: bool,
     asset_context_menu: Option<(String, f32, f32)>,
+    catalog_context_menu: Option<(SidebarSelection, f32, f32)>,
     slideshow_active: bool,
     slideshow_elapsed_ms: u64,
     preview_drag_mode: Option<PreviewDragMode>,
@@ -1154,6 +1155,7 @@ impl Aerie {
             pending_preferences_sync: None,
             preview_open: false,
             asset_context_menu: None,
+            catalog_context_menu: None,
             slideshow_active: false,
             slideshow_elapsed_ms: 0,
             preview_drag_mode: None,
@@ -3413,6 +3415,22 @@ impl Aerie {
             position.x.as_f32().max(12.0),
             position.y.as_f32().max(12.0),
         ));
+        cx.notify();
+    }
+
+    fn open_catalog_context_menu(
+        &mut self,
+        target: SidebarSelection,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection = target.clone();
+        self.catalog_context_menu = Some((
+            target,
+            position.x.as_f32().max(12.0),
+            position.y.as_f32().max(12.0),
+        ));
+        self.save_preferences();
         cx.notify();
     }
 
@@ -6739,6 +6757,7 @@ impl Aerie {
     ) -> AnyElement {
         let selected = self.selection == selection;
         let click_selection = selection.clone();
+        let context_selection = selection.clone();
         let row = h_flex()
             .id(id)
             .w_full()
@@ -6778,6 +6797,12 @@ impl Aerie {
                 this.save_preferences();
                 cx.notify();
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.open_catalog_context_menu(context_selection.clone(), event.position, cx);
+                }),
+            )
             .child(
                 h_flex()
                     .min_w_0()
@@ -8751,6 +8776,194 @@ impl Aerie {
         cx.notify();
     }
 
+    fn catalog_context_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (target, x, y) = self.catalog_context_menu.clone()?;
+        let item = |key: &'static str,
+                    label: &'static str,
+                    action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+                    cx: &mut Context<Self>| {
+            div()
+                .id(key)
+                .w_full()
+                .h(px(30.0))
+                .px_3()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(|row| row.bg(rgb(0xf0f3f8)))
+                .text_sm()
+                .text_color(rgb(0x343943))
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.catalog_context_menu = None;
+                    action(this, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let mut items = Vec::new();
+        match &target {
+            SidebarSelection::Folder(folder) => {
+                let password_folder = folder.clone();
+                items.push(item(
+                    "catalog-folder-password",
+                    "Protect / unlock…",
+                    Rc::new(move |this, _, cx| {
+                        this.password_folder = Some(password_folder.clone());
+                        this.password_status.clear();
+                        cx.notify();
+                    }),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-up",
+                    "Move up",
+                    Rc::new(|this, _, cx| this.move_selected_folder(-1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-down",
+                    "Move down",
+                    Rc::new(|this, _, cx| this.move_selected_folder(1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-rename",
+                    "Rename from input",
+                    Rc::new(|this, window, cx| this.rename_selected_folder(window, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-merge",
+                    "Merge into input",
+                    Rc::new(|this, window, cx| this.merge_selected_folder(window, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-quick-access",
+                    "Toggle quick access",
+                    Rc::new(|this, _, cx| this.toggle_quick_access_selection(cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-folder-delete",
+                    "Delete folder",
+                    Rc::new(|this, _, cx| this.delete_selected_folder(cx)),
+                    cx,
+                ));
+            }
+            SidebarSelection::SmartFolder(_) => {
+                items.push(item(
+                    "catalog-smart-edit",
+                    "Edit smart folder…",
+                    Rc::new(|this, window, cx| this.edit_selected_smart_folder(window, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-smart-quick-access",
+                    "Toggle quick access",
+                    Rc::new(|this, _, cx| this.toggle_quick_access_selection(cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-smart-delete",
+                    "Delete smart folder",
+                    Rc::new(|this, _, cx| this.delete_selected_smart_folder(cx)),
+                    cx,
+                ));
+            }
+            SidebarSelection::Tag(_) => {
+                items.push(item(
+                    "catalog-tag-up",
+                    "Move up",
+                    Rc::new(|this, _, cx| this.move_selected_tag(-1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-down",
+                    "Move down",
+                    Rc::new(|this, _, cx| this.move_selected_tag(1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-rename",
+                    "Rename from input",
+                    Rc::new(|this, window, cx| this.rename_selected_tag(window, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-merge",
+                    "Merge into input",
+                    Rc::new(|this, window, cx| this.merge_selected_tag(window, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-star",
+                    "Star / unstar",
+                    Rc::new(|this, _, cx| this.toggle_selected_tag_star(cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-delete",
+                    "Delete tag",
+                    Rc::new(|this, _, cx| this.delete_selected_tag(cx)),
+                    cx,
+                ));
+            }
+            SidebarSelection::TagGroup(_) => {
+                items.push(item(
+                    "catalog-tag-group-up",
+                    "Move up",
+                    Rc::new(|this, _, cx| this.move_selected_tag_group(-1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-group-down",
+                    "Move down",
+                    Rc::new(|this, _, cx| this.move_selected_tag_group(1, cx)),
+                    cx,
+                ));
+                items.push(item(
+                    "catalog-tag-group-remove",
+                    "Remove group",
+                    Rc::new(|this, _, cx| this.remove_selected_tag_group(cx)),
+                    cx,
+                ));
+            }
+            _ => return None,
+        }
+        Some(
+            div()
+                .id("catalog-context-backdrop")
+                .absolute()
+                .inset_0()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.catalog_context_menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("catalog-context-menu")
+                        .absolute()
+                        .left(px(x.min(1190.0)))
+                        .top(px(y.min(540.0)))
+                        .w(px(224.0))
+                        .p_1()
+                        .gap(px(1.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(0xdfe2e8))
+                        .bg(rgb(0xffffff))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .children(items)
+                        .into_any_element(),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn asset_context_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, x, y) = self.asset_context_menu.clone()?;
         let asset = self.assets.iter().find(|asset| asset.id == id)?.clone();
@@ -10032,6 +10245,7 @@ impl Render for Aerie {
                         ),
                     ),
             )
+            .children(self.catalog_context_menu_overlay(cx))
             .children(self.asset_context_menu_overlay(cx))
             .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(window, cx))
