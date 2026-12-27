@@ -1950,6 +1950,40 @@ impl Aerie {
         }
     }
 
+    fn set_selected_folder_cover(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !matches!(self.selection, SidebarSelection::Folder(_)) {
+            self.status = "Select a folder before setting its cover".into();
+            cx.notify();
+            return;
+        }
+        let mut entry = self.selected_folder_entry().unwrap_or_else(|| {
+            let SidebarSelection::Folder(name) = &self.selection else {
+                unreachable!()
+            };
+            aerie::model::FolderEntry {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                name: name.clone(),
+                parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                tags: Vec::new(),
+                password: None,
+                password_tips: None,
+                cover_id: None,
+                order_by: None,
+            }
+        });
+        entry.cover_id = Some(asset.id.clone());
+        if let Some(library) = self.library.as_mut() {
+            match library.save_folder_entry(&entry) {
+                Ok(()) => self.status = format!("Folder cover set · {}", asset.name),
+                Err(error) => self.status = format!("Folder cover failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn toggle_pin_selected(&mut self, cx: &mut Context<Self>) {
         let Some(entry) = self.selected_folder_entry() else {
             self.status = "Pin is available inside a folder".into();
@@ -3766,6 +3800,7 @@ impl Aerie {
                                 count,
                                 SidebarSelection::SmartFolder(id),
                                 0,
+                                None,
                                 cx,
                             )
                         },
@@ -3925,6 +3960,7 @@ impl Aerie {
                                         count,
                                         SidebarSelection::Folder(folder.clone()),
                                         depth,
+                                        self.folder_cover_path(&folder),
                                         cx,
                                     )
                                 },
@@ -4007,6 +4043,7 @@ impl Aerie {
                                             .count(),
                                         SidebarSelection::TagGroup(group.id.clone()),
                                         0,
+                                        None,
                                         cx,
                                     )
                                 }))
@@ -4030,12 +4067,41 @@ impl Aerie {
                                     count,
                                     SidebarSelection::Tag(tag.clone()),
                                     0,
+                                    None,
                                     cx,
                                 )
                             })),
                     ),
             )
             .into_any_element()
+    }
+
+    fn folder_cover_path(&self, folder_name: &str) -> Option<PathBuf> {
+        let entries = self.library.as_ref()?.folder_entries().ok()?;
+        let entry = entries.iter().find(|entry| entry.name == folder_name);
+        if let Some(asset) = entry
+            .and_then(|entry| entry.cover_id.as_ref())
+            .and_then(|cover_id| self.assets.iter().find(|asset| asset.id == *cover_id))
+        {
+            return asset
+                .thumbnail_path
+                .clone()
+                .or_else(|| asset.is_image().then(|| asset.managed_path.clone()));
+        }
+        self.assets
+            .iter()
+            .find(|asset| {
+                !asset.trashed
+                    && asset.folders.iter().any(|folder| {
+                        folder == folder_name || folder.starts_with(&format!("{folder_name}/"))
+                    })
+            })
+            .and_then(|asset| {
+                asset
+                    .thumbnail_path
+                    .clone()
+                    .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))
+            })
     }
 
     fn nav_row_dynamic(
@@ -4045,6 +4111,7 @@ impl Aerie {
         count: usize,
         selection: SidebarSelection,
         depth: usize,
+        cover: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selection == selection;
@@ -4087,11 +4154,26 @@ impl Aerie {
                 cx.notify();
             }))
             .child(
-                div()
+                h_flex()
                     .min_w_0()
-                    .text_sm()
-                    .text_ellipsis()
-                    .child(label.to_string()),
+                    .items_center()
+                    .gap_2()
+                    .children(cover.map(|path| {
+                        div()
+                            .size(px(18.0))
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .bg(rgb(0xe6e7eb))
+                            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+                            .into_any_element()
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_sm()
+                            .text_ellipsis()
+                            .child(label.to_string()),
+                    ),
             )
             .child(
                 div()
@@ -4984,6 +5066,20 @@ impl Aerie {
                                     .label("Clear")
                                     .on_click(cx.listener(|this, _, _, cx| this.clear_folders(cx))),
                             )
+                            .children(if matches!(self.selection, SidebarSelection::Folder(_)) {
+                                vec![
+                                    Button::new("set-folder-cover")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Set cover")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.set_selected_folder_cover(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
+                            })
                             .children(pin_label.map(|label| {
                                 Button::new("toggle-pin")
                                     .ghost()

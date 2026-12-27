@@ -26,7 +26,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Local vector-embedding text/visual similarity search endpoints
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/Office text previews plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
-- Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
+- Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface plus a streamable-HTTP MCP endpoint at `/mcp`
 - CLI importer: `cargo run --bin aerie-import -- <paths...>`
 
