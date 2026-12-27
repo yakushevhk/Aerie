@@ -8,7 +8,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 - Native Rust/GPUI desktop interface
 - Local `.aerielib` library with SQLite metadata and FTS5 search index
-- Import files and recursive folders without moving the originals
+- Import files and recursive folders without moving the originals, plus a per-library auto-import watch folder
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
 - Search by filename, notes, tags, folders and extension
@@ -50,6 +50,8 @@ The default library is stored at:
 ```text
 ~/.local/share/aerie/default.aerielib
 ```
+
+Files dropped into `~/.local/share/aerie/auto-import/default` are imported after they finish copying and then removed from that watch folder. Use the sidebar “Auto-import folder…” button to open the folder for the active library.
 
 ## Custom shortcuts
 

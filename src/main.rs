@@ -571,6 +571,7 @@ struct Aerie {
     editing_comment: Option<String>,
     duplicate_scan_similar: bool,
     similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
+    auto_import_seen: HashMap<PathBuf, (u64, u64)>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
     password_input: Entity<InputState>,
@@ -584,6 +585,19 @@ fn load_operation_history(root: &std::path::Path) -> StoredOperationHistory {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+fn auto_import_dir(library_root: &std::path::Path) -> PathBuf {
+    let base = dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from(".local/share"))
+        .join("aerie")
+        .join("auto-import");
+    let name = library_root
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("default");
+    base.join(name)
 }
 
 fn tag_color_value(color: Option<&str>) -> Option<u32> {
@@ -779,6 +793,7 @@ impl Aerie {
                     .await;
                 if this
                     .update(cx, |app, cx| {
+                        app.scan_auto_import(cx);
                         if !app.preview_open {
                             app.reload_assets(cx);
                         }
@@ -956,6 +971,7 @@ impl Aerie {
             editing_comment: None,
             duplicate_scan_similar: false,
             similar_duplicate_cache: RefCell::new(None),
+            auto_import_seen: HashMap::new(),
             unlocked_folders: HashSet::new(),
             password_folder: None,
             password_input,
@@ -2324,6 +2340,94 @@ impl Aerie {
             .ok();
         })
         .detach();
+    }
+
+    fn scan_auto_import(&mut self, cx: &mut Context<Self>) {
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let directory = auto_import_dir(&library.root);
+        if std::fs::create_dir_all(&directory).is_err() {
+            return;
+        }
+        let mut files = std::fs::read_dir(&directory)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.is_file())
+            .filter(|path| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                !name.starts_with('.') && !name.contains(".tmp")
+            })
+            .collect::<Vec<_>>();
+        files.sort();
+        let mut stable = Vec::new();
+        let mut present = HashSet::new();
+        for path in files {
+            present.insert(path.clone());
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or_default();
+            let signature = (metadata.len(), modified);
+            let minimum_size = if path.extension().is_some_and(|extension| extension == "svg") {
+                1
+            } else {
+                1000
+            };
+            if metadata.len() < minimum_size {
+                continue;
+            }
+            if self.auto_import_seen.get(&path) == Some(&signature) {
+                stable.push(path);
+            } else {
+                self.auto_import_seen.insert(path, signature);
+            }
+        }
+        self.auto_import_seen
+            .retain(|path, _| present.contains(path));
+        if stable.is_empty() {
+            return;
+        }
+        let mut imported = 0;
+        let mut failed = 0;
+        for path in stable.into_iter().take(8) {
+            match library.import_paths(std::slice::from_ref(&path)) {
+                Ok(report) if report.imported > 0 => {
+                    imported += report.imported;
+                    let _ = std::fs::remove_file(&path);
+                    self.auto_import_seen.remove(&path);
+                }
+                Ok(report) => {
+                    failed += report.failed.max(1);
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        if imported > 0 || failed > 0 {
+            self.reload_assets(cx);
+            self.status = if failed > 0 {
+                format!(
+                    "Auto-imported {imported} file(s) · {failed} failed · {}",
+                    directory.display()
+                )
+            } else {
+                format!(
+                    "Auto-imported {imported} file(s) · drop files in {}",
+                    directory.display()
+                )
+            };
+            cx.notify();
+        }
     }
 
     fn save_preferences(&self) {
@@ -5640,6 +5744,23 @@ impl Aerie {
                             .xsmall()
                             .label("Backup library…")
                             .on_click(cx.listener(|this, _, _, cx| this.backup_library(cx))),
+                    )
+                    .child(
+                        Button::new("open-auto-import")
+                            .ghost()
+                            .xsmall()
+                            .label("Auto-import folder…")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(library) = this.library.as_ref() {
+                                    let directory = auto_import_dir(&library.root);
+                                    let _ = std::fs::create_dir_all(&directory);
+                                    cx.open_with_system(&directory);
+                                    this.status = format!(
+                                        "Drop files into auto-import folder · {directory:?}"
+                                    );
+                                    cx.notify();
+                                }
+                            })),
                     )
                     .children(
                         if matches!(
