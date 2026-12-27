@@ -173,6 +173,10 @@ enum ShapeFilter {
     Portrait,
     Square,
     Panoramic,
+    FourThree,
+    ThreeFour,
+    SixteenNine,
+    NineSixteen,
 }
 
 impl ShapeFilter {
@@ -183,6 +187,10 @@ impl ShapeFilter {
             Self::Portrait => "Portrait",
             Self::Square => "Square",
             Self::Panoramic => "Panoramic",
+            Self::FourThree => "4:3",
+            Self::ThreeFour => "3:4",
+            Self::SixteenNine => "16:9",
+            Self::NineSixteen => "9:16",
         }
     }
 
@@ -192,7 +200,11 @@ impl ShapeFilter {
             Self::Landscape => Self::Portrait,
             Self::Portrait => Self::Square,
             Self::Square => Self::Panoramic,
-            Self::Panoramic => Self::Any,
+            Self::Panoramic => Self::FourThree,
+            Self::FourThree => Self::ThreeFour,
+            Self::ThreeFour => Self::SixteenNine,
+            Self::SixteenNine => Self::NineSixteen,
+            Self::NineSixteen => Self::Any,
         }
     }
 
@@ -211,6 +223,10 @@ impl ShapeFilter {
             Self::Panoramic => {
                 (width as f64) / (height as f64) >= 2.5 || (height as f64) / (width as f64) >= 2.5
             }
+            Self::FourThree => aerie::model::aspect_ratio_query_match(width, height, "4:3"),
+            Self::ThreeFour => aerie::model::aspect_ratio_query_match(width, height, "3:4"),
+            Self::SixteenNine => aerie::model::aspect_ratio_query_match(width, height, "16:9"),
+            Self::NineSixteen => aerie::model::aspect_ratio_query_match(width, height, "9:16"),
         }
     }
 }
@@ -1601,6 +1617,14 @@ impl Aerie {
                     (Some(_), Some(_)) => "square",
                     _ => "",
                 };
+                if value.contains(':') {
+                    return match (asset.width, asset.height) {
+                        (Some(width), Some(height)) => {
+                            aerie::model::aspect_ratio_query_match(width, height, value)
+                        }
+                        _ => false,
+                    };
+                }
                 return shape == value;
             }
             if let Some(value) = token.strip_prefix("url:") {

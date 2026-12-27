@@ -548,7 +548,20 @@ impl SmartRule {
                     (Some(_), Some(_)) => "square",
                     _ => "",
                 };
-                compare_text(shape, &self.op, value)
+                if value.contains(':') {
+                    compare_bool(
+                        match (asset.width, asset.height) {
+                            (Some(width), Some(height)) => {
+                                aspect_ratio_query_match(width, height, value)
+                            }
+                            _ => false,
+                        },
+                        &self.op,
+                        "true",
+                    )
+                } else {
+                    compare_text(shape, &self.op, value)
+                }
             }
             "timestamp" => asset
                 .captured_at
@@ -842,6 +855,22 @@ pub fn date_query_match(date: DateTime<Utc>, query: &str) -> bool {
     true
 }
 
+pub fn aspect_ratio_query_match(width: u32, height: u32, query: &str) -> bool {
+    let Some((horizontal, vertical)) = query.split_once(':') else {
+        return false;
+    };
+    let (Ok(horizontal), Ok(vertical)) = (horizontal.parse::<f64>(), vertical.parse::<f64>())
+    else {
+        return false;
+    };
+    if width == 0 || height == 0 || horizontal <= 0.0 || vertical <= 0.0 {
+        return false;
+    }
+    let expected = horizontal / vertical;
+    let actual = width as f64 / height as f64;
+    ((actual - expected) / expected).abs() <= 0.015
+}
+
 pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u64) {
     sort_assets_by_order_direction(assets, order_by, random_seed, true);
 }
@@ -1104,6 +1133,16 @@ mod tests {
         assert!(!date_query_match(now, "before:2000-01-01"));
         assert!(date_query_match(now, "2000-01-01..2999-01-01"));
         assert!(!date_query_match(now, "2000-01-01..2000-01-02"));
+        assert!(!date_query_match(now, "!7d"));
+    }
+
+    #[test]
+    fn aspect_ratio_queries_match_eagle_shape_ratios() {
+        assert!(aspect_ratio_query_match(1600, 1200, "4:3"));
+        assert!(aspect_ratio_query_match(1200, 1600, "3:4"));
+        assert!(aspect_ratio_query_match(1920, 1080, "16:9"));
+        assert!(aspect_ratio_query_match(1080, 1920, "9:16"));
+        assert!(!aspect_ratio_query_match(1920, 1080, "4:3"));
     }
 
     #[test]
