@@ -755,6 +755,7 @@ struct Aerie {
     video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    pdf_preview_state: RefCell<(Option<String>, usize, Option<usize>)>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
@@ -1285,6 +1286,7 @@ impl Aerie {
             video_progress_bounds: Rc::new(RefCell::new(None)),
             preview_video_progress_bounds: Rc::new(RefCell::new(None)),
             preview_audio_progress_bounds: Rc::new(RefCell::new(None)),
+            pdf_preview_state: RefCell::new((None, 1, None)),
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
@@ -10166,6 +10168,97 @@ impl Aerie {
         )
     }
 
+    fn pdf_preview_page(&self, asset: &Asset) -> (usize, usize) {
+        let mut state = self.pdf_preview_state.borrow_mut();
+        if state.0.as_deref() != Some(asset.id.as_str()) {
+            *state = (Some(asset.id.clone()), 1, None);
+        }
+        if state.2.is_none() {
+            let pages = Command::new("pdfinfo")
+                .arg(&asset.managed_path)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .and_then(|text| {
+                    text.lines().find_map(|line| {
+                        line.strip_prefix("Pages:")?
+                            .split_whitespace()
+                            .next()?
+                            .parse::<usize>()
+                            .ok()
+                    })
+                })
+                .unwrap_or(1)
+                .clamp(1, 500);
+            state.2 = Some(pages);
+        }
+        let pages = state.2.unwrap_or(1);
+        state.1 = state.1.clamp(1, pages);
+        (state.1, pages)
+    }
+
+    fn pdf_page_image(&self, asset: &Asset, page: usize) -> Option<PathBuf> {
+        let directory = asset
+            .thumbnail_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|path| path.join("pdf-pages").join(&asset.id))?;
+        std::fs::create_dir_all(&directory).ok()?;
+        let target = directory.join(format!("page-{page:04}.png"));
+        if target.exists() {
+            return Some(target);
+        }
+        let temporary = directory.join(format!("render-{page:04}"));
+        let _ = std::fs::remove_dir_all(&temporary);
+        std::fs::create_dir_all(&temporary).ok()?;
+        let prefix = temporary.join("page");
+        let status = Command::new("pdftoppm")
+            .arg("-f")
+            .arg(page.to_string())
+            .arg("-l")
+            .arg(page.to_string())
+            .arg("-scale-to")
+            .arg("1600")
+            .arg("-png")
+            .arg(&asset.managed_path)
+            .arg(&prefix)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        if !status.success() {
+            let _ = std::fs::remove_dir_all(&temporary);
+            return None;
+        }
+        let mut rendered = std::fs::read_dir(&temporary)
+            .ok()?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
+            .collect::<Vec<_>>();
+        rendered.sort();
+        let source = rendered.first()?;
+        std::fs::rename(source, &target).ok()?;
+        let _ = std::fs::remove_dir_all(&temporary);
+        Some(target)
+    }
+
+    fn adjust_pdf_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if asset.extension != "pdf" {
+            return;
+        }
+        let (page, pages) = self.pdf_preview_page(&asset);
+        let next = (page as isize + delta).clamp(1, pages as isize) as usize;
+        self.pdf_preview_state.borrow_mut().1 = next;
+        cx.notify();
+    }
+
     fn text_preview_content(&self, asset: &Asset) -> Option<Rc<String>> {
         if !matches!(
             asset.extension.as_str(),
@@ -10766,6 +10859,82 @@ impl Aerie {
                                         .label("Vol+")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.adjust_audio_volume(0.1, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        } else if asset.extension == "pdf" {
+            let (page, page_count) = self.pdf_preview_page(&asset);
+            let image_path = self
+                .pdf_page_image(&asset, page)
+                .or_else(|| asset.thumbnail_path.clone());
+            let mut surface = div()
+                .relative()
+                .max_w(px(760.0))
+                .max_h(px(520.0))
+                .rounded_xl()
+                .overflow_hidden()
+                .bg(rgb(0x17181c))
+                .shadow_lg();
+            if let Some(path) = image_path {
+                surface = surface.child(img(path).object_fit(ObjectFit::Contain));
+            } else {
+                surface = surface.child(
+                    div()
+                        .w(px(640.0))
+                        .h(px(360.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(0xffffff))
+                        .child("PDF preview unavailable"),
+                );
+            }
+            surface
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .pb_3()
+                        .child(
+                            h_flex()
+                                .id("preview-pdf-transport")
+                                .gap_2()
+                                .px_2()
+                                .py_1()
+                                .items_center()
+                                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                                .rounded_full()
+                                .bg(rgba(0x17181cd8))
+                                .child(
+                                    Button::new("preview-pdf-previous")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Prev")
+                                        .disabled(page <= 1)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.adjust_pdf_page(-1, cx)
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0xffffff))
+                                        .child(format!("{page} / {page_count}")),
+                                )
+                                .child(
+                                    Button::new("preview-pdf-next")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Next")
+                                        .disabled(page >= page_count)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.adjust_pdf_page(1, cx)
                                         })),
                                 ),
                         ),
