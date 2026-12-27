@@ -24,7 +24,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
-- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews and legacy Office text extraction plus OBJ/STL/GLB wireframe thumbnails
+- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, legacy Office text extraction plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface plus a streamable-HTTP MCP endpoint at `/mcp`

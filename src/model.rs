@@ -135,6 +135,7 @@ impl Asset {
                 | "key"
                 | "pages"
                 | "numbers"
+                | "number"
                 | "csv"
                 | "epub"
         )
@@ -164,13 +165,31 @@ impl Asset {
                 | "emmx"
                 | "clip"
                 | "pxd"
+                | "ps"
+                | "skt"
+                | "indd"
+                | "indt"
+                | "idml"
+                | "prd"
         )
     }
 
     pub fn is_model(&self) -> bool {
         matches!(
             self.extension.as_str(),
-            "glb" | "obj" | "fbx" | "3ds" | "3mf" | "dae" | "ifc" | "ply" | "stl"
+            "glb"
+                | "obj"
+                | "fbx"
+                | "3ds"
+                | "3mf"
+                | "dae"
+                | "ifc"
+                | "ply"
+                | "stl"
+                | "c4d"
+                | "blend"
+                | "skp"
+                | "dwg"
         )
     }
 

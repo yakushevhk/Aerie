@@ -2642,7 +2642,33 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "sketch" | "xd") {
+        } else if matches!(
+            extension.as_str(),
+            "sketch"
+                | "xd"
+                | "fig"
+                | "af"
+                | "afpub"
+                | "afdesign"
+                | "afphoto"
+                | "cdr"
+                | "graffle"
+                | "xmind"
+                | "mindnode"
+                | "eddx"
+                | "emmx"
+                | "clip"
+                | "pxd"
+                | "ps"
+                | "skt"
+                | "indd"
+                | "indt"
+                | "idml"
+                | "key"
+                | "pages"
+                | "numbers"
+                | "number"
+        ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -3320,15 +3346,14 @@ fn design_archive_preview_thumbnail(source: &Path, destination: &Path) -> Result
     let file = fs::File::open(source)?;
     let mut archive = zip::ZipArchive::new(file)?;
     let mut best: Option<(usize, String)> = None;
+    let mut best_pdf: Option<(usize, String)> = None;
     for index in 0..archive.len() {
-        let original_name = archive.by_index(index)?.name().to_string();
-        let name = original_name.to_lowercase();
-        if !matches!(
-            name.rsplit('.').next(),
-            Some("jpg" | "jpeg" | "png" | "gif" | "webp")
-        ) {
+        let Ok(entry) = archive.by_index(index) else {
             continue;
-        }
+        };
+        let original_name = entry.name().to_string();
+        let name = original_name.to_lowercase();
+        let extension = name.rsplit('.').next();
         let score = if name.contains("preview") {
             0
         } else if name.contains("thumbnail") {
@@ -3338,21 +3363,39 @@ fn design_archive_preview_thumbnail(source: &Path, destination: &Path) -> Result
         } else {
             3
         };
-        if best
-            .as_ref()
-            .is_none_or(|(best_score, _)| score < *best_score)
+        if matches!(extension, Some("jpg" | "jpeg" | "png" | "gif" | "webp"))
+            && best
+                .as_ref()
+                .is_none_or(|(best_score, _)| score < *best_score)
         {
-            best = Some((score, original_name));
+            best = Some((score, original_name.clone()));
+        }
+        if extension == Some("pdf")
+            && (name.contains("preview") || name.contains("thumbnail"))
+            && best_pdf
+                .as_ref()
+                .is_none_or(|(best_score, _)| score < *best_score)
+        {
+            best_pdf = Some((score, original_name));
         }
     }
-    let Some((_, name)) = best else {
-        bail!("design archive preview image not found");
-    };
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
-    let image = image::load_from_memory(&bytes)?;
-    write_thumbnail_and_palette(&image, destination)?;
-    Ok(())
+    if let Some((_, name)) = best {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
+        let image = image::load_from_memory(&bytes)?;
+        write_thumbnail_and_palette(&image, destination)?;
+        return Ok(());
+    }
+    if let Some((_, name)) = best_pdf {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
+        let temp = std::env::temp_dir().join(format!("aerie-preview-{}.pdf", Uuid::new_v4()));
+        fs::write(&temp, bytes)?;
+        let result = pdf_preview_thumbnail(&temp, destination);
+        let _ = fs::remove_file(temp);
+        return result;
+    }
+    bail!("design archive preview image not found");
 }
 
 fn epub_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -6998,7 +7041,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_sketch_archive_preview() {
+    fn extracts_design_archive_previews() {
         let root = std::env::temp_dir().join(format!("aerie-sketch-test-{}", Uuid::new_v4()));
         let seed_dir = std::env::temp_dir().join(format!("aerie-sketch-seed-{}", Uuid::new_v4()));
         fs::create_dir_all(&seed_dir).unwrap();
@@ -7017,6 +7060,17 @@ mod tests {
             .unwrap();
         std::io::Write::write_all(&mut archive, &png).unwrap();
         archive.finish().unwrap();
+        let xmind_source = seed_dir.join("mindmap.xmind");
+        let xmind_file = fs::File::create(&xmind_source).unwrap();
+        let mut xmind_archive = zip::ZipWriter::new(xmind_file);
+        xmind_archive
+            .start_file(
+                "Thumbnails/thumbnail.png",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        std::io::Write::write_all(&mut xmind_archive, &png).unwrap();
+        xmind_archive.finish().unwrap();
         assert_eq!(
             xml_document_text(
                 r#"<w:document><w:p><w:r><w:t>First paragraph</w:t></w:r></w:p><w:p><w:r><w:t>Second paragraph</w:t></w:r></w:p></w:document>"#,
@@ -7025,14 +7079,15 @@ mod tests {
             "First paragraph\nSecond paragraph"
         );
         let mut library = Library::open(root.clone()).unwrap();
-        let report = library.import_paths(&[source]).unwrap();
+        let report = library.import_paths(&[source, xmind_source]).unwrap();
         assert_eq!(report.failed, 0, "{:?}", report.errors);
-        assert!(
-            report.assets[0]
+        assert_eq!(report.assets.len(), 2);
+        assert!(report.assets.iter().all(|asset| {
+            asset
                 .thumbnail_path
                 .as_ref()
                 .is_some_and(|path| path.exists())
-        );
+        }));
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
