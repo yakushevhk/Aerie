@@ -988,8 +988,29 @@ pub fn palette_color_similarity_match_with_accuracy(
     let Some(target) = parse_hex_rgb(target_hex) else {
         return false;
     };
-    let target_lab = srgb_to_lab(target);
     let accuracy = accuracy.clamp(5.0, 40.0);
+    if target_hex.trim().eq_ignore_ascii_case("gray")
+        || target_hex.trim().eq_ignore_ascii_case("grayscale")
+    {
+        let maximum_spread = accuracy * 1.5;
+        return asset
+            .palette
+            .iter()
+            .enumerate()
+            .filter_map(|(index, color)| parse_hex_rgb(color).map(|rgb| (index, rgb)))
+            .filter(|(index, _)| {
+                asset
+                    .palette_ratios
+                    .get(*index)
+                    .is_none_or(|ratio| *ratio >= 5.0)
+            })
+            .any(|(_, rgb)| {
+                let minimum = rgb.iter().min().copied().unwrap_or_default() as f64;
+                let maximum = rgb.iter().max().copied().unwrap_or_default() as f64;
+                maximum - minimum <= maximum_spread
+            });
+    }
+    let target_lab = srgb_to_lab(target);
     asset
         .palette
         .iter()
@@ -1438,6 +1459,10 @@ mod tests {
         };
         assert!(palette_color_similarity_match(&asset, "#d03030"));
         assert!(!palette_color_similarity_match(&asset, "#3030d0"));
+        assert!(!palette_color_similarity_match(&asset, "gray"));
+        asset.palette = vec!["#888888".into()];
+        assert!(palette_color_similarity_match(&asset, "gray"));
+        asset.palette = vec!["#c83232".into()];
         asset.palette.clear();
         assert!(!palette_color_similarity_match(&asset, "#d03030"));
     }

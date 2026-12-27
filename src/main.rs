@@ -1037,6 +1037,12 @@ impl Aerie {
                     this.selected_color = None;
                     this.save_preferences();
                     cx.notify();
+                } else if value.eq_ignore_ascii_case("gray")
+                    || value.eq_ignore_ascii_case("grayscale")
+                {
+                    this.selected_color = Some("gray".into());
+                    this.save_preferences();
+                    cx.notify();
                 } else if let Some(parsed) = parse_hex(&value) {
                     this.selected_color = Some(format!("#{parsed:06x}"));
                     this.save_preferences();
@@ -7601,6 +7607,31 @@ impl Aerie {
                         ]
                     } else {
                         Vec::new()
+                    })
+                    .child({
+                        let selected = self.selected_color.as_deref() == Some("gray");
+                        div()
+                            .id("palette-grayscale")
+                            .size(px(20.0))
+                            .rounded_full()
+                            .bg(rgb(0x9e9e9e))
+                            .border_2()
+                            .border_color(if selected {
+                                rgb(0x1d4fbe)
+                            } else {
+                                rgb(0xffffff)
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = (this.selected_color.as_deref() != Some("gray"))
+                                    .then(|| "gray".to_string());
+                                this.selected_color = next.clone();
+                                this.color_filter_input.update(cx, |input, cx| {
+                                    input.set_value(next.unwrap_or_default(), window, cx)
+                                });
+                                this.save_preferences();
+                                cx.notify();
+                            }))
                     })
                     .children(self.palette_counts().into_iter().enumerate().map(
                         |(index, (color, _))| {
