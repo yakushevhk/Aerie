@@ -1848,6 +1848,53 @@ impl Aerie {
                 }
                 return shape == value;
             }
+            if let Some(value) = token.strip_prefix("similar:") {
+                let Some(reference) = self.assets.iter().find(|candidate| candidate.id == value)
+                else {
+                    return false;
+                };
+                if reference.id == asset.id {
+                    return false;
+                }
+                let visual_similarity = self.library.as_ref().is_some_and(|library| {
+                    match (
+                        library.visual_embedding_for_asset(reference),
+                        library.visual_embedding_for_asset(asset),
+                    ) {
+                        (Some(left), Some(right)) => {
+                            let magnitude_left =
+                                left.iter().map(|value| value * value).sum::<f32>().sqrt();
+                            let magnitude_right =
+                                right.iter().map(|value| value * value).sum::<f32>().sqrt();
+                            if magnitude_left == 0.0 || magnitude_right == 0.0 {
+                                return false;
+                            }
+                            left.iter()
+                                .zip(right.iter())
+                                .map(|(left, right)| left * right)
+                                .sum::<f32>()
+                                / (magnitude_left * magnitude_right)
+                                >= 0.72
+                        }
+                        _ => false,
+                    }
+                });
+                if visual_similarity {
+                    return true;
+                }
+                return self.library.as_ref().is_some_and(|library| {
+                    match (
+                        library.perceptual_hash_for_asset(reference),
+                        library.perceptual_hash_for_asset(asset),
+                    ) {
+                        (Some(left), Some(right)) => aerie::library::perceptual_hamming_distance(
+                            &left, &right,
+                        )
+                        .is_some_and(|distance| 1.0 - distance as f64 / left.len() as f64 >= 0.68),
+                        _ => false,
+                    }
+                });
+            }
             if let Some(value) = token.strip_prefix("url:") {
                 return asset.url.to_lowercase().contains(value);
             }
@@ -3171,6 +3218,20 @@ impl Aerie {
     fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());
+    }
+
+    fn find_similar_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        self.query = format!("similar:{}", asset.id);
+        self.selection = SidebarSelection::All;
+        self.search_input.update(cx, |input, cx| {
+            input.set_value(self.query.clone(), window, cx)
+        });
+        self.save_preferences();
+        self.status = format!("Finding visually similar assets · {}", asset.name);
+        cx.notify();
     }
 
     fn copy_selected_files(&mut self, cx: &mut Context<Self>) {
@@ -7353,6 +7414,15 @@ impl Aerie {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.copy_selected_image(cx)),
                                     ),
+                            )
+                            .child(
+                                Button::new("find-similar")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Similar")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.find_similar_selected(window, cx)
+                                    })),
                             ),
                     )
                     .child(
