@@ -206,6 +206,8 @@ pub fn tr(english: &'static str) -> &'static str {
         "· Clear folders" => "· Очистить папки",
         "· Clear tags" => "· Очистить теги",
         "· Convert image to WebP" => "· Конвертировать изображение в WebP",
+        "· Combine images vertically" => "· Объединить вертикально",
+        "· Combine images horizontally" => "· Объединить горизонтально",
         "· Copy Eagle link" => "· Копировать ссылку Eagle",
         "· Copy base64 data" => "· Копировать base64-данные",
         "· Copy current frame" => "· Копировать текущий кадр",

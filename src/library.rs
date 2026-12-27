@@ -3535,6 +3535,10 @@ impl Library {
         Ok(())
     }
 
+    pub fn import_single_file(&mut self, source: &Path) -> Result<Asset> {
+        self.import_file(source)
+    }
+
     pub fn import_paths(&mut self, paths: &[PathBuf]) -> Result<ImportReport> {
         self.import_paths_with_control(paths, None)
     }
@@ -8445,6 +8449,111 @@ pub(crate) fn palette_details_from_image(image: &image::DynamicImage) -> (Vec<St
         .unzip()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CombineOrientation {
+    Vertical,
+    Horizontal,
+}
+
+pub fn combine_raster_image_files(
+    inputs: &[PathBuf],
+    output: &Path,
+    orientation: CombineOrientation,
+) -> Result<(u32, u32)> {
+    if inputs.len() < 2 {
+        bail!("at least two images are required to combine");
+    }
+    const MAX_DIMENSION: u32 = 32_768;
+    const MAX_INPUT_PIXELS: u64 = 100_000_000;
+    const MAX_OUTPUT_PIXELS: u64 = 100_000_000;
+    let mut dimensions = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let dimension = image::image_dimensions(input)
+            .with_context(|| format!("could not read image dimensions {}", input.display()))?;
+        let pixels = u64::from(dimension.0) * u64::from(dimension.1);
+        if dimension.0 > MAX_DIMENSION || dimension.1 > MAX_DIMENSION {
+            bail!(
+                "image {} exceeds the supported dimension limit",
+                input.display()
+            );
+        }
+        if pixels > MAX_INPUT_PIXELS {
+            bail!(
+                "image {} exceeds the supported pixel limit",
+                input.display()
+            );
+        }
+        dimensions.push(dimension);
+    }
+    let sum_dimension = |index: usize| {
+        dimensions.iter().try_fold(0_u64, |total, dimension| {
+            total.checked_add(u64::from(if index == 0 {
+                dimension.0
+            } else {
+                dimension.1
+            }))
+        })
+    };
+    let max_dimension = |index: usize| {
+        dimensions
+            .iter()
+            .map(|dimension| u64::from(if index == 0 { dimension.0 } else { dimension.1 }))
+            .max()
+            .unwrap_or(0)
+    };
+    let (width, height) = match orientation {
+        CombineOrientation::Vertical => (Some(max_dimension(0)), sum_dimension(1)),
+        CombineOrientation::Horizontal => (sum_dimension(0), Some(max_dimension(1))),
+    };
+    let width = width.ok_or_else(|| anyhow::anyhow!("combined image width overflowed"))?;
+    let height = height.ok_or_else(|| anyhow::anyhow!("combined image height overflowed"))?;
+    if width > u64::from(MAX_DIMENSION) || height > u64::from(MAX_DIMENSION) {
+        bail!("combined image exceeds the supported dimension limit");
+    }
+    if width.checked_mul(height).unwrap_or(u64::MAX) > MAX_OUTPUT_PIXELS {
+        bail!("combined image exceeds the supported pixel limit");
+    }
+    let width = u32::try_from(width).context("combined image width is too large")?;
+    let height = u32::try_from(height).context("combined image height is too large")?;
+    let mut canvas = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 0]));
+    let mut cursor = 0_i64;
+    for (input, expected) in inputs.iter().zip(&dimensions) {
+        let decoded = image::open(input)
+            .with_context(|| format!("could not decode image {}", input.display()))?
+            .to_rgba8();
+        if (decoded.width(), decoded.height()) != *expected {
+            bail!(
+                "image {} changed dimensions while decoding",
+                input.display()
+            );
+        }
+        let (x, y) = match orientation {
+            CombineOrientation::Vertical => {
+                (i64::from(width.saturating_sub(decoded.width())) / 2, cursor)
+            }
+            CombineOrientation::Horizontal => (
+                cursor,
+                i64::from(height.saturating_sub(decoded.height())) / 2,
+            ),
+        };
+        image::imageops::overlay(&mut canvas, &decoded, x, y);
+        cursor += match orientation {
+            CombineOrientation::Vertical => i64::from(decoded.height()),
+            CombineOrientation::Horizontal => i64::from(decoded.width()),
+        };
+    }
+    if let Some(parent) = output.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = output.with_extension("combining.tmp");
+    canvas
+        .save_with_format(&temporary, image::ImageFormat::Png)
+        .with_context(|| format!("could not write combined image {}", output.display()))?;
+    fs::rename(&temporary, output)
+        .with_context(|| format!("could not finalize combined image {}", output.display()))?;
+    Ok((width, height))
+}
+
 fn is_raster_extension(extension: &str) -> bool {
     matches!(
         extension,
@@ -9390,6 +9499,40 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".aerie-tmp-"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn combines_raster_images_vertically_and_horizontally() {
+        let root = std::env::temp_dir().join(format!("aerie-combine-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let red = root.join("red.png");
+        let blue = root.join("blue.png");
+        image::RgbaImage::from_pixel(10, 20, image::Rgba([255, 0, 0, 255]))
+            .save(&red)
+            .unwrap();
+        image::RgbaImage::from_pixel(30, 10, image::Rgba([0, 0, 255, 255]))
+            .save(&blue)
+            .unwrap();
+        let vertical = root.join("vertical.png");
+        let (width, height) = combine_raster_image_files(
+            &[red.clone(), blue.clone()],
+            &vertical,
+            CombineOrientation::Vertical,
+        )
+        .unwrap();
+        assert_eq!((width, height), (30, 30));
+        let decoded = image::open(&vertical).unwrap().to_rgba8();
+        assert_eq!(decoded.get_pixel(10, 0).0, [255, 0, 0, 255]);
+        assert_eq!(decoded.get_pixel(15, 20).0, [0, 0, 255, 255]);
+        let horizontal = root.join("horizontal.png");
+        let (width, height) =
+            combine_raster_image_files(&[red, blue], &horizontal, CombineOrientation::Horizontal)
+                .unwrap();
+        assert_eq!((width, height), (40, 20));
+        let decoded = image::open(&horizontal).unwrap().to_rgba8();
+        assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(decoded.get_pixel(10, 5).0, [0, 0, 255, 255]);
         let _ = fs::remove_dir_all(root);
     }
 

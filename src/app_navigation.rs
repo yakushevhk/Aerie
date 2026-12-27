@@ -225,6 +225,11 @@ impl Aerie {
             }
             self.selected_asset = Some(id);
         } else if additive {
+            if self.selected_assets.is_empty() {
+                if let Some(anchor) = self.selected_asset.clone() {
+                    self.selected_assets.insert(anchor);
+                }
+            }
             if !self.selected_assets.remove(&id) {
                 self.selected_assets.insert(id.clone());
             }

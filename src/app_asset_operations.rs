@@ -699,6 +699,101 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn combine_selected_images(
+        &mut self,
+        orientation: aerie::library::CombineOrientation,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.selected_ids();
+        let sources = ids
+            .iter()
+            .filter_map(|id| self.assets.iter().find(|asset| asset.id == *id))
+            .filter(|asset| asset.is_image() && asset.width.is_some() && asset.height.is_some())
+            .cloned()
+            .collect::<Vec<_>>();
+        if sources.len() < 2 {
+            self.status = "Select at least two decoded images to combine".into();
+            cx.notify();
+            return;
+        }
+        let inputs = sources
+            .iter()
+            .map(|asset| asset.managed_path.clone())
+            .collect::<Vec<_>>();
+        let output = std::env::temp_dir().join(format!(
+            "aerie-combined-{}.png",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let result = aerie::library::combine_raster_image_files(&inputs, &output, orientation)
+            .and_then(|(width, height)| {
+                let library = self
+                    .library
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("library is unavailable"))?;
+                let mut combined = library.import_single_file(&output)?;
+                let mut attributions = sources
+                    .iter()
+                    .filter_map(|asset| asset.attribution.clone())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                attributions.sort();
+                let mut licenses = sources
+                    .iter()
+                    .filter_map(|asset| asset.license.clone())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                licenses.sort();
+                combined.attribution = (!attributions.is_empty()).then(|| attributions.join("; "));
+                combined.license = (!licenses.is_empty()).then(|| licenses.join("; "));
+                combined.notes = format!(
+                    "Combined {} images ({}×{}).\nSources:\n{}",
+                    sources.len(),
+                    width,
+                    height,
+                    sources
+                        .iter()
+                        .map(|asset| {
+                            let origin = asset
+                                .original_path
+                                .clone()
+                                .filter(|origin| !origin.is_empty())
+                                .or_else(|| (!asset.url.is_empty()).then(|| asset.url.clone()))
+                                .unwrap_or_else(|| asset.managed_path.display().to_string());
+                            format!("- {} · {}", asset.name, origin)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+                combined.tags = sources
+                    .iter()
+                    .flat_map(|asset| asset.tags.clone())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                if let SidebarSelection::Folder(folder) = &self.selection {
+                    combined.folders.push(folder.clone());
+                }
+                library.update_asset(&combined)?;
+                Ok(combined)
+            });
+        let _ = std::fs::remove_file(&output);
+        match result {
+            Ok(combined) => {
+                self.selected_assets.clear();
+                self.selected_assets.insert(combined.id.clone());
+                self.selected_asset = Some(combined.id.clone());
+                self.status = format!("Combined {} images · {}", sources.len(), combined.name);
+                self.reload_assets(cx);
+            }
+            Err(error) => {
+                self.status = format!("Combine images failed: {error:#}");
+                cx.notify();
+            }
+        }
+    }
+
     pub(crate) fn copy_selected_files(&mut self, cx: &mut Context<Self>) {
         let paths = self
             .selected_ids()

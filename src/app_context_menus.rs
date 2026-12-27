@@ -475,6 +475,28 @@ impl Aerie {
                     Rc::new(|this, _, cx| this.convert_selected_images(cx)),
                     cx,
                 ),
+                item(
+                    "context-combine-vertical",
+                    "· Combine images vertically",
+                    Rc::new(|this, _, cx| {
+                        this.combine_selected_images(
+                            aerie::library::CombineOrientation::Vertical,
+                            cx,
+                        )
+                    }),
+                    cx,
+                ),
+                item(
+                    "context-combine-horizontal",
+                    "· Combine images horizontally",
+                    Rc::new(|this, _, cx| {
+                        this.combine_selected_images(
+                            aerie::library::CombineOrientation::Horizontal,
+                            cx,
+                        )
+                    }),
+                    cx,
+                ),
             ]
         });
         let open_asset = asset.clone();
