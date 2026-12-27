@@ -197,6 +197,7 @@ actions!(
         ToggleSubfolderItems,
         ToggleCardAnnotations,
         TogglePreviewNavigator,
+        AddToLastFolder,
         UndoImageEdit,
         RedoImageEdit
     ]
@@ -770,6 +771,11 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-8",
     },
     ShortcutSpec {
+        action: "AddToLastFolder",
+        label: "Add to last folder",
+        default: "shift-d",
+    },
+    ShortcutSpec {
         action: "UndoImageEdit",
         label: "Undo operation",
         default: "ctrl-z",
@@ -796,6 +802,7 @@ struct Preferences {
     include_subfolders: Option<bool>,
     show_card_annotations: Option<bool>,
     show_preview_navigator: Option<bool>,
+    last_folder: Option<String>,
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
@@ -1289,6 +1296,7 @@ struct Aerie {
     include_subfolders: bool,
     show_card_annotations: bool,
     show_preview_navigator: bool,
+    last_folder: Option<String>,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -2089,6 +2097,7 @@ impl Aerie {
             include_subfolders: preferences.include_subfolders.unwrap_or(true),
             show_card_annotations: preferences.show_card_annotations.unwrap_or(true),
             show_preview_navigator: preferences.show_preview_navigator.unwrap_or(true),
+            last_folder: preferences.last_folder.clone(),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -3808,6 +3817,7 @@ impl Aerie {
                 include_subfolders: Some(self.include_subfolders),
                 show_card_annotations: Some(self.show_card_annotations),
                 show_preview_navigator: Some(self.show_preview_navigator),
+                last_folder: self.last_folder.clone(),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
@@ -4518,6 +4528,20 @@ impl Aerie {
         cx.notify();
     }
 
+    fn on_add_to_last_folder(
+        &mut self,
+        _: &AddToLastFolder,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self.last_folder.clone() else {
+            self.status = "No recently used folder".into();
+            cx.notify();
+            return;
+        };
+        self.add_folder_value(folder, cx);
+    }
+
     fn on_duplicate_asset(&mut self, _: &DuplicateAsset, _: &mut Window, cx: &mut Context<Self>) {
         self.duplicate_selected(cx);
     }
@@ -5140,6 +5164,8 @@ impl Aerie {
     ) {
         let count = ids.len();
         let target = folder.clone();
+        self.last_folder = Some(folder.clone());
+        self.save_preferences();
         self.mutate_assets(ids, cx, |asset| {
             if !asset.folders.iter().any(|existing| existing == &target) {
                 asset.folders.push(target.clone());
@@ -5339,6 +5365,8 @@ impl Aerie {
         if folder.is_empty() {
             return;
         }
+        self.last_folder = Some(folder.clone());
+        self.save_preferences();
         self.mutate_selected(cx, |asset| {
             if !asset
                 .folders
@@ -5360,6 +5388,8 @@ impl Aerie {
         if folder.is_empty() {
             return;
         }
+        self.last_folder = Some(folder.clone());
+        self.save_preferences();
         self.mutate_selected(cx, |asset| {
             asset.folders = vec![folder.clone()];
         });
@@ -5371,6 +5401,8 @@ impl Aerie {
     }
 
     fn add_folder_value(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.last_folder = Some(folder.clone());
+        self.save_preferences();
         self.mutate_selected(cx, |asset| {
             if !asset
                 .folders
@@ -5412,6 +5444,8 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.last_folder = folders.last().cloned();
+        self.save_preferences();
         self.mutate_selected(cx, |asset| {
             for folder in &folders {
                 if !asset.folders.iter().any(|existing| existing == folder) {
@@ -6060,6 +6094,7 @@ impl Aerie {
                                         preferences.show_card_annotations.unwrap_or(true);
                                     app.show_preview_navigator =
                                         preferences.show_preview_navigator.unwrap_or(true);
+                                    app.last_folder = preferences.last_folder.clone();
                                     app.selected_color = preferences.selected_color.clone();
                                     app.color_accuracy =
                                         preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -14041,6 +14076,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_subfolder_items))
             .on_action(cx.listener(Self::on_toggle_card_annotations))
             .on_action(cx.listener(Self::on_toggle_preview_navigator))
+            .on_action(cx.listener(Self::on_add_to_last_folder))
             .on_action(cx.listener(Self::on_undo_image_edit))
             .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -14525,6 +14561,13 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "TogglePreviewNavigator",
                 "ctrl-alt-8",
                 TogglePreviewNavigator,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "AddToLastFolder",
+                "shift-d",
+                AddToLastFolder,
             ),
             binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
             binding(
