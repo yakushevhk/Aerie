@@ -12,13 +12,16 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::Read as _;
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use tiny_http::{Method, Response, Server, StatusCode};
+use std::time::{Duration, Instant};
+use tiny_http::{HTTPVersion, Header, Method, Response, StatusCode};
 
 static API_SECURITY_STATE: OnceLock<Arc<RwLock<ApiSecurityConfig>>> = OnceLock::new();
 
@@ -51,10 +54,10 @@ pub fn start(root: Arc<RwLock<PathBuf>>) -> Option<u16> {
     let _ = API_SECURITY_STATE.set(security.clone());
     let rate_limits = Arc::new(Mutex::new(ApiRateLimiter::default()));
     for port in [41595_u16, 41695, 41795] {
-        if let Ok(server) = Server::http(("127.0.0.1", port)) {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
             let security = security.clone();
             let rate_limits = rate_limits.clone();
-            thread::spawn(move || serve(server, root, port, security, rate_limits));
+            thread::spawn(move || serve(listener, root, port, security, rate_limits));
             return Some(port);
         }
     }
@@ -69,23 +72,292 @@ impl Drop for ActiveRequestGuard {
     }
 }
 
+const MAX_ACTIVE_REQUESTS: usize = 24;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADER_COUNT: usize = 128;
+const MAX_TARGET_BYTES: usize = 4096;
+const MAX_HTTP_BODY_BYTES: usize = 32 * 1024 * 1024 + 1024 * 1024;
+const REQUEST_IO_DEADLINE: Duration = Duration::from_secs(10);
+const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct ParsedHttpRequest {
+    method: Method,
+    url: String,
+    version: HTTPVersion,
+    headers: Vec<Header>,
+    body: Vec<u8>,
+}
+
+#[derive(Debug)]
+struct HttpRequestFailure {
+    status: u16,
+    message: &'static str,
+}
+
+impl HttpRequestFailure {
+    fn new(status: u16, message: &'static str) -> Self {
+        Self { status, message }
+    }
+}
+
+enum HttpReadOutcome {
+    Request(ParsedHttpRequest),
+    Closed,
+}
+
+fn timeout_failure() -> HttpRequestFailure {
+    HttpRequestFailure::new(408, "request timed out")
+}
+
+fn io_error(error: std::io::Error) -> HttpRequestFailure {
+    if matches!(
+        error.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+    ) {
+        timeout_failure()
+    } else {
+        HttpRequestFailure::new(400, "request could not be read")
+    }
+}
+
+fn check_deadline(started: Instant) -> Result<(), HttpRequestFailure> {
+    if started.elapsed() > REQUEST_IO_DEADLINE {
+        Err(timeout_failure())
+    } else {
+        Ok(())
+    }
+}
+
+fn read_header_block<R: Read>(
+    reader: &mut R,
+    started: Instant,
+) -> Result<Vec<u8>, HttpRequestFailure> {
+    let mut bytes = Vec::with_capacity(1024);
+    let mut byte = [0_u8; 1];
+    loop {
+        check_deadline(started)?;
+        if bytes.len() >= MAX_HEADER_BYTES {
+            return Err(HttpRequestFailure::new(
+                431,
+                "request headers are too large",
+            ));
+        }
+        let count = reader.read(&mut byte).map_err(io_error)?;
+        if count == 0 {
+            if bytes.is_empty() {
+                return Ok(bytes);
+            }
+            return Err(HttpRequestFailure::new(400, "incomplete request headers"));
+        }
+        bytes.push(byte[0]);
+        if bytes.ends_with(b"\r\n\r\n") {
+            return Ok(bytes);
+        }
+    }
+}
+
+fn read_exact_body<R: Read>(
+    reader: &mut R,
+    length: usize,
+    started: Instant,
+) -> Result<Vec<u8>, HttpRequestFailure> {
+    if length > MAX_HTTP_BODY_BYTES {
+        return Err(HttpRequestFailure::new(413, "request body is too large"));
+    }
+    let mut body = Vec::with_capacity(length.min(1024 * 1024));
+    let mut chunk = [0_u8; 16 * 1024];
+    while body.len() < length {
+        check_deadline(started)?;
+        let wanted = (length - body.len()).min(chunk.len());
+        let count = reader.read(&mut chunk[..wanted]).map_err(io_error)?;
+        if count == 0 {
+            return Err(HttpRequestFailure::new(400, "incomplete request body"));
+        }
+        body.extend_from_slice(&chunk[..count]);
+    }
+    Ok(body)
+}
+
+fn parse_http_request_head(
+    head: &[u8],
+) -> Result<(Method, String, HTTPVersion, Vec<Header>), HttpRequestFailure> {
+    let text = std::str::from_utf8(head)
+        .map_err(|_| HttpRequestFailure::new(400, "request head must be valid ASCII/UTF-8"))?;
+    let text = text
+        .strip_suffix("\r\n\r\n")
+        .ok_or(HttpRequestFailure::new(400, "malformed request terminator"))?;
+    let mut lines = text.split("\r\n");
+    let request_line = lines
+        .next()
+        .ok_or(HttpRequestFailure::new(400, "missing request line"))?;
+    let mut parts = request_line.split(' ');
+    let method_text = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    let version_text = parts.next().unwrap_or_default();
+    if parts.next().is_some()
+        || target.is_empty()
+        || target.len() > MAX_TARGET_BYTES
+        || !target.starts_with('/')
+    {
+        return Err(HttpRequestFailure::new(400, "malformed request line"));
+    }
+    let method = Method::from_str(method_text)
+        .map_err(|_| HttpRequestFailure::new(400, "unsupported or malformed method"))?;
+    let version = match version_text {
+        "HTTP/1.1" => HTTPVersion(1, 1),
+        "HTTP/1.0" => HTTPVersion(1, 0),
+        _ => return Err(HttpRequestFailure::new(505, "unsupported HTTP version")),
+    };
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        if headers.len() >= MAX_HEADER_COUNT {
+            return Err(HttpRequestFailure::new(431, "too many request headers"));
+        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or(HttpRequestFailure::new(400, "malformed request header"))?;
+        if name.is_empty() || name.bytes().any(|byte| byte <= 32 || byte >= 127) {
+            return Err(HttpRequestFailure::new(
+                400,
+                "malformed request header name",
+            ));
+        }
+        let header = Header::from_bytes(name.as_bytes(), value.trim().as_bytes())
+            .map_err(|_| HttpRequestFailure::new(400, "malformed request header value"))?;
+        headers.push(header);
+    }
+    for unique in [
+        "Host",
+        "Content-Length",
+        "Transfer-Encoding",
+        "Authorization",
+        "X-Aerie-Token",
+    ] {
+        if headers
+            .iter()
+            .filter(|header| header.field.equiv(unique))
+            .count()
+            > 1
+        {
+            return Err(HttpRequestFailure::new(
+                400,
+                "duplicate sensitive request header",
+            ));
+        }
+    }
+    Ok((method, target.to_string(), version, headers))
+}
+
+fn read_http_request(
+    stream: &mut std::net::TcpStream,
+) -> Result<HttpReadOutcome, HttpRequestFailure> {
+    let started = Instant::now();
+    let mut reader = stream
+        .try_clone()
+        .map_err(|_| HttpRequestFailure::new(400, "request connection could not be cloned"))?;
+    let head = read_header_block(&mut reader, started)?;
+    if head.is_empty() {
+        return Ok(HttpReadOutcome::Closed);
+    }
+    let (method, url, version, headers) = parse_http_request_head(&head)?;
+    fn header_value(headers: &[Header], name: &'static str) -> Option<String> {
+        headers
+            .iter()
+            .find(|header| header.field.equiv(name))
+            .map(|header| header.value.as_str().to_string())
+    }
+    if let Some(encoding) = header_value(&headers, "Content-Encoding") {
+        if !encoding.eq_ignore_ascii_case("identity") {
+            return Err(HttpRequestFailure::new(
+                415,
+                "compressed request bodies are not supported",
+            ));
+        }
+    }
+    if headers
+        .iter()
+        .any(|header| header.field.equiv("Transfer-Encoding"))
+    {
+        return Err(HttpRequestFailure::new(
+            501,
+            "chunked request bodies are not supported by the local API",
+        ));
+    }
+    if let Some(expect) = header_value(&headers, "Expect") {
+        if !expect.eq_ignore_ascii_case("100-continue") {
+            return Err(HttpRequestFailure::new(
+                417,
+                "unsupported request expectation",
+            ));
+        }
+        stream
+            .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+            .map_err(io_error)?;
+    }
+    let content_length = header_value(&headers, "Content-Length")
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| HttpRequestFailure::new(400, "invalid content length"))
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let body = read_exact_body(&mut reader, content_length, started)?;
+    check_deadline(started)?;
+    Ok(HttpReadOutcome::Request(ParsedHttpRequest {
+        method,
+        url,
+        version,
+        headers,
+        body,
+    }))
+}
+
+fn write_response(
+    stream: &mut std::net::TcpStream,
+    response: Response<std::io::Cursor<Vec<u8>>>,
+    version: HTTPVersion,
+    request_headers: &[Header],
+    head_only: bool,
+) {
+    let _ = response.raw_print(&mut *stream, version, request_headers, head_only, None);
+    let _ = stream.flush();
+}
+
+fn write_simple_error(stream: &mut std::net::TcpStream, status: u16, message: &str) {
+    write_response(
+        stream,
+        security_error(status, message),
+        HTTPVersion(1, 1),
+        &[],
+        false,
+    );
+}
+
 fn serve(
-    server: Server,
+    listener: TcpListener,
     root: Arc<RwLock<PathBuf>>,
     port: u16,
     security: Arc<RwLock<ApiSecurityConfig>>,
     rate_limits: Arc<Mutex<ApiRateLimiter>>,
 ) {
     let active_requests = Arc::new(AtomicUsize::new(0));
-    const MAX_ACTIVE_REQUESTS: usize = 24;
-    for mut request in server.incoming_requests() {
+    for stream in listener.incoming() {
+        let mut stream = match stream {
+            Ok(stream) => stream,
+            Err(_) => continue,
+        };
         let active = active_requests.fetch_add(1, Ordering::SeqCst) + 1;
         if active > MAX_ACTIVE_REQUESTS {
             active_requests.fetch_sub(1, Ordering::SeqCst);
-            let _ = request.respond(security_error(
+            write_simple_error(
+                &mut stream,
                 429,
                 "local API request queue is full; retry after current work finishes",
-            ));
+            );
             continue;
         }
         let root = root.clone();
@@ -94,37 +366,50 @@ fn serve(
         let active_requests = active_requests.clone();
         thread::spawn(move || {
             let _active_guard = ActiveRequestGuard(active_requests);
-            let browser_origin = request
-                .headers()
+            let _ = stream.set_read_timeout(Some(SOCKET_IO_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(SOCKET_IO_TIMEOUT));
+            let _ = stream.set_nodelay(true);
+            let parsed = match read_http_request(&mut stream) {
+                Ok(HttpReadOutcome::Request(request)) => request,
+                Ok(HttpReadOutcome::Closed) => return,
+                Err(error) => {
+                    write_simple_error(&mut stream, error.status, error.message);
+                    return;
+                }
+            };
+            let browser_origin = parsed
+                .headers
                 .iter()
                 .find(|header| header.field.equiv("Origin"))
                 .map(|header| header.value.as_str().to_string())
                 .filter(|origin| allowed_browser_origin(origin, port));
-            let mut response = handle(&mut request, &root, port, &security, &rate_limits);
+            let head_only = parsed.method == Method::Head;
+            let version = HTTPVersion(parsed.version.0, parsed.version.1);
+            let request_headers = parsed.headers.clone();
+            let mut response = handle(parsed, &root, port, &security, &rate_limits);
             if let Some(origin) = browser_origin {
-                if let Ok(header) = tiny_http::Header::from_bytes(
-                    &b"Access-Control-Allow-Origin"[..],
-                    origin.as_bytes(),
-                ) {
+                if let Ok(header) =
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin.as_bytes())
+                {
                     response.add_header(header);
                 }
-                if let Ok(header) = tiny_http::Header::from_bytes(
+                if let Ok(header) = Header::from_bytes(
                     &b"Access-Control-Allow-Headers"[..],
                     &b"authorization,content-type"[..],
                 ) {
                     response.add_header(header);
                 }
-                if let Ok(header) = tiny_http::Header::from_bytes(
+                if let Ok(header) = Header::from_bytes(
                     &b"Access-Control-Allow-Methods"[..],
                     &b"GET,POST,OPTIONS"[..],
                 ) {
                     response.add_header(header);
                 }
-                if let Ok(header) = tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]) {
+                if let Ok(header) = Header::from_bytes(&b"Vary"[..], &b"Origin"[..]) {
                     response.add_header(header);
                 }
             }
-            let _ = request.respond(response);
+            write_response(&mut stream, response, version, &request_headers, head_only);
         });
     }
 }
@@ -383,18 +668,18 @@ fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
 }
 
 fn handle(
-    request: &mut tiny_http::Request,
+    request: ParsedHttpRequest,
     shared_root: &Arc<RwLock<PathBuf>>,
     port: u16,
     security: &Arc<RwLock<ApiSecurityConfig>>,
     rate_limits: &Arc<Mutex<ApiRateLimiter>>,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
-    let method = request.method().clone();
-    let url = request.url().to_string();
+    let method = request.method.clone();
+    let url = request.url;
+    let headers = request.headers;
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = parse_query(&url);
-    let host = request
-        .headers()
+    let host = headers
         .iter()
         .find(|header| header.field.equiv("Host"))
         .map(|header| header.value.as_str().to_string())
@@ -402,8 +687,7 @@ fn handle(
     if !valid_host_header(&host, port) {
         return security_error(403, "unsupported local API host");
     }
-    let origin = request
-        .headers()
+    let origin = headers
         .iter()
         .find(|header| header.field.equiv("Origin"))
         .map(|header| header.value.as_str().to_string());
@@ -427,14 +711,12 @@ fn handle(
     if method == Method::Options {
         return json_response(StatusCode(204), json!({}));
     }
-    let content_type = request
-        .headers()
+    let content_type = headers
         .iter()
         .find(|header| header.field.equiv("Content-Type"))
         .map(|header| header.value.as_str().to_string())
         .unwrap_or_default();
-    let content_length = request
-        .headers()
+    let content_length = headers
         .iter()
         .find(|header| header.field.equiv("Content-Length"))
         .and_then(|header| header.value.as_str().parse::<u64>().ok())
@@ -450,14 +732,7 @@ fn handle(
     if content_length > max_body_bytes {
         return security_error(413, "request body is too large");
     }
-    let mut body_bytes = Vec::new();
-    let read_result = request
-        .as_reader()
-        .take(max_body_bytes + 1)
-        .read_to_end(&mut body_bytes);
-    if read_result.is_err() {
-        return security_error(400, "request body could not be read");
-    }
+    let body_bytes = request.body;
     if body_bytes.len() as u64 > max_body_bytes {
         return security_error(413, "request body is too large");
     }
@@ -587,8 +862,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             || path.starts_with("/plugins/"));
     if !public_static {
         let required = required_scope(&method, &path);
-        let authorization = request
-            .headers()
+        let authorization = headers
             .iter()
             .find(|header| header.field.equiv("Authorization"))
             .map(|header| header.value.as_str().to_string())
@@ -597,8 +871,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             .split_once(char::is_whitespace)
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
             .map(|(_, token)| token.trim().to_string());
-        let direct = request
-            .headers()
+        let direct = headers
             .iter()
             .find(|header| header.field.equiv("X-Aerie-Token"))
             .map(|header| header.value.as_str().to_string());
@@ -3543,6 +3816,35 @@ mod tests {
         assert!(safe_plugin_relative_path(&["index.html".into()]).is_some());
         assert!(safe_plugin_relative_path(&["..".into(), "secret".into()]).is_none());
         assert!(safe_plugin_relative_path(&["nested\\secret".into()]).is_none());
+    }
+
+    #[test]
+    fn strict_http_head_parser_accepts_origin_form_and_rejects_smuggling() {
+        let (method, target, version, headers) = parse_http_request_head(
+            b"POST /api/v2/item/get?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:41595\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n",
+        )
+        .expect("valid request head");
+        assert_eq!(method, Method::Post);
+        assert_eq!(target, "/api/v2/item/get?limit=1");
+        assert_eq!(version, HTTPVersion(1, 1));
+        assert_eq!(headers.len(), 3);
+
+        assert!(
+            parse_http_request_head(
+                b"GET http://127.0.0.1:41595/api/health HTTP/1.1\r\nHost: 127.0.0.1:41595\r\n\r\n",
+            )
+            .is_err()
+        );
+        assert!(
+            parse_http_request_head(
+                b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:41595\r\nHost: localhost:41595\r\n\r\n",
+            )
+            .is_err()
+        );
+        assert!(
+            parse_http_request_head(b"GET /api/health HTTP/2.0\r\nHost: 127.0.0.1:41595\r\n\r\n")
+                .is_err()
+        );
     }
 
     #[test]
