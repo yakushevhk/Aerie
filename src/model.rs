@@ -749,6 +749,57 @@ fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
     }
 }
 
+pub fn date_query_match(date: DateTime<Utc>, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    if let Some(days) = query
+        .strip_prefix("within:")
+        .or_else(|| query.strip_suffix('d'))
+        .and_then(|value| value.parse::<i64>().ok())
+    {
+        return date >= Utc::now() - chrono::Duration::days(days);
+    }
+    let parse_day = |text: &str, end_of_day: bool| {
+        chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .ok()
+            .and_then(|date| {
+                if end_of_day {
+                    date.and_hms_milli_opt(23, 59, 59, 999)
+                } else {
+                    date.and_hms_milli_opt(0, 0, 0, 0)
+                }
+            })
+            .map(|date| DateTime::<Utc>::from_naive_utc_and_offset(date, Utc))
+    };
+    if let Some((start, end)) = query.split_once("..") {
+        let start = parse_day(start, false);
+        let end = parse_day(end, true);
+        return start.is_none_or(|start| date >= start) && end.is_none_or(|end| date <= end);
+    }
+    for (prefix, end_of_day, after) in [
+        ("after:", false, true),
+        ("before:", true, false),
+        (">", false, true),
+        ("<", true, false),
+    ] {
+        if let Some(value) = query.strip_prefix(prefix) {
+            return parse_day(value, end_of_day).is_none_or(|boundary| {
+                if after {
+                    date >= boundary
+                } else {
+                    date <= boundary
+                }
+            });
+        }
+    }
+    if let Some(day) = parse_day(&query, false) {
+        return date.date_naive() == day.date_naive();
+    }
+    true
+}
+
 pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u64) {
     sort_assets_by_order_direction(assets, order_by, random_seed, true);
 }
@@ -960,6 +1011,17 @@ mod tests {
             sort_increase: None,
         };
         assert!(folder.matches(&asset, &duplicates));
+    }
+
+    #[test]
+    fn date_queries_match_common_filter_forms() {
+        let now = Utc::now();
+        assert!(date_query_match(now, "7d"));
+        assert!(date_query_match(now, "within:7"));
+        assert!(date_query_match(now, "after:2000-01-01"));
+        assert!(!date_query_match(now, "before:2000-01-01"));
+        assert!(date_query_match(now, "2000-01-01..2999-01-01"));
+        assert!(!date_query_match(now, "2000-01-01..2000-01-02"));
     }
 
     #[test]

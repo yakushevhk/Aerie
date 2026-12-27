@@ -1,6 +1,6 @@
 use aerie::model::{
     Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
-    TagGroup, sort_assets_by_order_direction, sort_assets_manual_order_direction,
+    TagGroup, date_query_match, sort_assets_by_order_direction, sort_assets_manual_order_direction,
     sort_assets_pinned,
 };
 use aerie::{api, library::Library};
@@ -439,6 +439,8 @@ struct Aerie {
     camera_filter: String,
     width_filter: String,
     height_filter: String,
+    imported_date_filter: String,
+    modified_date_filter: String,
     preview_open: bool,
     preview_drag_mode: Option<PreviewDragMode>,
     preview_drag: Option<PreviewDrag>,
@@ -473,6 +475,8 @@ struct Aerie {
     camera_filter_input: Entity<InputState>,
     width_filter_input: Entity<InputState>,
     height_filter_input: Entity<InputState>,
+    imported_date_filter_input: Entity<InputState>,
+    modified_date_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
@@ -533,6 +537,11 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("Width px · >=1920 or 800-2000"));
         let height_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Height px · >=1080 or 600-2000"));
+        let imported_date_filter_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Imported · 7d or after:2024-01-01"));
+        let modified_date_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Modified · 7d or 2024-01-01..2024-12-31")
+        });
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -590,6 +599,20 @@ impl Aerie {
                 cx.notify();
             }
         });
+        let imported_date_filter_events =
+            cx.subscribe(&imported_date_filter_input, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.imported_date_filter = input.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+            });
+        let modified_date_filter_events =
+            cx.subscribe(&modified_date_filter_input, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.modified_date_filter = input.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+            });
 
         let initial_root = Library::default_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
@@ -665,6 +688,8 @@ impl Aerie {
             camera_filter: String::new(),
             width_filter: String::new(),
             height_filter: String::new(),
+            imported_date_filter: String::new(),
+            modified_date_filter: String::new(),
             preview_open: false,
             preview_drag_mode: None,
             preview_drag: None,
@@ -699,6 +724,8 @@ impl Aerie {
             camera_filter_input,
             width_filter_input,
             height_filter_input,
+            imported_date_filter_input,
+            modified_date_filter_input,
             editing_comment: None,
             unlocked_folders: HashSet::new(),
             password_folder: None,
@@ -714,6 +741,8 @@ impl Aerie {
                 camera_filter_events,
                 width_filter_events,
                 height_filter_events,
+                imported_date_filter_events,
+                modified_date_filter_events,
             ],
         }
     }
@@ -1138,6 +1167,16 @@ impl Aerie {
                 self.height_filter.is_empty()
                     || asset.height.is_some_and(|height| {
                         numeric_query_match(Some(height as f64), &self.height_filter)
+                    })
+            })
+            .filter(|asset| {
+                self.imported_date_filter.is_empty()
+                    || date_query_match(asset.imported_at, &self.imported_date_filter)
+            })
+            .filter(|asset| {
+                self.modified_date_filter.is_empty()
+                    || asset.modified_at.is_some_and(|modified| {
+                        date_query_match(modified, &self.modified_date_filter)
                     })
             })
             .cloned()
@@ -1881,6 +1920,8 @@ impl Aerie {
             &self.camera_filter_input,
             &self.width_filter_input,
             &self.height_filter_input,
+            &self.imported_date_filter_input,
+            &self.modified_date_filter_input,
         ] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -1892,6 +1933,8 @@ impl Aerie {
         self.camera_filter.clear();
         self.width_filter.clear();
         self.height_filter.clear();
+        self.imported_date_filter.clear();
+        self.modified_date_filter.clear();
         self.selected_color = None;
         self.minimum_rating = 0;
         self.kind_filter = KindFilter::All;
@@ -4712,6 +4755,16 @@ impl Aerie {
                                 .child(Input::new(&self.height_filter_input).small()),
                         )
                         .child(
+                            div()
+                                .w(px(230.0))
+                                .child(Input::new(&self.imported_date_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(260.0))
+                                .child(Input::new(&self.modified_date_filter_input).small()),
+                        )
+                        .child(
                             Button::new("clear-advanced-filters")
                                 .ghost()
                                 .xsmall()
@@ -4724,6 +4777,8 @@ impl Aerie {
                                     this.camera_filter.clear();
                                     this.width_filter.clear();
                                     this.height_filter.clear();
+                                    this.imported_date_filter.clear();
+                                    this.modified_date_filter.clear();
                                     for input in [
                                         &this.duration_filter_input,
                                         &this.size_filter_input,
@@ -4731,6 +4786,8 @@ impl Aerie {
                                         &this.camera_filter_input,
                                         &this.width_filter_input,
                                         &this.height_filter_input,
+                                        &this.imported_date_filter_input,
+                                        &this.modified_date_filter_input,
                                     ] {
                                         input.update(cx, |input, cx| {
                                             input.set_value("", window, cx)
