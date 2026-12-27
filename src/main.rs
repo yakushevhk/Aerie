@@ -1,4 +1,6 @@
-use aerie::model::{Asset, KindFilter, SidebarSelection, SmartFolder, SmartRule, SortMode};
+use aerie::model::{
+    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
+};
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,6 +16,7 @@ use std::sync::{Arc, RwLock};
 enum LayoutMode {
     Grid,
     Waterfall,
+    Justified,
     List,
 }
 
@@ -45,6 +48,7 @@ impl LayoutMode {
         match self {
             Self::Grid => "Grid",
             Self::Waterfall => "Waterfall",
+            Self::Justified => "Justified",
             Self::List => "List",
         }
     }
@@ -52,10 +56,188 @@ impl LayoutMode {
     fn next(self) -> Self {
         match self {
             Self::Grid => Self::Waterfall,
-            Self::Waterfall => Self::List,
+            Self::Waterfall => Self::Justified,
+            Self::Justified => Self::List,
             Self::List => Self::Grid,
         }
     }
+}
+
+struct SmartRuleBuilderRow {
+    value_input: Entity<InputState>,
+    field_index: usize,
+    op_index: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SmartRuleFieldSpec {
+    field: &'static str,
+    label: &'static str,
+    operators: &'static [&'static str],
+    placeholder: &'static str,
+}
+
+fn smart_rule_fields() -> &'static [SmartRuleFieldSpec] {
+    const TEXT_OPS: &[&str] = &[
+        "contain",
+        "equal",
+        "unequal",
+        "startWith",
+        "endWith",
+        "regex",
+        "empty",
+        "not-empty",
+    ];
+    const SET_OPS: &[&str] = &[
+        "intersection",
+        "union",
+        "identity",
+        "equal",
+        "empty",
+        "not-empty",
+    ];
+    const NUMERIC_OPS: &[&str] = &["=", "unequal", ">", ">=", "<", "<=", "between"];
+    const DATE_OPS: &[&str] = &["on", "before", "after", "between", "within"];
+    &[
+        SmartRuleFieldSpec {
+            field: "name",
+            label: "Name",
+            operators: TEXT_OPS,
+            placeholder: "text or regular expression",
+        },
+        SmartRuleFieldSpec {
+            field: "url",
+            label: "URL",
+            operators: TEXT_OPS,
+            placeholder: "URL text",
+        },
+        SmartRuleFieldSpec {
+            field: "annotation",
+            label: "Annotation",
+            operators: TEXT_OPS,
+            placeholder: "annotation text",
+        },
+        SmartRuleFieldSpec {
+            field: "tags",
+            label: "Tags",
+            operators: SET_OPS,
+            placeholder: "tag, other tag",
+        },
+        SmartRuleFieldSpec {
+            field: "folders",
+            label: "Folders",
+            operators: SET_OPS,
+            placeholder: "folder, other folder",
+        },
+        SmartRuleFieldSpec {
+            field: "type",
+            label: "Type",
+            operators: &["equal", "unequal"],
+            placeholder: "png, video, audio, font…",
+        },
+        SmartRuleFieldSpec {
+            field: "rating",
+            label: "Rating",
+            operators: NUMERIC_OPS,
+            placeholder: "0–5 or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "width",
+            label: "Width",
+            operators: NUMERIC_OPS,
+            placeholder: "pixels or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "height",
+            label: "Height",
+            operators: NUMERIC_OPS,
+            placeholder: "pixels or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "fileSize",
+            label: "File size",
+            operators: NUMERIC_OPS,
+            placeholder: "bytes or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "duration",
+            label: "Duration",
+            operators: NUMERIC_OPS,
+            placeholder: "seconds or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "shape",
+            label: "Shape",
+            operators: &["equal", "unequal"],
+            placeholder: "landscape, portrait, square…",
+        },
+        SmartRuleFieldSpec {
+            field: "color",
+            label: "Color",
+            operators: &["similar", "accuracy", "grayscale"],
+            placeholder: "#0087ef",
+        },
+        SmartRuleFieldSpec {
+            field: "createTime",
+            label: "Import date",
+            operators: DATE_OPS,
+            placeholder: "YYYY-MM-DD or days",
+        },
+        SmartRuleFieldSpec {
+            field: "mtime",
+            label: "Modified date",
+            operators: DATE_OPS,
+            placeholder: "YYYY-MM-DD or days",
+        },
+        SmartRuleFieldSpec {
+            field: "timestamp",
+            label: "Captured date",
+            operators: DATE_OPS,
+            placeholder: "YYYY-MM-DD or days",
+        },
+        SmartRuleFieldSpec {
+            field: "camera",
+            label: "Camera",
+            operators: TEXT_OPS,
+            placeholder: "camera model",
+        },
+        SmartRuleFieldSpec {
+            field: "iso",
+            label: "ISO",
+            operators: NUMERIC_OPS,
+            placeholder: "ISO or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "aperture",
+            label: "Aperture",
+            operators: NUMERIC_OPS,
+            placeholder: "f-number or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "focalLength",
+            label: "Focal length",
+            operators: NUMERIC_OPS,
+            placeholder: "mm or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "shutter",
+            label: "Shutter",
+            operators: NUMERIC_OPS,
+            placeholder: "denominator or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "bpm",
+            label: "BPM",
+            operators: NUMERIC_OPS,
+            placeholder: "BPM or min, max",
+        },
+        SmartRuleFieldSpec {
+            field: "fontActivated",
+            label: "Font activation",
+            operators: &["activate", "deactivate"],
+            placeholder: "no value needed",
+        },
+    ]
 }
 
 struct Aerie {
@@ -86,11 +268,13 @@ struct Aerie {
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
     smart_name_input: Entity<InputState>,
-    smart_rule_inputs: Vec<Entity<InputState>>,
+    smart_rule_rows: Vec<SmartRuleBuilderRow>,
     url_input: Entity<InputState>,
     rename_input: Entity<InputState>,
     new_folder_input: Entity<InputState>,
     new_tag_input: Entity<InputState>,
+    comment_input: Entity<InputState>,
+    editing_comment: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,21 +290,28 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("Annotation or note"));
         let smart_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Smart folder name"));
-        let smart_rule_inputs = (0..3)
-            .map(|_| {
-                cx.new(|cx| {
-                    InputState::new(window, cx).placeholder("field op value · e.g. rating >= 5")
-                })
+        let smart_rule_rows = [0_usize, 3, 6]
+            .into_iter()
+            .map(|index| {
+                let value_input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(smart_rule_fields()[index].placeholder)
+                });
+                SmartRuleBuilderRow {
+                    value_input,
+                    field_index: index,
+                    op_index: 0,
+                }
             })
             .collect::<Vec<_>>();
         let url_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
         let rename_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
-        let new_folder_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Folder, parent/child, old -> new"));
+        let new_folder_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Folder or old -> new"));
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
+        let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -203,11 +394,13 @@ impl Aerie {
             folder_input,
             notes_input,
             smart_name_input,
-            smart_rule_inputs,
+            smart_rule_rows,
             url_input,
             rename_input,
             new_folder_input,
             new_tag_input,
+            comment_input,
+            editing_comment: None,
             _subscriptions: vec![search_events],
         }
     }
@@ -236,6 +429,12 @@ impl Aerie {
             }
             SortMode::Size => assets.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes)),
             SortMode::Rating => assets.sort_by(|a, b| b.rating.cmp(&a.rating)),
+            SortMode::Duration => assets.sort_by(|a, b| {
+                b.duration_seconds
+                    .unwrap_or(0.0)
+                    .partial_cmp(&a.duration_seconds.unwrap_or(0.0))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
         }
         assets
     }
@@ -281,7 +480,9 @@ impl Aerie {
                         .smart_folders
                         .iter()
                         .find(|folder| &folder.id == id)
-                        .is_some_and(|folder| folder.matches(asset, duplicate_hashes))
+                        .is_some_and(|folder| {
+                            folder.matches_in_catalog(asset, duplicate_hashes, &self.smart_folders)
+                        })
             }
         }
     }
@@ -1192,6 +1393,65 @@ impl Aerie {
         }
     }
 
+    fn add_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.comment_input.read(cx).value().trim().to_string();
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            let result = if let Some(comment_id) = self.editing_comment.clone() {
+                library.update_comment(&comment_id, &text).map(|_| ())
+            } else {
+                library.add_comment(&asset.id, &text).map(|_| ())
+            };
+            match result {
+                Ok(()) => {
+                    self.status = if self.editing_comment.is_some() {
+                        "Comment updated".into()
+                    } else {
+                        "Comment added".into()
+                    };
+                    self.editing_comment = None;
+                    self.comment_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                Err(error) => self.status = format!("Comment failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_comment(
+        &mut self,
+        id: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_comment = Some(id);
+        self.comment_input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    fn remove_comment(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(library) = self.library.as_mut() {
+            match library.remove_comment(&id) {
+                Ok(()) => {
+                    if self.editing_comment.as_ref() == Some(&id) {
+                        self.editing_comment = None;
+                    }
+                    self.status = "Comment removed".into();
+                }
+                Err(error) => self.status = format!("Comment remove failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn backup_library(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
             self.status = "Library is not available".into();
@@ -1311,10 +1571,19 @@ impl Aerie {
                             }
                             let metadata_written =
                                 std::fs::write(destination.join("metadata.csv"), csv).is_ok();
+                            let pack_written = app.library.as_ref().is_some_and(|library| {
+                                library
+                                    .export_eaglepack(
+                                        &assets,
+                                        &destination.join("selection.eaglepack"),
+                                    )
+                                    .is_ok()
+                            });
                             app.status = if failed == 0 {
                                 format!(
-                                    "Exported {exported} assets{}",
-                                    if metadata_written { " + metadata.csv" } else { "" }
+                                    "Exported {exported} assets{}{}",
+                                    if metadata_written { " + metadata.csv" } else { "" },
+                                    if pack_written { " + selection.eaglepack" } else { "" }
                                 )
                             } else {
                                 format!("Exported {exported} assets · {failed} failed")
@@ -1416,34 +1685,42 @@ impl Aerie {
             cx.notify();
             return;
         }
+        let fields = smart_rule_fields();
         let mut rules = Vec::new();
-        for input in &self.smart_rule_inputs {
-            let rules_text = input.read(cx).value().trim().to_string();
-            for part in rules_text
-                .split(';')
-                .map(str::trim)
-                .filter(|part| !part.is_empty())
-            {
-                match parse_smart_rule(part) {
-                    Some(rule) => rules.push(rule),
-                    None => {
-                        self.status = format!("Could not parse smart rule: {part}");
-                        cx.notify();
-                        return;
-                    }
-                }
+        for row in &self.smart_rule_rows {
+            let value = row.value_input.read(cx).value().trim().to_string();
+            let spec = fields[row.field_index.min(fields.len() - 1)];
+            let op = spec.operators[row.op_index.min(spec.operators.len() - 1)];
+            let requires_value = !matches!(
+                op,
+                "empty" | "not-empty" | "activate" | "deactivate" | "grayscale"
+            );
+            if value.is_empty() && requires_value {
+                continue;
             }
+            rules.push(builder_smart_rule(spec.field, op, &value));
         }
         if rules.is_empty() {
-            self.status = "Smart folder needs at least one rule".into();
+            self.status = "Smart folder needs at least one complete rule".into();
             cx.notify();
             return;
         }
+        let conditions = vec![SmartCondition {
+            rules: rules.clone(),
+            match_mode: if self.smart_match_any {
+                "OR".into()
+            } else {
+                "AND".into()
+            },
+            boolean: "TRUE".into(),
+        }];
         let folder = SmartFolder {
             id: uuid::Uuid::new_v4().simple().to_string(),
             name,
+            parent: None,
             match_any: self.smart_match_any,
             rules,
+            conditions,
         };
         if let Some(library) = self.library.as_mut() {
             match library.save_smart_folder(&folder) {
@@ -1455,7 +1732,7 @@ impl Aerie {
                 Err(error) => self.status = format!("Smart folder failed: {error:#}"),
             }
         }
-        cx.notify();
+        cx.notify()
     }
 
     fn create_folder_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1525,9 +1802,74 @@ impl Aerie {
     }
 
     fn add_smart_rule_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.smart_rule_inputs.push(cx.new(|cx| {
-            InputState::new(window, cx).placeholder("field op value · e.g. tag contains print")
-        }));
+        let value_input = cx.new(|cx| InputState::new(window, cx).placeholder("value"));
+        self.smart_rule_rows.push(SmartRuleBuilderRow {
+            value_input,
+            field_index: 0,
+            op_index: 0,
+        });
+        cx.notify();
+    }
+
+    fn smart_rule_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.smart_rule_rows.get(index) else {
+            return div().into_any_element();
+        };
+        let fields = smart_rule_fields();
+        let spec = fields[row.field_index.min(fields.len() - 1)];
+        let op = spec.operators[row.op_index.min(spec.operators.len() - 1)];
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new(SharedString::from(format!("smart-field-{index}")))
+                    .outline()
+                    .xsmall()
+                    .label(spec.label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(row) = this.smart_rule_rows.get_mut(index) {
+                            row.field_index = (row.field_index + 1) % smart_rule_fields().len();
+                            row.op_index = 0;
+                            let spec = smart_rule_fields()[row.field_index];
+                            row.value_input.update(cx, |input, cx| {
+                                input.set_placeholder(spec.placeholder, window, cx)
+                            });
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new(SharedString::from(format!("smart-op-{index}")))
+                    .outline()
+                    .xsmall()
+                    .label(op)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(row) = this.smart_rule_rows.get_mut(index) {
+                            let spec = smart_rule_fields()
+                                [row.field_index.min(smart_rule_fields().len() - 1)];
+                            row.op_index = (row.op_index + 1) % spec.operators.len();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1().child(Input::new(&row.value_input).small()))
+            .child(
+                Button::new(SharedString::from(format!("smart-remove-{index}")))
+                    .ghost()
+                    .xsmall()
+                    .label("×")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.remove_smart_rule_row(index, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn remove_smart_rule_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.smart_rule_rows.len() > 1 && index < self.smart_rule_rows.len() {
+            self.smart_rule_rows.remove(index);
+        }
         cx.notify();
     }
 
@@ -1605,7 +1947,14 @@ impl Aerie {
                 let count = self
                     .assets
                     .iter()
-                    .filter(|asset| !asset.trashed && folder.matches(asset, &duplicate_hashes))
+                    .filter(|asset| {
+                        !asset.trashed
+                            && folder.matches_in_catalog(
+                                asset,
+                                &duplicate_hashes,
+                                &self.smart_folders,
+                            )
+                    })
                     .count();
                 (folder.id.clone(), folder.name.clone(), count)
             })
@@ -1716,9 +2065,8 @@ impl Aerie {
                                 .border_color(rgb(0xe0e2e8))
                                 .child(Input::new(&self.smart_name_input).small())
                                 .children(
-                                    self.smart_rule_inputs
-                                        .iter()
-                                        .map(|input| Input::new(input).small().into_any_element()),
+                                    (0..self.smart_rule_rows.len())
+                                        .map(|index| self.smart_rule_row(index, cx)),
                                 )
                                 .child(
                                     Button::new("add-smart-rule")
@@ -1904,6 +2252,7 @@ impl Aerie {
             SortMode::Name => "Name",
             SortMode::Size => "Size",
             SortMode::Rating => "Rating",
+            SortMode::Duration => "Duration",
         };
         let color_label = self
             .selected_color
@@ -1962,7 +2311,8 @@ impl Aerie {
                                     SortMode::Oldest => SortMode::Name,
                                     SortMode::Name => SortMode::Size,
                                     SortMode::Size => SortMode::Rating,
-                                    SortMode::Rating => SortMode::Newest,
+                                    SortMode::Rating => SortMode::Duration,
+                                    SortMode::Duration => SortMode::Newest,
                                 };
                                 this.save_preferences();
                                 cx.notify();
@@ -2088,20 +2438,6 @@ impl Aerie {
     }
 
     fn asset_card(&self, asset: Asset, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.selected_asset.as_ref() == Some(&asset.id)
-            || self.selected_assets.contains(&asset.id);
-        let id = asset.id.clone();
-        let title = asset.name.clone();
-        let meta = format!(
-            "{} · {}",
-            asset.kind(),
-            if asset.width.is_some() && asset.height.is_some() {
-                format!("{}×{}", asset.width.unwrap(), asset.height.unwrap())
-            } else {
-                format_size(asset.size_bytes)
-            }
-        );
-        let card_width = px(self.card_width);
         let art_height = if self.layout_mode == LayoutMode::Waterfall {
             let ratio = match (asset.width, asset.height) {
                 (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
@@ -2111,10 +2447,37 @@ impl Aerie {
         } else {
             px(self.card_width * 0.727)
         };
+        self.asset_card_layout(asset, index, px(self.card_width), art_height, None, cx)
+    }
+
+    fn asset_card_layout(
+        &self,
+        asset: Asset,
+        index: usize,
+        card_width: Pixels,
+        art_height: Pixels,
+        flex_ratio: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.selected_asset.as_ref() == Some(&asset.id)
+            || self.selected_assets.contains(&asset.id);
+        let id = asset.id.clone();
+        let title = asset.name.clone();
+        let detail = if let Some(duration) = asset.duration_seconds {
+            let mut detail = format_duration(duration);
+            if let Some(bpm) = asset.bpm {
+                detail.push_str(&format!(" · {bpm:.0} BPM"));
+            }
+            detail
+        } else if asset.width.is_some() && asset.height.is_some() {
+            format!("{}×{}", asset.width.unwrap(), asset.height.unwrap())
+        } else {
+            format_size(asset.size_bytes)
+        };
+        let meta = format!("{} · {}", asset.kind(), detail);
         let art = artwork(&asset, card_width, art_height, false);
-        v_flex()
+        let card = v_flex()
             .id(("asset", index))
-            .w(card_width)
             .rounded_lg()
             .overflow_hidden()
             .bg(rgb(0xffffff))
@@ -2168,8 +2531,13 @@ impl Aerie {
                                 })
                             })),
                     ),
-            )
-            .into_any_element()
+            );
+        let card = if let Some(ratio) = flex_ratio {
+            card.flex_grow(ratio).flex_basis(card_width)
+        } else {
+            card.w(card_width)
+        };
+        card.into_any_element()
     }
 
     fn grid(&self, assets: &[Asset], cx: &mut Context<Self>) -> AnyElement {
@@ -2243,6 +2611,49 @@ impl Aerie {
                                     .into_any_element()
                             })),
                     )
+                    .children(self.load_more_button(hidden_count, cx))
+                    .into_any_element()
+            }
+            LayoutMode::Justified => {
+                let target_art_height = (self.card_width * 0.68).clamp(96.0, 176.0);
+                let mut rows: Vec<Vec<(usize, Asset, f32)>> = vec![Vec::new()];
+                let mut row_ratio = 0.0_f32;
+                for (index, asset) in visible_assets.iter().cloned().enumerate() {
+                    let ratio = match (asset.width, asset.height) {
+                        (Some(width), Some(height)) if width > 0 && height > 0 => {
+                            (width as f32 / height as f32).clamp(0.45, 3.2)
+                        }
+                        _ => 1.375,
+                    };
+                    if row_ratio * target_art_height > 790.0
+                        && !rows.last().is_none_or(|row| row.is_empty())
+                    {
+                        rows.push(Vec::new());
+                        row_ratio = 0.0;
+                    }
+                    row_ratio += ratio;
+                    rows.last_mut().unwrap().push((index, asset, ratio));
+                }
+                scroll
+                    .child(v_flex().gap_4().children(
+                        rows.into_iter().filter(|row| !row.is_empty()).map(|row| {
+                            let total_ratio: f32 = row.iter().map(|(_, _, ratio)| ratio).sum();
+                            h_flex()
+                                .w_full()
+                                .gap_4()
+                                .children(row.into_iter().map(|(index, asset, ratio)| {
+                                    self.asset_card_layout(
+                                        asset,
+                                        index,
+                                        px(target_art_height * ratio),
+                                        px(target_art_height),
+                                        Some(ratio / total_ratio),
+                                        cx,
+                                    )
+                                }))
+                                .into_any_element()
+                        }),
+                    ))
                     .children(self.load_more_button(hidden_count, cx))
                     .into_any_element()
             }
@@ -2405,6 +2816,11 @@ impl Aerie {
         let id = asset.id.clone();
         let in_trash = self.selection == SidebarSelection::Trash;
         let selection_count = self.selected_ids().len();
+        let comments = self
+            .library
+            .as_ref()
+            .and_then(|library| library.comments(&asset.id).ok())
+            .unwrap_or_default();
         let open_path = asset.managed_path.clone();
         let playable = asset.is_audio() || asset.is_video();
         let font_active = asset.is_font()
@@ -2457,16 +2873,12 @@ impl Aerie {
                     let active = asset.rating >= rating;
                     div()
                         .id(("rating", rating as usize))
-                        .size(px(28.0))
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if active { rgb(0xffc94d) } else { rgb(0xeceef2) })
-                        .text_color(if active { rgb(0x5f4100) } else { rgb(0x777d88) })
-                        .text_sm()
+                        .size(px(22.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if active { rgb(0xe2a917) } else { rgb(0xd8dbe1) })
+                        .bg(if active { rgb(0xffc94d) } else { rgb(0xf6f7f9) })
                         .cursor_pointer()
-                        .child(rating.to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.mutate_selected(cx, |asset| {
                                 asset.rating = if asset.rating == rating { 0 } else { rating };
@@ -2523,10 +2935,136 @@ impl Aerie {
             )
             .child(
                 v_flex()
+                    .gap_2()
+                    .child(section_label("Comments"))
+                    .children(if comments.is_empty() {
+                        vec![
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x9297a1))
+                                .child("No comments yet")
+                                .into_any_element(),
+                        ]
+                    } else {
+                        comments
+                            .iter()
+                            .map(|comment| {
+                                v_flex()
+                                    .gap(px(2.0))
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xf3f4f7))
+                                    .child(div().text_sm().child(comment.text.clone()))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div().text_xs().text_color(rgb(0x878d98)).child(
+                                                    comment
+                                                        .created_at
+                                                        .format("%Y/%m/%d %H:%M")
+                                                        .to_string(),
+                                                ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "edit-comment-{}",
+                                                            comment.id
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Edit")
+                                                        .on_click(cx.listener({
+                                                            let id = comment.id.clone();
+                                                            let text = comment.text.clone();
+                                                            move |this, _, window, cx| {
+                                                                this.edit_comment(
+                                                                    id.clone(),
+                                                                    text.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            }
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "remove-comment-{}",
+                                                            comment.id
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Delete")
+                                                        .on_click(cx.listener({
+                                                            let id = comment.id.clone();
+                                                            move |this, _, _, cx| {
+                                                                this.remove_comment(id.clone(), cx)
+                                                            }
+                                                        })),
+                                                    ),
+                                            ),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .child(Input::new(&self.comment_input).small())
+                    .child(
+                        Button::new("add-comment")
+                            .secondary()
+                            .xsmall()
+                            .label(if self.editing_comment.is_some() {
+                                "Update comment"
+                            } else {
+                                "Add comment"
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_comment(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
                     .gap(px(5.0))
                     .child(section_label("Metadata"))
                     .child(meta_row("Dimensions", dimensions))
                     .child(meta_row("Size", format_size(asset.size_bytes)))
+                    .children(asset.duration_seconds.map(|duration| {
+                        meta_row("Duration", format_duration(duration)).into_any_element()
+                    }))
+                    .children(
+                        asset
+                            .bpm
+                            .map(|bpm| meta_row("BPM", format!("{bpm:.0}")).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .camera
+                            .clone()
+                            .map(|camera| meta_row("Camera", camera).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .iso
+                            .map(|iso| meta_row("ISO", format!("{iso:.0}")).into_any_element()),
+                    )
+                    .children(asset.aperture.map(|aperture| {
+                        meta_row("Aperture", format!("f/{aperture:.1}")).into_any_element()
+                    }))
+                    .children(asset.focal_length.map(|focal| {
+                        meta_row("Focal length", format!("{focal:.1} mm")).into_any_element()
+                    }))
+                    .children(asset.shutter_speed.map(|shutter| {
+                        meta_row("Shutter", format!("1/{shutter:.0} s")).into_any_element()
+                    }))
+                    .children(asset.captured_at.map(|captured| {
+                        meta_row("Captured", captured.format("%Y/%m/%d %H:%M").to_string())
+                            .into_any_element()
+                    }))
                     .child(meta_row("Format", asset.extension.to_uppercase()))
                     .children(if asset.url.is_empty() {
                         Vec::new()
@@ -2856,43 +3394,17 @@ fn unique_export_path(directory: &std::path::Path, name: &str) -> PathBuf {
     directory.join(format!("{}-{}", uuid::Uuid::new_v4(), name))
 }
 
-fn parse_smart_rule(text: &str) -> Option<SmartRule> {
-    let text = text.trim();
-    for op in [
-        "not_contains",
-        "not_equals",
-        "starts_with",
-        "ends_with",
-        "contains",
-        "equals",
-        ">=",
-        "<=",
-        "!=",
-        "=",
-        ">",
-        "<",
-    ] {
-        if let Some((field, value)) = text.split_once(op) {
-            let field = field.trim();
-            let value = value.trim().trim_matches('"');
-            if !field.is_empty() {
-                return Some(SmartRule {
-                    field: field.to_string(),
-                    op: op.to_string(),
-                    value: value.to_string(),
-                });
-            }
-        }
-    }
-    let mut parts = text.split_whitespace();
-    let field = parts.next()?;
-    let op = parts.next().unwrap_or("contains");
-    let value = parts.collect::<Vec<_>>().join(" ");
-    Some(SmartRule {
+fn builder_smart_rule(field: &str, op: &str, value: &str) -> SmartRule {
+    let (field, value) = match field {
+        "annotation" => ("notes", value),
+        "fileSize" => ("size", value),
+        other => (other, value),
+    };
+    SmartRule {
         field: field.to_string(),
         op: op.to_string(),
-        value,
-    })
+        value: value.to_string(),
+    }
 }
 
 fn section_label(text: &'static str) -> impl IntoElement {
@@ -2979,6 +3491,18 @@ fn parse_hex(color: &str) -> Option<u32> {
         u32::from_str_radix(hex, 16).ok()
     } else {
         None
+    }
+}
+
+fn format_duration(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }
 

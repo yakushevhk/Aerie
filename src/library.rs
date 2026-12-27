@@ -1,10 +1,11 @@
 use crate::model::{
-    Asset, Comment, FolderEntry, SmartFolder, SmartRule, TagEntry, TagGroup, default_smart_folders,
+    Asset, Comment, FolderEntry, SmartCondition, SmartFolder, SmartRule, TagEntry, TagGroup,
+    default_smart_folders,
 };
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension as _, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
@@ -48,6 +49,14 @@ impl Library {
                 extension TEXT NOT NULL,
                 mime TEXT NOT NULL,
                 size_bytes INTEGER NOT NULL,
+                duration_seconds REAL,
+                camera TEXT,
+                iso REAL,
+                aperture REAL,
+                focal_length REAL,
+                shutter_speed REAL,
+                captured_at TEXT,
+                bpm REAL,
                 width INTEGER,
                 height INTEGER,
                 rating INTEGER NOT NULL DEFAULT 0,
@@ -134,6 +143,172 @@ impl Library {
             }
         }
         Ok(report)
+    }
+
+    pub fn import_eaglepack(&mut self, path: &Path) -> Result<ImportReport> {
+        let file = fs::File::open(path)?;
+        let mut archive = zip::ZipArchive::new(file)?;
+        let staging = self
+            .root
+            .join("incoming")
+            .join(format!("eaglepack-{}", Uuid::new_v4().simple()));
+        let images = staging.join("images");
+        fs::create_dir_all(&images)?;
+        let mut pack_json = None;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+                continue;
+            };
+            if name == Path::new("pack.json") {
+                let mut bytes = Vec::new();
+                std::io::copy(&mut entry, &mut bytes)?;
+                pack_json = Some(bytes);
+                continue;
+            }
+            let first = name
+                .components()
+                .next()
+                .and_then(|component| component.as_os_str().to_str())
+                .unwrap_or_default()
+                .to_string();
+            if !first.ends_with(".info") {
+                continue;
+            }
+            let target = images.join(&name);
+            if entry.is_dir() {
+                fs::create_dir_all(&target)?;
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut output = fs::File::create(&target)?;
+            std::io::copy(&mut entry, &mut output)?;
+        }
+        let pack: Value = serde_json::from_slice(
+            &pack_json.ok_or_else(|| anyhow::anyhow!("eaglepack pack.json is missing"))?,
+        )?;
+        let folder = pack.get("folder").cloned();
+        let mut library_metadata = json_object_with_folder(folder);
+        if library_metadata
+            .get("folders")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            if let Some(folders) = pack.get("folders").cloned() {
+                library_metadata["folders"] = folders;
+            }
+        }
+        fs::write(
+            staging.join("metadata.json"),
+            serde_json::to_vec(&library_metadata)?,
+        )?;
+        let result = self.import_eagle_library(&staging);
+        let _ = fs::remove_dir_all(&staging);
+        result
+    }
+
+    pub fn export_eaglepack(&self, assets: &[Asset], destination: &Path) -> Result<()> {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let output = fs::File::create(destination)?;
+        let mut zip = zip::ZipWriter::new(output);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let mut folder_ids = std::collections::HashMap::<String, String>::new();
+        for asset in assets {
+            for folder in &asset.folders {
+                let parts = folder.split('/').collect::<Vec<_>>();
+                for index in 1..=parts.len() {
+                    let path = parts[..index].join("/");
+                    folder_ids
+                        .entry(path.clone())
+                        .or_insert_with(|| stable_catalog_id("folder", &path));
+                }
+            }
+        }
+        let mut images = Vec::new();
+        for asset in assets {
+            let mut metadata = serde_json::Map::new();
+            metadata.insert("id".into(), Value::from(asset.id.clone()));
+            metadata.insert(
+                "name".into(),
+                Value::from(
+                    asset
+                        .name
+                        .strip_suffix(&format!(".{}", asset.extension))
+                        .unwrap_or(&asset.name),
+                ),
+            );
+            metadata.insert("ext".into(), Value::from(asset.extension.clone()));
+            metadata.insert("tags".into(), serde_json::to_value(&asset.tags)?);
+            metadata.insert(
+                "folders".into(),
+                serde_json::to_value(
+                    asset
+                        .folders
+                        .iter()
+                        .filter_map(|folder| folder_ids.get(folder).cloned())
+                        .collect::<Vec<_>>(),
+                )?,
+            );
+            metadata.insert("url".into(), Value::from(asset.url.clone()));
+            metadata.insert("annotation".into(), Value::from(asset.notes.clone()));
+            metadata.insert("star".into(), Value::from(asset.rating));
+            metadata.insert("isDeleted".into(), Value::from(asset.trashed));
+            metadata.insert(
+                "modificationTime".into(),
+                Value::from(
+                    asset
+                        .modified_at
+                        .unwrap_or(asset.imported_at)
+                        .timestamp_millis(),
+                ),
+            );
+            if let Some(duration) = asset.duration_seconds {
+                metadata.insert("duration".into(), Value::from(duration));
+            }
+            if let Some(bpm) = asset.bpm {
+                metadata.insert("bpm".into(), Value::from(bpm));
+            }
+            if asset.camera.is_some() || asset.iso.is_some() {
+                metadata.insert(
+                    "rawMetas".into(),
+                    json!({
+                        "camera": asset.camera,
+                        "isoSpeed": asset.iso,
+                        "aperture": asset.aperture.map(|value| format!("f/{value:.1}")),
+                        "focalLength": asset.focal_length.map(|value| format!("{value:.1} mm")),
+                        "shutter": asset.shutter_speed.map(|value| format!("1/{value:.0}")),
+                        "timestamp": asset.captured_at.map(|value| value.timestamp_millis()),
+                    }),
+                );
+            }
+            let metadata = Value::Object(metadata);
+            images.push(metadata.clone());
+            let prefix = format!("{}.info", asset.id);
+            zip.start_file(format!("{prefix}/metadata.json"), options)?;
+            zip.write_all(serde_json::to_string_pretty(&metadata)?.as_bytes())?;
+            zip.start_file(format!("{prefix}/{}", asset.name), options)?;
+            zip.write_all(&fs::read(&asset.managed_path)?)?;
+            if let Some(thumbnail) = &asset.thumbnail_path {
+                if thumbnail.is_file() {
+                    zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
+                    zip.write_all(&fs::read(thumbnail)?)?;
+                }
+            }
+        }
+        let folders = eagle_folder_tree(&folder_ids);
+        let pack = json!({
+            "images": images,
+            "folders": folders,
+        });
+        zip.start_file("pack.json", options)?;
+        zip.write_all(serde_json::to_string_pretty(&pack)?.as_bytes())?;
+        zip.finish()?;
+        Ok(())
     }
 
     pub fn import_eagle_library(&mut self, root: &Path) -> Result<ImportReport> {
@@ -262,6 +437,30 @@ impl Library {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(duration) = metadata.get("duration").and_then(Value::as_f64) {
+            asset.duration_seconds = Some(duration);
+        }
+        asset.bpm = metadata.get("bpm").and_then(Value::as_f64).or(asset.bpm);
+        if let Some(raw) = metadata.get("rawMetas") {
+            asset.camera = raw
+                .get("camera")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(asset.camera);
+            asset.iso = raw
+                .get("isoSpeed")
+                .and_then(Value::as_f64)
+                .or_else(|| numeric_text(raw.get("isoSpeed")))
+                .or(asset.iso);
+            asset.aperture = numeric_text(raw.get("aperture")).or(asset.aperture);
+            asset.focal_length = numeric_text(raw.get("focalLength")).or(asset.focal_length);
+            asset.shutter_speed = shutter_text(raw.get("shutter")).or(asset.shutter_speed);
+            asset.captured_at = raw
+                .get("timestamp")
+                .and_then(Value::as_i64)
+                .and_then(DateTime::from_timestamp_millis)
+                .or(asset.captured_at);
+        }
         if let Some(modification_time) = metadata.get("modificationTime").and_then(Value::as_i64) {
             asset.modified_at = DateTime::from_timestamp_millis(modification_time);
         }
@@ -271,7 +470,7 @@ impl Library {
 
     pub fn assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed FROM assets ORDER BY imported_at DESC",
+            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm FROM assets ORDER BY imported_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(AssetRow {
@@ -295,6 +494,14 @@ impl Library {
                 imported_at: row.get(17)?,
                 modified_at: row.get(18)?,
                 trashed: row.get::<_, i64>(19)? != 0,
+                duration_seconds: row.get(20)?,
+                camera: row.get(21)?,
+                iso: row.get(22)?,
+                aperture: row.get(23)?,
+                focal_length: row.get(24)?,
+                shutter_speed: row.get(25)?,
+                captured_at: row.get(26)?,
+                bpm: row.get(27)?,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
@@ -596,6 +803,12 @@ impl Library {
             font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "pdf" {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if matches!(asset.extension.as_str(), "obj" | "stl") {
+            model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
+            office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
+        } else if matches!(asset.extension.as_str(), "txt" | "md" | "csv") {
+            text_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else {
             imagemagick_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         };
@@ -688,6 +901,20 @@ impl Library {
         let mut files = Vec::new();
         let mut report = ImportReport::default();
         for path in paths {
+            if path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "eaglepack")
+            {
+                match self.import_eaglepack(path) {
+                    Ok(source_report) => merge_report(&mut report, source_report),
+                    Err(error) => {
+                        report.failed += 1;
+                        report.errors.push(format!("{}: {error:#}", path.display()));
+                    }
+                }
+                continue;
+            }
             if path.is_dir()
                 && path
                     .extension()
@@ -900,6 +1127,21 @@ impl Library {
             .first_or_octet_stream()
             .essence_str()
             .to_string();
+        let duration_seconds = if is_video_extension(&extension) || is_audio_extension(&extension) {
+            duration_from_ffprobe(&managed_path)
+        } else {
+            None
+        };
+        let bpm = if is_audio_extension(&extension) {
+            audio_bpm_from_ffprobe(&managed_path)
+        } else {
+            None
+        };
+        let exif = if is_raster_extension(&extension) || is_raw_extension(&extension) {
+            exif_metadata(&managed_path)
+        } else {
+            ExifMetadata::default()
+        };
         let mut width = None;
         let mut height = None;
         let mut thumbnail_path = None;
@@ -954,6 +1196,30 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
+        } else if matches!(extension.as_str(), "obj" | "stl") {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx") {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
+        } else if matches!(extension.as_str(), "txt" | "md" | "csv") {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if text_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
+                if let Ok(image) = image::open(&thumb_path) {
+                    palette = palette_from_image(&image);
+                    thumbnail_path = Some(thumb_path);
+                }
+            }
         }
         if thumbnail_path.is_none()
             && matches!(
@@ -1001,6 +1267,14 @@ impl Library {
             extension: extension.clone(),
             mime,
             size_bytes: bytes.len() as u64,
+            duration_seconds,
+            camera: exif.camera,
+            iso: exif.iso,
+            aperture: exif.aperture,
+            focal_length: exif.focal_length,
+            shutter_speed: exif.shutter_speed,
+            captured_at: exif.captured_at,
+            bpm,
             width,
             height,
             rating: 0,
@@ -1020,7 +1294,7 @@ impl Library {
 
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
             params![
                 asset.id,
                 asset.name,
@@ -1042,6 +1316,14 @@ impl Library {
                 asset.imported_at.to_rfc3339(),
                 asset.modified_at.map(|v| v.to_rfc3339()),
                 asset.trashed as i64,
+                asset.duration_seconds,
+                asset.camera,
+                asset.iso,
+                asset.aperture,
+                asset.focal_length,
+                asset.shutter_speed,
+                asset.captured_at.map(|value| value.to_rfc3339()),
+                asset.bpm,
             ],
         )?;
         self.conn.execute(
@@ -1060,7 +1342,7 @@ impl Library {
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,trashed=?7,url=?8 WHERE id=?1",
+            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21 WHERE id=?1",
             params![
                 asset.id,
                 asset.name,
@@ -1070,12 +1352,23 @@ impl Library {
                 serde_json::to_string(&asset.folders)?,
                 asset.trashed as i64,
                 asset.url,
+                asset.thumbnail_path.as_ref().map(|path| path.display().to_string()),
+                serde_json::to_string(&asset.palette)?,
+                asset.width.map(|value| value as i64),
+                asset.height.map(|value| value as i64),
+                asset.duration_seconds,
+                asset.camera,
+                asset.iso,
+                asset.aperture,
+                asset.focal_length,
+                asset.shutter_speed,
+                asset.captured_at.map(|value| value.to_rfc3339()),
+                asset.bpm,
+                asset.modified_at.map(|value| value.to_rfc3339()),
             ],
         )?;
         self.conn
             .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
-        self.conn
-            .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
         self.conn.execute(
             "INSERT INTO asset_search (id,name,notes,tags,folders,extension) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
@@ -1144,11 +1437,20 @@ fn is_font_extension(extension: &str) -> bool {
 
 fn audio_waveform_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let status = std::process::Command::new("ffmpeg")
-        .args(["-y", "-v", "error", "-i"])
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=560x320",
+            "-i",
+        ])
         .arg(source)
         .args([
             "-filter_complex",
-            "showwavespic=s=560x320:colors=0x3975f5",
+            "[1:a]showwavespic=s=560x320:colors=0x3975f5[w];[0:v][w]overlay=0:0",
             "-frames:v",
             "1",
         ])
@@ -1203,6 +1505,256 @@ fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         Ok(())
     } else {
         bail!("ImageMagick could not create a PDF preview")
+    }
+}
+
+fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let (vertices, edges) = if extension == "obj" {
+        parse_obj_wireframe(source)?
+    } else {
+        parse_stl_wireframe(source)?
+    };
+    if vertices.len() < 2 || edges.is_empty() {
+        bail!("model has no drawable wireframe");
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for vertex in &vertices {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(vertex[axis]);
+            max[axis] = max[axis].max(vertex[axis]);
+        }
+    }
+    let center = [
+        (min[0] + max[0]) / 2.0,
+        (min[1] + max[1]) / 2.0,
+        (min[2] + max[2]) / 2.0,
+    ];
+    let scale = (max[0] - min[0])
+        .max(max[1] - min[1])
+        .max(max[2] - min[2])
+        .max(0.001);
+    let yaw = 0.65_f32;
+    let pitch = 0.45_f32;
+    let project = |vertex: [f32; 3]| -> (i32, i32) {
+        let x = (vertex[0] - center[0]) / scale;
+        let y = (vertex[1] - center[1]) / scale;
+        let z = (vertex[2] - center[2]) / scale;
+        let xz = x * yaw.cos() + z * yaw.sin();
+        let zz = -x * yaw.sin() + z * yaw.cos();
+        let yz = y * pitch.cos() - zz * pitch.sin();
+        ((280.0 + xz * 300.0) as i32, (160.0 - yz * 250.0) as i32)
+    };
+    let mut canvas = image::RgbImage::from_pixel(560, 320, image::Rgb([248, 249, 252]));
+    for (a, b) in edges {
+        if let (Some(va), Some(vb)) = (vertices.get(a), vertices.get(b)) {
+            draw_line(
+                &mut canvas,
+                project(*va),
+                project(*vb),
+                image::Rgb([57, 117, 245]),
+            );
+        }
+    }
+    image::DynamicImage::ImageRgb8(canvas).save(destination)?;
+    Ok(())
+}
+
+fn parse_obj_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let text = fs::read_to_string(source)?;
+    let mut vertices = Vec::new();
+    let mut edges = Vec::new();
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"v") && parts.len() >= 4 {
+            if let (Ok(x), Ok(y), Ok(z)) = (
+                parts[1].parse::<f32>(),
+                parts[2].parse::<f32>(),
+                parts[3].parse::<f32>(),
+            ) {
+                vertices.push([x, y, z]);
+            }
+        } else if parts.first() == Some(&"f") && parts.len() >= 4 {
+            let indexes = parts[1..]
+                .iter()
+                .filter_map(|part| {
+                    part.split('/')
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .and_then(|value| value.checked_sub(1))
+                })
+                .collect::<Vec<_>>();
+            for window in indexes.windows(2) {
+                edges.push((window[0], window[1]));
+            }
+            if let (Some(first), Some(last)) = (indexes.first(), indexes.last()) {
+                edges.push((*last, *first));
+            }
+        }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let bytes = fs::read(source)?;
+    let mut vertices = Vec::new();
+    let mut edges = Vec::new();
+    if bytes.len() >= 84 {
+        let count = u32::from_le_bytes(bytes[80..84].try_into()?) as usize;
+        for triangle in 0..count.min(20_000) {
+            let offset = 84 + triangle * 50;
+            if offset + 50 > bytes.len() {
+                break;
+            }
+            let base = vertices.len();
+            for vertex in 0..3 {
+                let start = offset + 12 + vertex * 12;
+                let mut values = [0.0; 3];
+                for axis in 0..3 {
+                    let at = start + axis * 4;
+                    values[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
+                }
+                vertices.push(values);
+            }
+            edges.extend([(base, base + 1), (base + 1, base + 2), (base + 2, base)]);
+        }
+    } else {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut triangle = Vec::new();
+        for line in text.lines() {
+            let parts = line.split_whitespace().collect::<Vec<_>>();
+            if parts
+                .first()
+                .is_some_and(|part| part.eq_ignore_ascii_case("vertex"))
+                && parts.len() >= 4
+            {
+                if let (Ok(x), Ok(y), Ok(z)) = (
+                    parts[1].parse::<f32>(),
+                    parts[2].parse::<f32>(),
+                    parts[3].parse::<f32>(),
+                ) {
+                    vertices.push([x, y, z]);
+                    triangle.push(vertices.len() - 1);
+                    if triangle.len() == 3 {
+                        edges.extend([
+                            (triangle[0], triangle[1]),
+                            (triangle[1], triangle[2]),
+                            (triangle[2], triangle[0]),
+                        ]);
+                        triangle.clear();
+                    }
+                }
+            }
+        }
+    }
+    Ok((vertices, edges))
+}
+
+fn draw_line(image: &mut image::RgbImage, from: (i32, i32), to: (i32, i32), color: image::Rgb<u8>) {
+    let (mut x0, mut y0) = from;
+    let (x1, y1) = to;
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut error = dx + dy;
+    loop {
+        if x0 >= 0 && y0 >= 0 && x0 < image.width() as i32 && y0 < image.height() as i32 {
+            image.put_pixel(x0 as u32, y0 as u32, color);
+        }
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let doubled = 2 * error;
+        if doubled >= dy {
+            error += dy;
+            x0 += sx;
+        }
+        if doubled <= dx {
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let file = fs::File::open(source)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut names = Vec::new();
+    for index in 0..archive.len() {
+        if let Ok(file) = archive.by_index(index) {
+            names.push(file.name().to_string());
+        }
+    }
+    let mut candidates = names
+        .iter()
+        .filter(|name| {
+            let lower = name.to_lowercase();
+            lower.starts_with("docprops/thumbnail")
+                && matches!(lower.rsplit('.').next(), Some("png" | "jpg" | "jpeg"))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        candidates = names
+            .iter()
+            .filter(|name| {
+                let lower = name.to_lowercase();
+                (lower.contains("/media/")
+                    || lower.starts_with("word/media/")
+                    || lower.starts_with("ppt/media/")
+                    || lower.starts_with("xl/media/"))
+                    && matches!(
+                        lower.rsplit('.').next(),
+                        Some("png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp")
+                    )
+            })
+            .cloned()
+            .collect();
+    }
+    let Some(name) = candidates.first().cloned() else {
+        bail!("office package has no embedded preview image")
+    };
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
+    let image = image::load_from_memory(&bytes)?;
+    image.thumbnail(560, 560).save(destination)?;
+    Ok(())
+}
+
+fn text_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let text = fs::read_to_string(source).unwrap_or_else(|_| "Document".to_string());
+    let excerpt = text.chars().take(1400).collect::<String>();
+    let temp = std::env::temp_dir().join(format!("aerie-text-{}.txt", Uuid::new_v4()));
+    fs::write(&temp, excerpt)?;
+    let status = std::process::Command::new("convert")
+        .args([
+            "-size",
+            "560x320",
+            "xc:#f8f9fc",
+            "-font",
+            "DejaVu-Sans",
+            "-pointsize",
+            "22",
+            "-fill",
+            "#343842",
+            "-gravity",
+            "NorthWest",
+        ])
+        .arg(format!("caption:@{}", temp.display()))
+        .args(["-flatten", "-bordercolor", "#f8f9fc", "-border", "28"])
+        .arg(destination)
+        .status()?;
+    let _ = fs::remove_file(temp);
+    if status.success() && destination.exists() {
+        Ok(())
+    } else {
+        bail!("ImageMagick could not create a text preview")
     }
 }
 
@@ -1261,6 +1813,129 @@ fn image_dimensions_from_ffprobe(source: &Path) -> Option<(u32, u32)> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut parts = text.trim().split(',');
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+pub(crate) fn duration_from_ffprobe(source: &Path) -> Option<f64> {
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(source)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+}
+
+#[derive(Default)]
+struct ExifMetadata {
+    camera: Option<String>,
+    iso: Option<f64>,
+    aperture: Option<f64>,
+    focal_length: Option<f64>,
+    shutter_speed: Option<f64>,
+    captured_at: Option<DateTime<Utc>>,
+}
+
+fn exif_metadata(source: &Path) -> ExifMetadata {
+    let Ok(file) = fs::File::open(source) else {
+        return ExifMetadata::default();
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) else {
+        return ExifMetadata::default();
+    };
+    let text = |tag| {
+        exif.get_field(tag, exif::In::PRIMARY)
+            .map(|field| field.display_value().to_string())
+    };
+    let make = text(exif::Tag::Make).unwrap_or_default();
+    let model = text(exif::Tag::Model).unwrap_or_default();
+    let camera = match (make.trim().is_empty(), model.trim().is_empty()) {
+        (false, false) if model.starts_with(make.trim()) => Some(model.trim().to_string()),
+        (false, false) => Some(format!("{} {}", make.trim(), model.trim())),
+        (false, true) => Some(make.trim().to_string()),
+        (true, false) => Some(model.trim().to_string()),
+        _ => None,
+    };
+    let number = |tag| {
+        text(tag).and_then(|value| {
+            value
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .parse::<f64>()
+                .ok()
+        })
+    };
+    let shutter_speed = text(exif::Tag::ExposureTime).and_then(|value| {
+        if let Some((_, denominator)) = value.split_once('/') {
+            denominator
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .parse::<f64>()
+                .ok()
+        } else {
+            value
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .parse::<f64>()
+                .ok()
+        }
+    });
+    let captured_at = text(exif::Tag::DateTimeOriginal).and_then(|value| {
+        chrono::NaiveDateTime::parse_from_str(value.trim(), "%Y:%m:%d %H:%M:%S")
+            .ok()
+            .map(|date| DateTime::<Utc>::from_naive_utc_and_offset(date, Utc))
+    });
+    ExifMetadata {
+        camera,
+        iso: number(exif::Tag::ISOSpeed),
+        aperture: number(exif::Tag::FNumber),
+        focal_length: number(exif::Tag::FocalLength),
+        shutter_speed,
+        captured_at,
+    }
+}
+
+fn audio_bpm_from_ffprobe(source: &Path) -> Option<f64> {
+    let output = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-print_format", "json", "-show_format"])
+        .arg(source)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let json: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let tags = json.get("format")?.get("tags")?.as_object()?;
+    tags.iter().find_map(|(key, value)| {
+        if key.eq_ignore_ascii_case("TBPM") || key.eq_ignore_ascii_case("BPM") {
+            value.as_str().and_then(|value| value.parse::<f64>().ok())
+        } else {
+            None
+        }
+    })
+}
+
+fn is_raw_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "cr2" | "cr3" | "nef" | "arw" | "dng" | "rw2" | "orf" | "raf"
+    )
 }
 
 pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
@@ -1386,23 +2061,30 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 }
 
 fn eagle_smart_folders(values: &[Value]) -> Vec<SmartFolder> {
+    collect_eagle_smart_folders(values, None)
+}
+
+fn collect_eagle_smart_folders(values: &[Value], parent: Option<&str>) -> Vec<SmartFolder> {
     let mut result = Vec::new();
     for value in values {
         let Some(name) = value.get("name").and_then(Value::as_str) else {
             continue;
         };
+        let id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
         let mut rules = Vec::new();
         let mut match_any = false;
-        if let Some(conditions) = value.get("conditions").and_then(Value::as_array) {
-            for condition in conditions {
-                match_any = condition
-                    .get("match")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value.eq_ignore_ascii_case("OR"));
-                if let Some(eagle_rules) = condition.get("rules").and_then(Value::as_array) {
-                    rules.extend(eagle_rules.iter().filter_map(convert_eagle_rule));
-                }
-            }
+        let mut conditions = Vec::new();
+        if let Some(eagle_conditions) = value.get("conditions").and_then(Value::as_array) {
+            conditions.extend(eagle_conditions.iter().filter_map(convert_eagle_condition));
+            match_any = eagle_conditions
+                .first()
+                .and_then(|condition| condition.get("match"))
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case("OR"));
         } else if let Some(eagle_rules) = value.get("rules").and_then(Value::as_array) {
             match_any = value
                 .get("set")
@@ -1410,27 +2092,56 @@ fn eagle_smart_folders(values: &[Value]) -> Vec<SmartFolder> {
                 .is_some_and(|value| value == "union");
             rules.extend(eagle_rules.iter().filter_map(convert_eagle_rule));
         }
-        if rules.is_empty() {
+        if rules.is_empty() && conditions.is_empty() {
             continue;
         }
+        if !conditions.is_empty() {
+            rules = conditions
+                .iter()
+                .flat_map(|condition| condition.rules.clone())
+                .collect::<Vec<_>>();
+        }
         result.push(SmartFolder {
-            id: value
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| Uuid::new_v4().simple().to_string()),
+            id: id.clone(),
             name: name.to_string(),
+            parent: parent.map(str::to_string),
             match_any,
             rules,
+            conditions,
         });
         if let Some(children) = value.get("children").and_then(Value::as_array) {
-            result.extend(eagle_smart_folders(children));
+            result.extend(collect_eagle_smart_folders(children, Some(&id)));
         }
     }
     result
 }
 
-fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
+pub(crate) fn convert_eagle_condition(condition: &Value) -> Option<SmartCondition> {
+    let rules = condition
+        .get("rules")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(convert_eagle_rule)
+        .collect::<Vec<_>>();
+    if rules.is_empty() {
+        return None;
+    }
+    Some(SmartCondition {
+        rules,
+        match_mode: condition
+            .get("match")
+            .and_then(Value::as_str)
+            .unwrap_or("OR")
+            .to_string(),
+        boolean: condition
+            .get("boolean")
+            .and_then(Value::as_str)
+            .unwrap_or("TRUE")
+            .to_string(),
+    })
+}
+
+pub(crate) fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
     let property = rule.get("property").and_then(Value::as_str)?;
     let method = rule
         .get("method")
@@ -1441,12 +2152,20 @@ fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
         Value::Array(values) => values.first().cloned().unwrap_or(Value::Null),
         value => value.clone(),
     };
-    let value = match &first_value {
+    let scalar_value = match &first_value {
         Value::String(value) => value.clone(),
         Value::Number(value) => value.to_string(),
         Value::Bool(value) => value.to_string(),
         Value::Null => String::new(),
         other => other.to_string(),
+    };
+    let keep_array = method == "between"
+        || matches!(property, "tags" | "folders")
+        || (property == "rating" && method == "contain");
+    let value = if keep_array && matches!(raw_value, Value::Array(_)) {
+        serde_json::to_string(&raw_value).unwrap_or_default()
+    } else {
+        scalar_value
     };
     let string_op = match method {
         "equal" => "equals",
@@ -1454,8 +2173,10 @@ fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
         "endWith" => "ends_with",
         "contain" => "contains",
         "uncontain" => "not_contains",
+        "unequal" => "not_equals",
         "empty" => "empty",
         "not-empty" => "not_empty",
+        "regex" => "regex",
         _ => "contains",
     };
     let numeric_op = match method {
@@ -1465,63 +2186,122 @@ fn convert_eagle_rule(rule: &Value) -> Option<SmartRule> {
         "<" => "lt",
         "<=" => "lte",
         "unequal" => "not_equals",
+        "between" => "between",
         _ => "equals",
     };
+    let set_op = match method {
+        "intersection" | "union" | "identity" => method,
+        "equal" => "set_equal",
+        "empty" => "empty",
+        "not-empty" => "not_empty",
+        _ => "union",
+    };
     let (field, op, value) = match property {
-        "name" | "url" => (property.to_string(), string_op.to_string(), value),
+        "name" | "url" | "camera" => (property.to_string(), string_op.to_string(), value),
         "annotation" | "comments" => ("notes".to_string(), string_op.to_string(), value),
         "folderName" => ("folder".to_string(), string_op.to_string(), value),
-        "tags" => ("tag".to_string(), string_op.to_string(), value),
-        "folders" => ("folder".to_string(), string_op.to_string(), value),
-        "width" | "height" => (property.to_string(), numeric_op.to_string(), value),
+        "tags" => ("tag".to_string(), set_op.to_string(), value),
+        "folders" => ("folder".to_string(), set_op.to_string(), value),
+        "width" | "height" => (
+            property.to_string(),
+            numeric_op.to_string(),
+            scaled_numeric_value(&raw_value, 1.0),
+        ),
         "fileSize" => {
             let multiplier = match rule.get("unit").and_then(Value::as_str) {
-                Some("mb") => 1024.0 * 1024.0,
-                _ => 1024.0,
+                Some("kb") => 1024.0,
+                _ => 1024.0 * 1024.0,
             };
-            let bytes = value.parse::<f64>().unwrap_or(0.0) * multiplier;
             (
                 "size".to_string(),
                 numeric_op.to_string(),
-                bytes.round().to_string(),
+                scaled_numeric_value(&raw_value, multiplier),
+            )
+        }
+        "duration" => {
+            let multiplier = match rule.get("unit").and_then(Value::as_str) {
+                Some("h") => 3600.0,
+                Some("m") => 60.0,
+                _ => 1.0,
+            };
+            (
+                "duration".to_string(),
+                numeric_op.to_string(),
+                scaled_numeric_value(&raw_value, multiplier),
             )
         }
         "rating" => {
-            let rating = if value == "none" { "0".into() } else { value };
-            ("rating".to_string(), numeric_op.to_string(), rating)
-        }
-        "type" => {
-            if matches!(value.as_str(), "video" | "audio" | "font") {
-                ("kind".to_string(), string_op.to_string(), value)
+            let rating = if method == "contain" {
+                value
+            } else if value == "none" {
+                "0".into()
             } else {
-                ("extension".to_string(), string_op.to_string(), value)
+                value
+            };
+            let op = if method == "contain" {
+                "contains"
+            } else {
+                numeric_op
+            };
+            ("rating".to_string(), op.to_string(), rating)
+        }
+        "type" => (
+            "type".into(),
+            if method == "unequal" {
+                "not_equals"
+            } else {
+                "equal"
             }
-        }
-        "shape" => match value.as_str() {
-            "landscape" => ("width".to_string(), "gt".to_string(), "height".to_string()),
-            "portrait" => ("height".to_string(), "gt".to_string(), "width".to_string()),
-            _ => return None,
-        },
-        "createTime" | "mtime" | "btime" | "timestamp" if method == "within" => {
-            ("createdWithinDays".to_string(), "lte".to_string(), value)
-        }
+            .into(),
+            value,
+        ),
+        "shape" => ("shape".to_string(), string_op.to_string(), value),
+        "createTime" | "btime" | "timestamp" => (property.to_string(), method.to_string(), value),
+        "mtime" => ("mtime".to_string(), method.to_string(), value),
+        "color" => ("color".to_string(), method.to_string(), value),
+        "fontActivated" => (
+            "fontActivated".to_string(),
+            method.to_string(),
+            String::new(),
+        ),
+        "bpm" | "iso" | "aperture" | "focalLength" | "shutter" => (
+            property.to_string(),
+            numeric_op.to_string(),
+            scaled_numeric_value(&raw_value, 1.0),
+        ),
         _ => return None,
     };
-    if field == "width" && value == "height" {
-        return Some(SmartRule {
-            field: "landscape".into(),
-            op: "equals".into(),
-            value: "true".into(),
-        });
-    }
-    if field == "height" && value == "width" {
-        return Some(SmartRule {
-            field: "portrait".into(),
-            op: "equals".into(),
-            value: "true".into(),
-        });
-    }
     Some(SmartRule { field, op, value })
+}
+
+fn scaled_numeric_value(value: &Value, multiplier: f64) -> String {
+    fn scaled(value: &Value, multiplier: f64) -> Value {
+        value
+            .as_f64()
+            .map(|number| Value::from((number * multiplier).round()))
+            .unwrap_or_else(|| value.clone())
+    }
+
+    match value {
+        Value::Array(values) if values.len() > 1 => Value::Array(
+            values
+                .iter()
+                .map(|value| scaled(value, multiplier))
+                .collect(),
+        )
+        .to_string(),
+        Value::Array(values) => values
+            .first()
+            .map(|value| scaled(value, multiplier))
+            .unwrap_or(Value::Null)
+            .to_string()
+            .trim_matches('"')
+            .to_string(),
+        value => scaled(value, multiplier)
+            .to_string()
+            .trim_matches('"')
+            .to_string(),
+    }
 }
 
 fn collect_eagle_folder_names(
@@ -1557,6 +2337,68 @@ pub struct ImportReport {
     pub errors: Vec<String>,
 }
 
+fn numeric_text(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text
+            .split_whitespace()
+            .next()?
+            .trim_start_matches('f')
+            .trim_start_matches('F')
+            .trim_start_matches('/')
+            .parse()
+            .ok(),
+        _ => None,
+    }
+}
+
+fn shutter_text(value: Option<&Value>) -> Option<f64> {
+    let text = value?.as_str()?;
+    if let Some((_, denominator)) = text.split_once('/') {
+        denominator.split_whitespace().next()?.parse::<f64>().ok()
+    } else {
+        numeric_text(Some(value?))
+    }
+}
+
+fn eagle_folder_tree(folder_ids: &std::collections::HashMap<String, String>) -> Vec<Value> {
+    fn children_at(
+        folder_ids: &std::collections::HashMap<String, String>,
+        parent: Option<&str>,
+    ) -> Vec<Value> {
+        let mut names = folder_ids
+            .keys()
+            .filter(|name| {
+                let actual_parent = name.rsplit_once('/').map(|(parent, _)| parent);
+                actual_parent == parent
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+            .into_iter()
+            .map(|name| {
+                let leaf = name.rsplit('/').next().unwrap_or(&name);
+                json!({
+                    "id": folder_ids.get(&name).cloned().unwrap_or_else(|| stable_catalog_id("folder", &name)),
+                    "name": leaf,
+                    "children": children_at(folder_ids, Some(&name)),
+                    "isExpand": true,
+                })
+            })
+            .collect()
+    }
+    children_at(folder_ids, None)
+}
+
+fn json_object_with_folder(folder: Option<Value>) -> Value {
+    let folders = folder.map(|folder| vec![folder]).unwrap_or_default();
+    json!({
+        "folders": folders,
+        "smartFolders": [],
+    })
+}
+
 fn stable_catalog_id(prefix: &str, value: &str) -> String {
     let digest = hex::encode(Sha256::digest(value.as_bytes()));
     format!("{prefix}-{}", &digest[..16])
@@ -1572,6 +2414,14 @@ struct AssetRow {
     extension: String,
     mime: String,
     size_bytes: u64,
+    duration_seconds: Option<f64>,
+    camera: Option<String>,
+    iso: Option<f64>,
+    aperture: Option<f64>,
+    focal_length: Option<f64>,
+    shutter_speed: Option<f64>,
+    captured_at: Option<String>,
+    bpm: Option<f64>,
     width: Option<u32>,
     height: Option<u32>,
     rating: u8,
@@ -1597,6 +2447,17 @@ impl AssetRow {
             extension: self.extension,
             mime: self.mime,
             size_bytes: self.size_bytes,
+            duration_seconds: self.duration_seconds,
+            camera: self.camera,
+            iso: self.iso,
+            aperture: self.aperture,
+            focal_length: self.focal_length,
+            shutter_speed: self.shutter_speed,
+            captured_at: self
+                .captured_at
+                .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
+                .map(|value| value.with_timezone(&Utc)),
+            bpm: self.bpm,
             width: self.width,
             height: self.height,
             rating: self.rating,
@@ -1669,14 +2530,14 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
         image.save(info.join("reference.png")).unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"star":4}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"star":4,"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
         )
         .unwrap();
 
@@ -1695,13 +2556,67 @@ mod tests {
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
         let smart_folders = library.smart_folders().unwrap();
-        assert!(
-            smart_folders
-                .iter()
-                .any(|folder| folder.name == "Best print")
-        );
+        let parent = smart_folders
+            .iter()
+            .find(|folder| folder.name == "Best print")
+            .expect("parent smart folder");
+        assert_eq!(parent.conditions.len(), 1);
+        assert_eq!(parent.conditions[0].match_mode, "AND");
+        let child = smart_folders
+            .iter()
+            .find(|folder| folder.name == "Child print")
+            .expect("child smart folder");
+        assert_eq!(child.parent.as_deref(), Some("SMART1"));
+        let duplicates = std::collections::HashSet::new();
+        assert!(child.matches_in_catalog(asset, &duplicates, &smart_folders));
+        assert_eq!(asset.duration_seconds, Some(12.5));
+        assert_eq!(asset.bpm, Some(128.0));
+        assert_eq!(asset.camera.as_deref(), Some("Test Camera"));
+        assert_eq!(asset.iso, Some(400.0));
+        assert_eq!(asset.aperture, Some(2.8));
+        assert_eq!(asset.focal_length, Some(35.0));
+        assert_eq!(asset.shutter_speed, Some(125.0));
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(eagle);
+    }
+
+    #[test]
+    fn exports_and_imports_eaglepack_roundtrip() {
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-pack-source-{}", Uuid::new_v4()));
+        let target_root =
+            std::env::temp_dir().join(format!("aerie-pack-target-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-pack-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("packed.png");
+        image::RgbImage::from_fn(12, 12, |_x, _y| image::Rgb([120, 30, 220]))
+            .save(&seed)
+            .unwrap();
+        let mut source = Library::open(source_root.clone()).unwrap();
+        let report = source.import_paths(&[seed]).unwrap();
+        let mut asset = report.assets[0].clone();
+        asset.name = "packed.png".into();
+        asset.rating = 5;
+        asset.notes = "pack note".into();
+        asset.tags = vec!["pack".into()];
+        asset.folders = vec!["Inspiration/Print".into()];
+        source.update_asset(&asset).unwrap();
+        let pack = seed_dir.join("selection.eaglepack");
+        source.export_eaglepack(&[asset], &pack).unwrap();
+
+        let mut target = Library::open(target_root.clone()).unwrap();
+        let report = target.import_paths(&[pack]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(report.imported, 1);
+        let imported = &report.assets[0];
+        assert_eq!(imported.name, "packed.png");
+        assert_eq!(imported.rating, 5);
+        assert_eq!(imported.notes, "pack note");
+        assert_eq!(imported.tags, vec!["pack"]);
+        assert_eq!(imported.folders, vec!["Inspiration/Print"]);
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(target_root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 
     #[test]

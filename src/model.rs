@@ -13,6 +13,22 @@ pub struct Asset {
     pub extension: String,
     pub mime: String,
     pub size_bytes: u64,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub camera: Option<String>,
+    #[serde(default)]
+    pub iso: Option<f64>,
+    #[serde(default)]
+    pub aperture: Option<f64>,
+    #[serde(default)]
+    pub focal_length: Option<f64>,
+    #[serde(default)]
+    pub shutter_speed: Option<f64>,
+    #[serde(default)]
+    pub captured_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub bpm: Option<f64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub rating: u8,
@@ -147,6 +163,7 @@ pub enum SortMode {
     Name,
     Size,
     Rating,
+    Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,9 +270,31 @@ pub struct SmartFolder {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
     pub match_any: bool,
     #[serde(default)]
     pub rules: Vec<SmartRule>,
+    #[serde(default)]
+    pub conditions: Vec<SmartCondition>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmartCondition {
+    #[serde(default)]
+    pub rules: Vec<SmartRule>,
+    #[serde(default = "default_condition_match", rename = "match")]
+    pub match_mode: String,
+    #[serde(default = "default_condition_boolean")]
+    pub boolean: String,
+}
+
+fn default_condition_match() -> String {
+    "OR".into()
+}
+
+fn default_condition_boolean() -> String {
+    "TRUE".into()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -272,6 +311,28 @@ impl SmartFolder {
         asset: &Asset,
         duplicate_hashes: &std::collections::HashSet<String>,
     ) -> bool {
+        if !self.conditions.is_empty() {
+            return self.conditions.iter().all(|condition| {
+                let matched = if condition.rules.is_empty() {
+                    false
+                } else {
+                    let matches = condition
+                        .rules
+                        .iter()
+                        .map(|rule| rule.matches(asset, duplicate_hashes));
+                    if condition.match_mode.eq_ignore_ascii_case("AND") {
+                        matches.fold(true, |acc, value| acc && value)
+                    } else {
+                        matches.fold(false, |acc, value| acc || value)
+                    }
+                };
+                if condition.boolean.eq_ignore_ascii_case("FALSE") {
+                    !matched
+                } else {
+                    matched
+                }
+            });
+        }
         if self.rules.is_empty() {
             return false;
         }
@@ -284,6 +345,36 @@ impl SmartFolder {
         } else {
             matches.fold(true, |acc, value| acc && value)
         }
+    }
+
+    pub fn matches_in_catalog(
+        &self,
+        asset: &Asset,
+        duplicate_hashes: &std::collections::HashSet<String>,
+        catalog: &[SmartFolder],
+    ) -> bool {
+        self.matches_in_catalog_depth(asset, duplicate_hashes, catalog, 0)
+    }
+
+    fn matches_in_catalog_depth(
+        &self,
+        asset: &Asset,
+        duplicate_hashes: &std::collections::HashSet<String>,
+        catalog: &[SmartFolder],
+        depth: usize,
+    ) -> bool {
+        if depth > 24 || !self.matches(asset, duplicate_hashes) {
+            return false;
+        }
+        let Some(parent_id) = &self.parent else {
+            return true;
+        };
+        catalog
+            .iter()
+            .find(|folder| &folder.id == parent_id)
+            .is_none_or(|parent| {
+                parent.matches_in_catalog_depth(asset, duplicate_hashes, catalog, depth + 1)
+            })
     }
 }
 
@@ -301,14 +392,82 @@ impl SmartRule {
             "mime" => compare_text(&asset.mime, &self.op, value),
             "notes" | "annotation" => compare_text(&asset.notes, &self.op, value),
             "url" => compare_text(&asset.url, &self.op, value),
+            "type" => {
+                let result = match value {
+                    "video" | "videos" => asset.is_video(),
+                    "audio" => asset.is_audio(),
+                    "font" => asset.is_font(),
+                    "powerpoint" => matches!(asset.extension.as_str(), "ppt" | "pptx" | "potx"),
+                    "presentation" => matches!(asset.extension.as_str(), "ppt" | "key" | "pptx"),
+                    "excel" => matches!(asset.extension.as_str(), "xls" | "xlsx"),
+                    "word" => matches!(asset.extension.as_str(), "doc" | "docx"),
+                    "url" => asset.extension == "url",
+                    other => asset.extension == other,
+                };
+                compare_bool(result, &self.op, "true")
+            }
             "kind" => compare_text(asset.kind(), &self.op, value),
+            "color" => {
+                if self.op == "grayscale" {
+                    !asset.palette.is_empty()
+                        && asset.palette.iter().all(|color| {
+                            parse_hex_color(color).is_some_and(|(r, g, b)| {
+                                (r - g).abs() < 8.0 && (r - b).abs() < 8.0 && (g - b).abs() < 8.0
+                            })
+                        })
+                } else {
+                    let threshold = if self.op == "accuracy" { 20.0 } else { 42.0 };
+                    asset.palette.iter().any(|color| {
+                        color.eq_ignore_ascii_case(value)
+                            || color_distance(color, value) < threshold
+                    })
+                }
+            }
             "tag" | "tags" => compare_list(&asset.tags, &self.op, value),
             "folder" | "folders" => compare_list(&asset.folders, &self.op, value),
-            "rating" | "star" => compare_number(asset.rating as f64, &self.op, value),
+            "rating" | "star" => {
+                if self.op == "contains" || self.op == "contain" {
+                    expected_values(value).iter().any(|expected| {
+                        expected
+                            .parse::<u8>()
+                            .is_ok_and(|rating| rating == asset.rating)
+                            || (expected == "none" && asset.rating == 0)
+                    })
+                } else {
+                    compare_number(asset.rating as f64, &self.op, value)
+                }
+            }
             "width" => compare_option_number(asset.width.map(f64::from), &self.op, value),
             "height" => compare_option_number(asset.height.map(f64::from), &self.op, value),
-            "size" | "size_bytes" => compare_number(asset.size_bytes as f64, &self.op, value),
+            "size" | "size_bytes" | "fileSize" => {
+                compare_number(asset.size_bytes as f64, &self.op, value)
+            }
+            "duration" | "duration_seconds" => {
+                compare_option_number(asset.duration_seconds, &self.op, value)
+            }
+            "camera" => compare_text(asset.camera.as_deref().unwrap_or(""), &self.op, value),
+            "iso" => compare_option_number(asset.iso, &self.op, value),
+            "aperture" => compare_option_number(asset.aperture, &self.op, value),
+            "focalLength" | "focal_length" => {
+                compare_option_number(asset.focal_length, &self.op, value)
+            }
+            "shutter" | "shutter_speed" => {
+                compare_option_number(asset.shutter_speed, &self.op, value)
+            }
+            "bpm" => compare_option_number(asset.bpm, &self.op, value),
             "trashed" | "isDeleted" => compare_bool(asset.trashed, &self.op, value),
+            "fontActivated" => {
+                let activated = dirs::home_dir().is_some_and(|home| {
+                    home.join(".local/share/fonts/aerie")
+                        .join(format!("{}.{}", asset.id, asset.extension))
+                        .exists()
+                });
+                match self.op.as_str() {
+                    "activate" => activated,
+                    "deactivate" => !activated,
+                    _ => compare_bool(activated, &self.op, value),
+                }
+            }
             "duplicate" => compare_bool(duplicate_hashes.contains(&asset.sha256), &self.op, value),
             "landscape" => compare_bool(
                 match (asset.width, asset.height) {
@@ -326,6 +485,36 @@ impl SmartRule {
                 &self.op,
                 value,
             ),
+            "shape" => {
+                let shape = match (asset.width, asset.height) {
+                    (Some(width), Some(height)) if width > height => {
+                        if width as f64 / height as f64 >= 2.5 {
+                            "panoramic-landscape"
+                        } else {
+                            "landscape"
+                        }
+                    }
+                    (Some(width), Some(height)) if height > width => {
+                        if height as f64 / width as f64 >= 2.5 {
+                            "panoramic-portrait"
+                        } else {
+                            "portrait"
+                        }
+                    }
+                    (Some(_), Some(_)) => "square",
+                    _ => "",
+                };
+                compare_text(shape, &self.op, value)
+            }
+            "timestamp" => asset
+                .captured_at
+                .is_some_and(|captured| compare_date(captured, &self.op, value)),
+            "createTime" | "btime" | "imported_at" => {
+                compare_date(asset.imported_at, &self.op, value)
+            }
+            "mtime" | "modified_at" => asset
+                .modified_at
+                .is_some_and(|modified| compare_date(modified, &self.op, value)),
             "createdWithinDays" | "imported_within_days" => {
                 let days = value.parse::<i64>().unwrap_or(0);
                 let age = chrono::Utc::now() - asset.imported_at;
@@ -343,37 +532,97 @@ impl SmartRule {
 }
 
 fn compare_text(actual: &str, op: &str, expected: &str) -> bool {
-    let actual = actual.to_lowercase();
-    let expected = expected.to_lowercase();
+    let actual_lower = actual.to_lowercase();
+    let expected_lower = expected.to_lowercase();
     match op {
-        "equals" | "=" | "is" => actual == expected,
-        "not_equals" | "!=" | "is_not" => actual != expected,
-        "contains" => actual.contains(&expected),
-        "not_contains" => !actual.contains(&expected),
-        "starts_with" => actual.starts_with(&expected),
-        "ends_with" => actual.ends_with(&expected),
+        "equals" | "=" | "is" | "equal" => actual_lower == expected_lower,
+        "not_equals" | "!=" | "is_not" | "unequal" => actual_lower != expected_lower,
+        "contains" | "contain" => actual_lower.contains(&expected_lower),
+        "not_contains" | "uncontain" => !actual_lower.contains(&expected_lower),
+        "starts_with" | "startWith" => actual_lower.starts_with(&expected_lower),
+        "ends_with" | "endWith" => actual_lower.ends_with(&expected_lower),
         "empty" | "is_empty" => actual.is_empty(),
-        "not_empty" => !actual.is_empty(),
+        "not_empty" | "not-empty" => !actual.is_empty(),
+        "regex" => regex::Regex::new(expected).is_ok_and(|regex| regex.is_match(actual)),
         _ => compare_number(actual.parse().unwrap_or(f64::NAN), op, expected),
     }
 }
 
 fn compare_list(actual: &[String], op: &str, expected: &str) -> bool {
     match op {
-        "empty" | "is_empty" => actual.is_empty(),
-        "not_empty" => !actual.is_empty(),
-        "not_contains" | "not_equals" | "!=" => !actual
+        "empty" | "is_empty" | "not-empty" if op == "empty" || op == "is_empty" => {
+            actual.is_empty()
+        }
+        "not_empty" | "not-empty" => !actual.is_empty(),
+        "union" => expected_values(expected).iter().any(|expected| {
+            actual
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(expected))
+        }),
+        "intersection" => expected_values(expected).iter().all(|expected| {
+            actual
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(expected))
+        }),
+        "set_equal" => {
+            let mut actual = actual
+                .iter()
+                .map(|value| value.to_lowercase())
+                .collect::<Vec<_>>();
+            let mut expected = expected_values(expected)
+                .iter()
+                .map(|value| value.to_lowercase())
+                .collect::<Vec<_>>();
+            actual.sort();
+            expected.sort();
+            actual == expected
+        }
+        "identity" => !expected_values(expected).iter().any(|expected| {
+            actual
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(expected))
+        }),
+        "not_contains" | "not_equals" | "!=" | "uncontain" => !actual
             .iter()
             .any(|value| value.eq_ignore_ascii_case(expected)),
         _ => actual.iter().any(|value| compare_text(value, op, expected)),
     }
 }
 
+fn expected_values(value: &str) -> Vec<String> {
+    if let Ok(values) = serde_json::from_str::<Vec<String>>(value) {
+        return values;
+    }
+    if let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(value) {
+        return values
+            .into_iter()
+            .map(|value| match value {
+                serde_json::Value::String(value) => value,
+                other => other.to_string(),
+            })
+            .collect();
+    }
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn compare_number<N: ToString>(actual: f64, op: &str, expected: N) -> bool {
-    let expected = expected.to_string().parse::<f64>().unwrap_or(f64::NAN);
+    let expected_string = expected.to_string();
+    if op == "between" {
+        let values = expected_values(&expected_string)
+            .iter()
+            .filter_map(|value| value.parse::<f64>().ok())
+            .collect::<Vec<_>>();
+        return values.len() >= 2 && actual >= values[0] && actual <= values[1];
+    }
+    let expected = expected_string.parse::<f64>().unwrap_or(f64::NAN);
     match op {
-        "equals" | "=" | "is" => actual == expected,
-        "not_equals" | "!=" | "is_not" => actual != expected,
+        "equals" | "=" | "is" | "equal" => actual == expected,
+        "not_equals" | "!=" | "is_not" | "unequal" => actual != expected,
         "gt" | ">" => actual > expected,
         "gte" | ">=" => actual >= expected,
         "lt" | "<" => actual < expected,
@@ -382,14 +631,79 @@ fn compare_number<N: ToString>(actual: f64, op: &str, expected: N) -> bool {
     }
 }
 
+fn compare_date(actual: chrono::DateTime<chrono::Utc>, op: &str, expected: &str) -> bool {
+    if op == "within" {
+        let days = expected.parse::<i64>().unwrap_or(0);
+        return (chrono::Utc::now() - actual).num_days() <= days;
+    }
+    if op == "between" {
+        let values = expected_values(expected);
+        if values.len() < 2 {
+            return false;
+        }
+        return parse_date(&values[0]).is_some_and(|start| actual >= start)
+            && parse_date(&values[1]).is_some_and(|end| actual <= end + chrono::Duration::days(1));
+    }
+    let Some(expected_date) = parse_date(expected) else {
+        return false;
+    };
+    match op {
+        "on" | "equals" | "equal" => actual.date_naive() == expected_date.date_naive(),
+        "before" => actual < expected_date + chrono::Duration::days(1),
+        "after" => actual > expected_date,
+        _ => false,
+    }
+}
+
+fn parse_date(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Ok(timestamp) = value.parse::<i64>() {
+        let milliseconds = if timestamp > 10_000_000_000 {
+            timestamp
+        } else {
+            timestamp * 1000
+        };
+        return chrono::DateTime::from_timestamp_millis(milliseconds);
+    }
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .map(|date| chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(date, chrono::Utc))
+        .or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .ok()
+                .map(|date| date.with_timezone(&chrono::Utc))
+        })
+}
+
 fn compare_option_number(actual: Option<f64>, op: &str, expected: &str) -> bool {
     if op == "empty" || op == "is_empty" {
         return actual.is_none();
     }
-    if op == "not_empty" {
+    if op == "not_empty" || op == "not-empty" {
         return actual.is_some();
     }
     actual.is_some_and(|actual| compare_number(actual, op, expected))
+}
+
+fn parse_hex_color(value: &str) -> Option<(f32, f32, f32)> {
+    let value = value.trim_start_matches('#');
+    if value.len() < 6 {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&value[0..2], 16).ok()? as f32,
+        u8::from_str_radix(&value[2..4], 16).ok()? as f32,
+        u8::from_str_radix(&value[4..6], 16).ok()? as f32,
+    ))
+}
+
+fn color_distance(a: &str, b: &str) -> f32 {
+    match (parse_hex_color(a), parse_hex_color(b)) {
+        (Some((ar, ag, ab)), Some((br, bg, bb))) => {
+            ((ar - br).powi(2) + (ag - bg).powi(2) + (ab - bb).powi(2)).sqrt()
+        }
+        _ => 500.0,
+    }
 }
 
 fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
@@ -405,32 +719,38 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
         SmartFolder {
             id: "recent".into(),
             name: "Added this week".into(),
+            parent: None,
             match_any: false,
             rules: vec![SmartRule {
                 field: "createdWithinDays".into(),
                 op: "lte".into(),
                 value: "7".into(),
             }],
+            conditions: Vec::new(),
         },
         SmartFolder {
             id: "five-stars".into(),
             name: "Five stars".into(),
+            parent: None,
             match_any: false,
             rules: vec![SmartRule {
                 field: "rating".into(),
                 op: "equals".into(),
                 value: "5".into(),
             }],
+            conditions: Vec::new(),
         },
         SmartFolder {
             id: "duplicates".into(),
             name: "Duplicates".into(),
+            parent: None,
             match_any: false,
             rules: vec![SmartRule {
                 field: "duplicate".into(),
                 op: "equals".into(),
                 value: "true".into(),
             }],
+            conditions: Vec::new(),
         },
     ]
 }
@@ -451,6 +771,14 @@ mod tests {
             extension: "jpg".into(),
             mime: "image/jpeg".into(),
             size_bytes: 100,
+            duration_seconds: None,
+            camera: None,
+            iso: None,
+            aperture: None,
+            focal_length: None,
+            shutter_speed: None,
+            captured_at: None,
+            bpm: None,
             width: Some(800),
             height: Some(600),
             rating: 5,
@@ -467,6 +795,7 @@ mod tests {
         let folder = SmartFolder {
             id: "test".into(),
             name: "Test".into(),
+            parent: None,
             match_any: false,
             rules: vec![
                 SmartRule {
@@ -485,6 +814,7 @@ mod tests {
                     value: "true".into(),
                 },
             ],
+            conditions: Vec::new(),
         };
         assert!(folder.matches(&asset, &duplicates));
     }

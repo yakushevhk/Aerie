@@ -16,17 +16,17 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, trash/restore and permanent deletion
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
-- Grid, waterfall and list layouts with persistent view preferences
+- Grid, waterfall, justified and list layouts with persistent view preferences
 - Keyboard navigation, quick preview, clipboard import and drag-and-drop import
 - Batch export and removable tag/folder badges
-- Editable smart folders with a multi-row rule builder and any/all matching
+- Visual smart-folder builder with field/operator/value rows, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, batch rename and duplicate resolution
-- Comments, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
-- Library backup, `.aerielib` merge import and CSV metadata export
+- Comments with inspector add/edit/delete UI, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
+- Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local heuristic text/visual similarity search endpoints
-- Audio waveform/playback and font preview/activation; PDF/RAW/design-file preview fallbacks
+- Audio waveform/BPM metadata/playback and font preview/activation; PDF/RAW/design/Office text previews plus OBJ/STL wireframe thumbnails
 - Library switching, local library history and per-library preferences
-- Eagle `.library` import for originals, tags, folder hierarchy, smart folders, annotations, ratings, URLs and trash state
+- Eagle `.library` import for originals, tags, folder hierarchy, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface
 - CLI importer: `cargo run --bin aerie-import -- <paths...>`
 
@@ -84,7 +84,7 @@ The JSON sidecars are redundant exports of database metadata intended for sync, 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are justified layout, true embedding-based semantic search, Office/3D previews, Eaglepack interchange, plugin hooks, embedded media playback and deeper Eagle rule compatibility.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are true embedding-based semantic search, legacy Office/GLB/FBX rendering, plugin hooks, embedded media playback, true grid virtualization and the deepest application-specific Eagle state compatibility.
 
 ## License
 

@@ -1,5 +1,5 @@
 use crate::library::Library;
-use crate::model::{Asset, SmartFolder, SmartRule};
+use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -624,37 +624,64 @@ fn handle(
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-            let rules = body_json
-                .get("rules")
+            let mut conditions = body_json
+                .get("conditions")
                 .and_then(Value::as_array)
-                .map(|rules| {
-                    rules
+                .map(|conditions| {
+                    conditions
                         .iter()
-                        .filter_map(|rule| {
-                            Some(SmartRule {
-                                field: rule
-                                    .get("field")
-                                    .or_else(|| rule.get("property"))
-                                    .and_then(Value::as_str)?
-                                    .to_string(),
-                                op: rule
-                                    .get("op")
-                                    .or_else(|| rule.get("method"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("contains")
-                                    .to_string(),
-                                value: rule
-                                    .get("value")
-                                    .map(|value| match value {
-                                        Value::String(text) => text.clone(),
-                                        other => other.to_string(),
-                                    })
-                                    .unwrap_or_default(),
-                            })
-                        })
-                        .collect::<Vec<_>>()
+                        .filter_map(crate::library::convert_eagle_condition)
+                        .collect::<Vec<SmartCondition>>()
                 })
                 .unwrap_or_default();
+            let parse_rule = |rule: &Value| {
+                if rule.get("property").is_some() {
+                    return crate::library::convert_eagle_rule(rule);
+                }
+                Some(SmartRule {
+                    field: rule.get("field").and_then(Value::as_str)?.to_string(),
+                    op: rule
+                        .get("op")
+                        .or_else(|| rule.get("method"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("contains")
+                        .to_string(),
+                    value: rule
+                        .get("value")
+                        .map(|value| match value {
+                            Value::String(text) => text.clone(),
+                            other => other.to_string(),
+                        })
+                        .unwrap_or_default(),
+                })
+            };
+            let mut rules = body_json
+                .get("rules")
+                .and_then(Value::as_array)
+                .map(|rules| rules.iter().filter_map(parse_rule).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if rules.is_empty() && !conditions.is_empty() {
+                rules = conditions
+                    .iter()
+                    .flat_map(|condition| condition.rules.clone())
+                    .collect();
+            }
+            if conditions.is_empty() && !rules.is_empty() {
+                conditions = vec![SmartCondition {
+                    rules: rules.clone(),
+                    match_mode: if body_json
+                        .get("matchAny")
+                        .or_else(|| body_json.get("match_any"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        "OR".into()
+                    } else {
+                        "AND".into()
+                    },
+                    boolean: "TRUE".into(),
+                }];
+            }
             if rules.is_empty() {
                 anyhow::bail!("smart folder requires at least one rule");
             }
@@ -667,6 +694,11 @@ fn handle(
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 rules,
+                parent: body_json
+                    .get("parent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                conditions,
             };
             library.save_smart_folder(&folder)?;
             Ok(json!(folder))
@@ -682,22 +714,24 @@ fn handle(
         (Method::Get, "/api/v2/smartFolder/getItems")
         | (Method::Post, "/api/v2/smartFolder/getItems") => with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
-            let folder = library
-                .smart_folders()?
-                .into_iter()
+            let smart_folders = library.smart_folders()?;
+            let folder = smart_folders
+                .iter()
                 .find(|folder| folder.id == id)
                 .ok_or_else(|| anyhow::anyhow!("smart folder not found"))?;
             let assets = library.assets()?;
             let duplicates = duplicate_hashes(&assets);
             let matching = assets
                 .into_iter()
-                .filter(|asset| !asset.trashed && folder.matches(asset, &duplicates))
+                .filter(|asset| {
+                    !asset.trashed && folder.matches_in_catalog(asset, &duplicates, &smart_folders)
+                })
                 .collect::<Vec<_>>();
             paginate(matching, &query, &body_json)
         }),
         (Method::Get, "/api/v2/smartFolder/getRules") => Ok(json!({
-            "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","trashed","duplicate","createdWithinDays","modified_within_days"],
-            "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","gt","gte","lt","lte","empty","not_empty"]
+            "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","duration","color","shape","type","createTime","mtime","btime","timestamp","fontActivated","trashed","duplicate","createdWithinDays","modified_within_days"],
+            "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
         (Method::Get, "/api/v2/aiSearch/isInstalled") => {
             Ok(json!({ "installed": true, "implementation": "local heuristic visual/text search" }))

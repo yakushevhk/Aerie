@@ -11,24 +11,24 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`), multi-term matching and FTS-backed persistence; no semantic embedding model yet |
 | Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, folder/tag catalogs and renaming |
-| Comments | Partial | API-backed item comments; no inspector UI yet |
-| Font activation | Partial | Linux user-font activation/deactivation through fontconfig |
+| Comments | Implemented | API-backed item comments with inspector add/edit/delete UI |
+| Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
-| Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design thumbnails where renderers exist; large libraries render incrementally |
-| Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size/rating, broad kind filters, persistent preferences |
+| Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design/Office/3D thumbnails where renderers exist; large libraries render incrementally rather than true virtualization |
+| Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size/rating/duration sorting, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Broad v2/legacy item, folder, tag, smart-folder, comments, thumbnail, library and AI-search surface on 41595 |
-| Import Eagle `.library` | Partial | Originals, core metadata, folder paths and approximated smart folders; original IDs/hierarchy metadata not preserved exactly |
-| Smart folders | Implemented | Editable rules in UI/API, imported Eagle rules approximated; advanced Eagle rule types incomplete |
-| List/waterfall/justified layouts | Partial | Grid, waterfall and list implemented; justified layout missing |
+| Import Eagle `.library` | Partial | Originals, core metadata, folder hierarchy, nested smart conditions, EXIF/audio metadata and trash state imported; original IDs and some application-specific ordering/state are not preserved exactly |
+| Smart folders | Implemented | Visual field/operator/value builder, nested Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
+| List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and list layouts implemented |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Minimal unpacked Chromium extension, page screenshot capture, image/link capture, visible-tab screenshot and clipboard URLs |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
 | Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus external `ffplay` playback control; no embedded transport yet |
-| RAW/PDF/Office/design-file previews | Partial | PDF plus ImageMagick RAW/design fallbacks; Office previews missing |
-| 3D model previews | Missing | Requires a 3D renderer |
+| RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
+| 3D model previews | Partial | Pure-Rust OBJ and STL wireframe thumbnails; GLB/FBX/COLLADA remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
-| Export/Eaglepack/CSV | Partial | Batch export of managed originals plus `metadata.csv`; Eaglepack missing |
+| Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip |
 | Plugin API/MCP | Missing | Local HTTP API is the first integration surface |
 | AI semantic search | Partial | Local heuristic text and palette-similarity endpoints; no semantic embedding model yet |
 | Cloud sync/sharing | Not planned as a backend | Open file format is intended to be sync-tool friendly |
