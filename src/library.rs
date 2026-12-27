@@ -5463,7 +5463,7 @@ mod tests {
         })
         .save(&source)
         .unwrap();
-        let library = Library::open(root.clone()).unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
         let report = library.import_paths(&[source]).unwrap();
         assert_eq!(report.failed, 0, "{:?}", report.errors);
         let embedding = library
