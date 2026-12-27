@@ -822,7 +822,7 @@ impl Library {
             font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "pdf" {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(asset.extension.as_str(), "obj" | "stl") {
+        } else if matches!(asset.extension.as_str(), "obj" | "stl" | "glb") {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -1215,7 +1215,7 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "obj" | "stl") {
+        } else if matches!(extension.as_str(), "obj" | "stl" | "glb") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -1469,7 +1469,7 @@ fn audio_waveform_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         .arg(source)
         .args([
             "-filter_complex",
-            "[1:a]showwavespic=s=560x320:colors=0x3975f5[w];[0:v][w]overlay=0:0",
+            "[1:a]showwavespic=s=560x320:colors=0x3975f5,format=rgba,colorkey=color=black:similarity=0.08:blend=0[w];[0:v][w]overlay=0:0",
             "-frames:v",
             "1",
         ])
@@ -1533,10 +1533,10 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_lowercase();
-    let (vertices, edges) = if extension == "obj" {
-        parse_obj_wireframe(source)?
-    } else {
-        parse_stl_wireframe(source)?
+    let (vertices, edges) = match extension.as_str() {
+        "obj" => parse_obj_wireframe(source)?,
+        "glb" => parse_glb_wireframe(source)?,
+        _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
         bail!("model has no drawable wireframe");
@@ -1672,6 +1672,183 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
         }
     }
     Ok((vertices, edges))
+}
+
+fn parse_glb_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let bytes = fs::read(source)?;
+    if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+        bail!("invalid GLB header");
+    }
+    let json_length = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+    if &bytes[16..20] != b"JSON" || 20 + json_length + 8 > bytes.len() {
+        bail!("invalid GLB JSON chunk");
+    }
+    let json_bytes = &bytes[20..20 + json_length];
+    let json_length_trimmed = json_bytes
+        .iter()
+        .rposition(|byte| *byte != 0)
+        .map(|index| index + 1)
+        .unwrap_or_default();
+    let json: Value = serde_json::from_slice(&json_bytes[..json_length_trimmed])?;
+    let mut offset = 20 + json_length;
+    let bin_length = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?) as usize;
+    if &bytes[offset + 4..offset + 8] != b"BIN\0" {
+        bail!("invalid GLB binary chunk");
+    }
+    offset += 8;
+    let end = (offset + bin_length).min(bytes.len());
+    let bin = &bytes[offset..end];
+    let primitive = json
+        .get("meshes")
+        .and_then(Value::as_array)
+        .and_then(|meshes| meshes.first())
+        .and_then(|mesh| mesh.get("primitives"))
+        .and_then(Value::as_array)
+        .and_then(|primitives| primitives.first())
+        .ok_or_else(|| anyhow::anyhow!("GLB has no mesh primitive"))?;
+    let position_index = primitive
+        .get("attributes")
+        .and_then(|attributes| attributes.get("POSITION"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("GLB mesh has no positions"))?;
+    let positions = glb_vec3_accessor(&json, bin, position_index as usize)?;
+    let mut edges = std::collections::HashSet::new();
+    if let Some(indices_index) = primitive.get("indices").and_then(Value::as_u64) {
+        let indices = glb_index_accessor(&json, bin, indices_index as usize)?;
+        for triangle in indices.chunks(3).take(60_000) {
+            if triangle.len() == 3 {
+                for (a, b) in [
+                    (triangle[0], triangle[1]),
+                    (triangle[1], triangle[2]),
+                    (triangle[2], triangle[0]),
+                ] {
+                    if a < positions.len() && b < positions.len() {
+                        edges.insert((a.min(b), a.max(b)));
+                    }
+                }
+            }
+        }
+    } else {
+        for triangle in positions.chunks(3).take(60_000) {
+            if triangle.len() == 3 {
+                let base = triangle.as_ptr() as usize;
+                let _ = base;
+                let start = positions
+                    .iter()
+                    .position(|vertex| std::ptr::eq(vertex, &triangle[0]))
+                    .unwrap_or(0);
+                for (a, b) in [
+                    (start, start + 1),
+                    (start + 1, start + 2),
+                    (start + 2, start),
+                ] {
+                    edges.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+    Ok((positions, edges.into_iter().collect()))
+}
+
+fn glb_buffer_view_slice<'a>(
+    json: &Value,
+    bin: &'a [u8],
+    accessor_index: usize,
+    component_size: usize,
+    components: usize,
+) -> Result<(usize, usize, usize, usize)> {
+    let accessor = json
+        .get("accessors")
+        .and_then(Value::as_array)
+        .and_then(|accessors| accessors.get(accessor_index))
+        .ok_or_else(|| anyhow::anyhow!("GLB accessor missing"))?;
+    let count = accessor
+        .get("count")
+        .and_then(Value::as_u64)
+        .unwrap_or_default() as usize;
+    let view_index = accessor
+        .get("bufferView")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("GLB bufferView missing"))? as usize;
+    let view = json
+        .get("bufferViews")
+        .and_then(Value::as_array)
+        .and_then(|views| views.get(view_index))
+        .ok_or_else(|| anyhow::anyhow!("GLB bufferView missing"))?;
+    let base = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize
+        + accessor
+            .get("byteOffset")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+    let stride = view
+        .get("byteStride")
+        .and_then(Value::as_u64)
+        .unwrap_or((component_size * components) as u64) as usize;
+    if base >= bin.len() {
+        bail!("GLB accessor outside binary buffer");
+    }
+    Ok((base, stride, count, component_size * components))
+}
+
+fn glb_vec3_accessor(json: &Value, bin: &[u8], accessor_index: usize) -> Result<Vec<[f32; 3]>> {
+    let accessor = json
+        .get("accessors")
+        .and_then(Value::as_array)
+        .and_then(|accessors| accessors.get(accessor_index))
+        .ok_or_else(|| anyhow::anyhow!("GLB accessor missing"))?;
+    if accessor.get("componentType").and_then(Value::as_u64) != Some(5126)
+        || accessor.get("type").and_then(Value::as_str) != Some("VEC3")
+    {
+        bail!("only float VEC3 GLB positions are supported");
+    }
+    let (base, stride, count, _) = glb_buffer_view_slice(json, bin, accessor_index, 4, 3)?;
+    let mut vertices = Vec::new();
+    for index in 0..count.min(100_000) {
+        let at = base + index * stride;
+        if at + 12 > bin.len() {
+            break;
+        }
+        vertices.push([
+            f32::from_le_bytes(bin[at..at + 4].try_into()?),
+            f32::from_le_bytes(bin[at + 4..at + 8].try_into()?),
+            f32::from_le_bytes(bin[at + 8..at + 12].try_into()?),
+        ]);
+    }
+    Ok(vertices)
+}
+
+fn glb_index_accessor(json: &Value, bin: &[u8], accessor_index: usize) -> Result<Vec<usize>> {
+    let accessor = json
+        .get("accessors")
+        .and_then(Value::as_array)
+        .and_then(|accessors| accessors.get(accessor_index))
+        .ok_or_else(|| anyhow::anyhow!("GLB accessor missing"))?;
+    let component_type = accessor
+        .get("componentType")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let component_size = match component_type {
+        5121 => 1,
+        5123 => 2,
+        5125 => 4,
+        _ => bail!("unsupported GLB index component type"),
+    };
+    let (base, stride, count, _) =
+        glb_buffer_view_slice(json, bin, accessor_index, component_size, 1)?;
+    let mut indices = Vec::new();
+    for index in 0..count.min(300_000) {
+        let at = base + index * stride;
+        if at + component_size > bin.len() {
+            break;
+        }
+        let value = match component_size {
+            1 => bin[at] as usize,
+            2 => u16::from_le_bytes(bin[at..at + 2].try_into()?) as usize,
+            _ => u32::from_le_bytes(bin[at..at + 4].try_into()?) as usize,
+        };
+        indices.push(value);
+    }
+    Ok(indices)
 }
 
 fn draw_line(image: &mut image::RgbImage, from: (i32, i32), to: (i32, i32), color: image::Rgb<u8>) {
@@ -2348,7 +2525,7 @@ fn collect_eagle_folder_names(
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct ImportReport {
     pub imported: usize,
     pub failed: usize,
@@ -2636,6 +2813,83 @@ mod tests {
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    fn glb_fixture() -> Vec<u8> {
+        let vertices: [[f32; 3]; 8] = [
+            [-1.0, -1.0, -1.0],
+            [1.0, -1.0, -1.0],
+            [1.0, 1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+            [1.0, -1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [-1.0, 1.0, 1.0],
+        ];
+        let indices: [u16; 36] = [
+            0, 1, 2, 2, 3, 0, 4, 6, 5, 5, 7, 4, 0, 4, 5, 5, 1, 0, 1, 5, 6, 6, 2, 1, 2, 6, 7, 7, 3,
+            2, 3, 7, 4, 4, 0, 3,
+        ];
+        let mut positions = Vec::new();
+        for vertex in vertices {
+            for value in vertex {
+                positions.extend(value.to_le_bytes());
+            }
+        }
+        let mut index_bytes = Vec::new();
+        for index in indices {
+            index_bytes.extend(index.to_le_bytes());
+        }
+        let binary_length = positions.len() + index_bytes.len();
+        let mut binary = positions.clone();
+        binary.extend(&index_bytes);
+        while binary.len() % 4 != 0 {
+            binary.push(0);
+        }
+        let gltf = json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": binary_length }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": positions.len() },
+                { "buffer": 0, "byteOffset": positions.len(), "byteLength": index_bytes.len() }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": vertices.len(), "type": "VEC3" },
+                { "bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }]
+        });
+        let mut json_bytes = serde_json::to_vec(&gltf).unwrap();
+        while json_bytes.len() % 4 != 0 {
+            json_bytes.push(0);
+        }
+        let length = 12 + 8 + json_bytes.len() + 8 + binary.len();
+        let mut output = Vec::new();
+        output.extend(0x46546c67u32.to_le_bytes());
+        output.extend(2u32.to_le_bytes());
+        output.extend((length as u32).to_le_bytes());
+        output.extend((json_bytes.len() as u32).to_le_bytes());
+        output.extend(b"JSON");
+        output.extend(json_bytes);
+        output.extend((binary.len() as u32).to_le_bytes());
+        output.extend(b"BIN\0");
+        output.extend(binary);
+        output
+    }
+
+    #[test]
+    fn parses_glb_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-glb-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("cube.glb");
+        fs::write(&source, glb_fixture()).unwrap();
+        let (vertices, edges) = parse_glb_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 8);
+        assert_eq!(edges.len(), 19);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

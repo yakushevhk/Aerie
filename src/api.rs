@@ -59,6 +59,14 @@ fn handle(
         return json_response(StatusCode(204), json!({}));
     }
 
+    if method == Method::Post && path == "/mcp" {
+        let root_path = shared_root
+            .read()
+            .map(|root| root.clone())
+            .unwrap_or_else(|_| Library::default_root());
+        return json_response(StatusCode(200), handle_mcp(&root_path, &body_json));
+    }
+
     if method == Method::Post && (path == "/api/v2/library/switch" || path == "/api/library/switch")
     {
         let result = (|| {
@@ -234,14 +242,31 @@ fn handle(
             Ok(json!(asset))
         }),
         (Method::Post, "/api/item/moveToTrash") => with_library_mut(root, |library| {
-            let id = string_arg(&query, &body_json, "id");
+            let ids = body_json
+                .get("ids")
+                .and_then(Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|ids| !ids.is_empty())
+                .unwrap_or_else(|| vec![string_arg(&query, &body_json, "id")]);
             let mut assets = library.assets()?;
-            let Some(asset) = assets.iter_mut().find(|asset| asset.id == id) else {
+            let mut moved = 0;
+            for id in ids.iter().filter(|id| !id.is_empty()) {
+                let Some(asset) = assets.iter_mut().find(|asset| asset.id == *id) else {
+                    continue;
+                };
+                asset.trashed = true;
+                library.update_asset(asset)?;
+                moved += 1;
+            }
+            if moved == 0 {
                 anyhow::bail!("asset not found");
-            };
-            asset.trashed = true;
-            library.update_asset(asset)?;
-            Ok(json!({ "movedToTrash": true }))
+            }
+            Ok(json!({ "movedToTrash": true, "count": moved }))
         }),
         (Method::Post, "/api/item/batchSave") => with_library_mut(root, |library| {
             let Some(items) = body_json.get("items").and_then(Value::as_array) else {
@@ -847,6 +872,184 @@ fn handle(
             StatusCode(400),
             json!({ "status": "error", "message": format!("{error:#}") }),
         ),
+    }
+}
+
+fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+    if method.starts_with("notifications/") {
+        return Value::Null;
+    }
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": request
+                .get("params")
+                .and_then(|params| params.get("protocolVersion"))
+                .and_then(Value::as_str)
+                .unwrap_or("2024-11-05"),
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": {
+                "name": "aerie",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        })),
+        "tools/list" => Ok(json!({
+            "tools": [
+                {
+                    "name": "aerie_search_assets",
+                    "description": "Search assets in the active Aerie library by text, tags, folders, notes, URL or format.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string" },
+                            "limit": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+                        }
+                    }
+                },
+                {
+                    "name": "aerie_import_paths",
+                    "description": "Import files, folders, Eagle libraries, Aerie libraries or Eaglepack archives into the active library.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "paths": { "type": "array", "items": { "type": "string" } }
+                        },
+                        "required": ["paths"]
+                    }
+                },
+                {
+                    "name": "aerie_update_asset",
+                    "description": "Update rating, tags, folders, notes, URL or trash state for an asset.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "rating": { "type": "integer", "minimum": 0, "maximum": 5 },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "folders": { "type": "array", "items": { "type": "string" } },
+                            "notes": { "type": "string" },
+                            "url": { "type": "string" },
+                            "trashed": { "type": "boolean" }
+                        },
+                        "required": ["id"]
+                    }
+                },
+                {
+                    "name": "aerie_library_info",
+                    "description": "Return active library path, format and asset count.",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }
+            ]
+        })),
+        "tools/call" => {
+            let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            call_mcp_tool(root, name, &arguments).map(|structured| {
+                json!({
+                    "content": [{
+                        "type": "text",
+                        "text": serde_json::to_string_pretty(&structured).unwrap_or_default(),
+                    }],
+                    "structuredContent": structured,
+                })
+            })
+        }
+        _ => Err(anyhow::anyhow!("unsupported MCP method")),
+    };
+    match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(error) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("{error:#}") }
+        }),
+    }
+}
+
+fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Result<Value> {
+    match name {
+        "aerie_search_assets" => with_library(root, |library| {
+            let query = arguments
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let limit = arguments
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(20)
+                .clamp(1, 100) as usize;
+            let assets = library
+                .assets()?
+                .into_iter()
+                .filter(|asset| !asset.trashed && asset_matches_text(asset, query))
+                .take(limit)
+                .collect::<Vec<_>>();
+            Ok(json!({ "assets": assets, "count": assets.len() }))
+        }),
+        "aerie_import_paths" => with_library_mut(root, |library| {
+            let paths = arguments
+                .get("paths")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow::anyhow!("paths is required"))?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect::<Vec<_>>();
+            let report = library.import_paths(&paths)?;
+            Ok(serde_json::to_value(report)?)
+        }),
+        "aerie_update_asset" => with_library_mut(root, |library| {
+            let id = arguments
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("id is required"))?;
+            let mut asset = library
+                .assets()?
+                .into_iter()
+                .find(|asset| asset.id == id)
+                .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+            if let Some(rating) = arguments.get("rating").and_then(Value::as_u64) {
+                asset.rating = rating.min(5) as u8;
+            }
+            if let Some(tags) = arguments.get("tags").and_then(Value::as_array) {
+                asset.tags = tags
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+            }
+            if let Some(folders) = arguments.get("folders").and_then(Value::as_array) {
+                asset.folders = folders
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+            }
+            if let Some(notes) = arguments.get("notes").and_then(Value::as_str) {
+                asset.notes = notes.to_string();
+            }
+            if let Some(url) = arguments.get("url").and_then(Value::as_str) {
+                asset.url = url.to_string();
+            }
+            if let Some(trashed) = arguments.get("trashed").and_then(Value::as_bool) {
+                asset.trashed = trashed;
+            }
+            library.update_asset(&asset)?;
+            Ok(serde_json::to_value(asset)?)
+        }),
+        "aerie_library_info" => with_library(root, |library| {
+            Ok(json!({
+                "path": library.root,
+                "format": "aerielib",
+                "assetCount": library.assets()?.len(),
+            }))
+        }),
+        _ => Err(anyhow::anyhow!("unknown MCP tool")),
     }
 }
 

@@ -516,6 +516,56 @@ impl Aerie {
             if let Some(value) = token.strip_prefix("type:") {
                 return asset.kind().to_lowercase().replace(' ', "-") == value;
             }
+            if let Some(value) = token.strip_prefix("duration:") {
+                return numeric_query_match(asset.duration_seconds, value);
+            }
+            if let Some(value) = token.strip_prefix("bpm:") {
+                return numeric_query_match(asset.bpm, value);
+            }
+            if let Some(value) = token.strip_prefix("width:") {
+                return numeric_query_match(asset.width.map(f64::from), value);
+            }
+            if let Some(value) = token.strip_prefix("height:") {
+                return numeric_query_match(asset.height.map(f64::from), value);
+            }
+            if let Some(value) = token.strip_prefix("size:") {
+                return numeric_query_match(Some(asset.size_bytes as f64), value);
+            }
+            if let Some(value) = token.strip_prefix("iso:") {
+                return numeric_query_match(asset.iso, value);
+            }
+            if let Some(value) = token.strip_prefix("aperture:") {
+                return numeric_query_match(asset.aperture, value);
+            }
+            if let Some(value) = token.strip_prefix("focal:") {
+                return numeric_query_match(asset.focal_length, value);
+            }
+            if let Some(value) = token.strip_prefix("shutter:") {
+                return numeric_query_match(asset.shutter_speed, value);
+            }
+            if let Some(value) = token.strip_prefix("camera:") {
+                return asset
+                    .camera
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(value);
+            }
+            if let Some(value) = token.strip_prefix("shape:") {
+                let shape = match (asset.width, asset.height) {
+                    (Some(width), Some(height)) if width as f64 / height as f64 >= 2.5 => {
+                        "panoramic-landscape"
+                    }
+                    (Some(width), Some(height)) if width > height => "landscape",
+                    (Some(width), Some(height)) if height as f64 / width as f64 >= 2.5 => {
+                        "panoramic-portrait"
+                    }
+                    (Some(width), Some(height)) if height > width => "portrait",
+                    (Some(_), Some(_)) => "square",
+                    _ => "",
+                };
+                return shape == value;
+            }
             if let Some(value) = token.strip_prefix("url:") {
                 return asset.url.to_lowercase().contains(value);
             }
@@ -3492,6 +3542,30 @@ fn parse_hex(color: &str) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn numeric_query_match(actual: Option<f64>, query: &str) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    if let Some(value) = query.strip_prefix('>') {
+        return value.parse::<f64>().is_ok_and(|value| actual > value);
+    }
+    if let Some(value) = query.strip_prefix('<') {
+        return value.parse::<f64>().is_ok_and(|value| actual < value);
+    }
+    let separator = if query.contains("..") { ".." } else { "-" };
+    if let Some((minimum, maximum)) = query.split_once(separator) {
+        return minimum
+            .parse::<f64>()
+            .is_ok_and(|minimum| actual >= minimum)
+            && maximum
+                .parse::<f64>()
+                .is_ok_and(|maximum| actual <= maximum);
+    }
+    query
+        .parse::<f64>()
+        .is_ok_and(|value| (actual - value).abs() < 0.001)
 }
 
 fn format_duration(seconds: f64) -> String {
