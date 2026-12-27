@@ -136,7 +136,7 @@ Generated preview caches (video streams, animation frames, grayscale images and 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, interactive plugin/API mutation approval and deeper sandbox resource confinement, true drawer-style overlay inspector behavior, compact filter-chip popups, comprehensive localization/accessibility, real 1k/10k/50k input-to-paint benchmarks and reducer-level tests around the extracted GPUI modules. This is not yet full Eagle parity.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, interactive plugin/API mutation approval and deeper sandbox resource confinement, archive/Eaglepack export cancellation UI, true drawer-style overlay inspector behavior, compact filter-chip popups, comprehensive localization/accessibility, real 1k/10k/50k input-to-paint benchmarks and reducer-level tests around the extracted GPUI modules. This is not yet full Eagle parity.
 
 ## Platforms, dependencies and quality gate
 

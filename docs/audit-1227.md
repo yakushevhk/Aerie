@@ -340,6 +340,7 @@ Real nested-Weston GPUI was used. The wide lifecycle fixture was five synthetic 
 | Retry after cancellation | 1280x800 dark | PASS — explicit retry exported only the four remaining jobs; final output count was five valid WebP files. An unrelated sentinel file in the destination kept SHA-256 `1615b7d4e92ca81194889e005de2b6a2f66d7699f29d64cd6038179571df65e2`; temporary-export files were zero. | `docs/evidence/export-success-1280.png` |
 | Progress at compact width | 800x600 dark | PASS — compact cancel control remained reachable and showed `0/1` during retry of the large file. | `docs/evidence/export-progress-800.png` |
 | Error state | 800x600 dark | PASS — read-only destination produced a visible localized error status and compact retry control without clipping; no output or temporary artifacts existed. | `docs/evidence/export-error-800.png` |
+| Compact progress during retry | 800x600 dark | PASS — compact `Отмена · 0/1` control remained visible after search instead of being clipped while the single-file retry was active. | `docs/evidence/export-progress-800.png` |
 | Retry/success at compact width | 800x600 dark | PASS — after making the destination writable, retry produced one valid WebP and success status; compact cancel control was visible while the retry was running. | `docs/evidence/export-success-800.png` |
 
 The five final wide WebP outputs were additionally opened with Pillow verification: `valid=5/5`, `bad=[]`. This proves complete readable output files, not merely file existence.
