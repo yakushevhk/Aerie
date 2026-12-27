@@ -277,11 +277,18 @@ impl AnnotationFilter {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct CatalogOperationSnapshot {
+    assets: Vec<Asset>,
+    tables: BTreeMap<String, aerie::library::CatalogTableSnapshot>,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum OperationHistoryEntry {
     Metadata(Vec<Asset>),
     ImageEdit(Vec<String>),
     SmartFolders(Vec<SmartFolder>),
+    Catalog(CatalogOperationSnapshot),
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -1223,6 +1230,7 @@ impl Aerie {
             cx.notify();
             return;
         };
+        self.push_catalog_history(&["quick_access"]);
         let Some(library) = self.library.as_mut() else {
             return;
         };
@@ -1265,6 +1273,7 @@ impl Aerie {
         };
         match self.selection.clone() {
             SidebarSelection::Folder(name) => {
+                self.push_catalog_history(&["folder_entries", "quick_access"]);
                 let Some(library) = self.library.as_mut() else {
                     return;
                 };
@@ -1360,6 +1369,7 @@ impl Aerie {
         let next = !self.selected_sort_increase();
         match self.selection.clone() {
             SidebarSelection::Folder(name) => {
+                self.push_catalog_history(&["folder_entries", "quick_access"]);
                 let Some(library) = self.library.as_mut() else {
                     return;
                 };
@@ -2925,6 +2935,7 @@ impl Aerie {
             }
         });
         entry.cover_id = Some(asset.id.clone());
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.save_folder_entry(&entry) {
                 Ok(()) => self.status = format!("Folder cover set · {}", asset.name),
@@ -2998,6 +3009,62 @@ impl Aerie {
             self.operation_redo.clear();
             self.persist_operation_history();
         }
+    }
+
+    fn capture_catalog_snapshot(&self, table_names: &[&str]) -> CatalogOperationSnapshot {
+        let tables = self
+            .library
+            .as_ref()
+            .map(|library| {
+                table_names
+                    .iter()
+                    .filter_map(|table| {
+                        library
+                            .snapshot_catalog_table(table)
+                            .ok()
+                            .map(|snapshot| ((*table).to_string(), snapshot))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        CatalogOperationSnapshot {
+            assets: self.assets.clone(),
+            tables,
+        }
+    }
+
+    fn push_catalog_history(&mut self, table_names: &[&str]) {
+        let snapshot = self.capture_catalog_snapshot(table_names);
+        self.operation_undo
+            .push(OperationHistoryEntry::Catalog(snapshot));
+        self.operation_redo.clear();
+        self.persist_operation_history();
+    }
+
+    fn replace_catalog_from_snapshot(
+        &mut self,
+        snapshot: &CatalogOperationSnapshot,
+    ) -> CatalogOperationSnapshot {
+        let table_names = snapshot
+            .tables
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let current = self.capture_catalog_snapshot(&table_names);
+        if let Some(library) = self.library.as_mut() {
+            for (table, table_snapshot) in &snapshot.tables {
+                let _ = library.restore_catalog_table(table, table_snapshot);
+            }
+            for asset in &snapshot.assets {
+                let _ = library.update_asset(asset);
+            }
+        }
+        for before in &snapshot.assets {
+            if let Some(index) = self.assets.iter().position(|asset| asset.id == before.id) {
+                self.assets[index] = before.clone();
+            }
+        }
+        current
     }
 
     fn push_smart_folder_history(&mut self) {
@@ -4086,6 +4153,13 @@ impl Aerie {
                     self.status = "Undid smart folder edit".into();
                     self.reload_assets(cx);
                 }
+                OperationHistoryEntry::Catalog(snapshot) => {
+                    let current = self.replace_catalog_from_snapshot(&snapshot);
+                    self.operation_redo
+                        .push(OperationHistoryEntry::Catalog(current));
+                    self.status = "Undid catalog edit".into();
+                    self.reload_assets(cx);
+                }
             }
             self.persist_operation_history();
             cx.notify();
@@ -4146,6 +4220,13 @@ impl Aerie {
                     self.operation_undo
                         .push(OperationHistoryEntry::SmartFolders(current));
                     self.status = "Redid smart folder edit".into();
+                    self.reload_assets(cx);
+                }
+                OperationHistoryEntry::Catalog(snapshot) => {
+                    let current = self.replace_catalog_from_snapshot(&snapshot);
+                    self.operation_undo
+                        .push(OperationHistoryEntry::Catalog(current));
+                    self.status = "Redid catalog edit".into();
                     self.reload_assets(cx);
                 }
             }
@@ -4951,6 +5032,7 @@ impl Aerie {
         let SidebarSelection::Folder(folder) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.move_folder(&folder, direction) {
                 Ok(()) => {
@@ -4973,6 +5055,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.rename_folder(&old_name, &new_name) {
                 Ok(()) => {
@@ -5005,6 +5088,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.merge_folders(&source, &target) {
                 Ok(()) => {
@@ -5024,6 +5108,7 @@ impl Aerie {
         let SidebarSelection::Folder(folder) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.delete_folder(&folder) {
                 Ok(()) => {
@@ -5159,6 +5244,7 @@ impl Aerie {
             .filter(|tag| !tag.is_empty())
             .map(str::to_string)
             .collect::<Vec<_>>();
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         let Some(library) = self.library.as_mut() else {
             return;
         };
@@ -5199,6 +5285,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.rename_tag(&old_name, &new_name) {
                 Ok(()) => {
@@ -5224,6 +5311,7 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.merge_tags(&source, &target) {
                 Ok(()) => {
@@ -5243,6 +5331,7 @@ impl Aerie {
         let SidebarSelection::Tag(tag) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.delete_tag(&tag) {
                 Ok(()) => {
@@ -5260,6 +5349,7 @@ impl Aerie {
         let SidebarSelection::Tag(tag) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.move_tag(&tag, direction) {
                 Ok(()) => self.status = "Tag order updated".into(),
@@ -5273,6 +5363,7 @@ impl Aerie {
         let SidebarSelection::TagGroup(id) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.move_tag_group(&id, direction) {
                 Ok(()) => self.status = "Tag group order updated".into(),
@@ -5287,6 +5378,7 @@ impl Aerie {
             return;
         };
         let id = id.clone();
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         if let Some(library) = self.library.as_mut() {
             match library.remove_tag_group(&id) {
                 Ok(_) => {
@@ -5300,9 +5392,10 @@ impl Aerie {
     }
 
     fn toggle_selected_tag_star(&mut self, cx: &mut Context<Self>) {
-        let SidebarSelection::Tag(tag) = &self.selection else {
+        let SidebarSelection::Tag(tag) = self.selection.clone() else {
             return;
         };
+        self.push_catalog_history(&["tag_entries", "tag_groups"]);
         let Some(library) = self.library.as_mut() else {
             return;
         };
@@ -5310,9 +5403,9 @@ impl Aerie {
             .tag_entries()
             .unwrap_or_default()
             .into_iter()
-            .find(|entry| entry.name == *tag)
+            .find(|entry| entry.name == tag)
             .is_some_and(|entry| entry.starred);
-        match library.upsert_tag(tag, !starred) {
+        match library.upsert_tag(&tag, !starred) {
             Ok(_) => {
                 self.status = format!(
                     "Tag {} · {tag}",

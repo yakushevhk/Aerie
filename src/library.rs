@@ -5,7 +5,7 @@ use crate::model::{
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, params, params_from_iter};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -13,6 +13,52 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 use walkdir::WalkDir;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum CatalogValue {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CatalogTableSnapshot {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<CatalogValue>>,
+}
+
+fn catalog_value(value: rusqlite::types::Value) -> CatalogValue {
+    match value {
+        rusqlite::types::Value::Null => CatalogValue::Null,
+        rusqlite::types::Value::Integer(value) => CatalogValue::Integer(value),
+        rusqlite::types::Value::Real(value) => CatalogValue::Real(value),
+        rusqlite::types::Value::Text(value) => CatalogValue::Text(value),
+        rusqlite::types::Value::Blob(value) => CatalogValue::Blob(value),
+    }
+}
+
+fn sql_catalog_value(value: &CatalogValue) -> rusqlite::types::Value {
+    match value {
+        CatalogValue::Null => rusqlite::types::Value::Null,
+        CatalogValue::Integer(value) => rusqlite::types::Value::Integer(*value),
+        CatalogValue::Real(value) => rusqlite::types::Value::Real(*value),
+        CatalogValue::Text(value) => rusqlite::types::Value::Text(value.clone()),
+        CatalogValue::Blob(value) => rusqlite::types::Value::Blob(value.clone()),
+    }
+}
+
+fn validate_catalog_table(table: &str) -> Result<()> {
+    if matches!(
+        table,
+        "folder_entries" | "tag_entries" | "tag_groups" | "quick_access"
+    ) {
+        Ok(())
+    } else {
+        bail!("unsupported catalog table {table}")
+    }
+}
 
 pub struct Library {
     pub root: PathBuf,
@@ -994,6 +1040,53 @@ impl Library {
             .into_iter()
             .map(AssetRow::into_asset)
             .collect()
+    }
+
+    pub fn snapshot_catalog_table(&self, table: &str) -> Result<CatalogTableSnapshot> {
+        validate_catalog_table(table)?;
+        let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
+        let columns = stmt
+            .column_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        let column_count = columns.len();
+        let rows = stmt.query_map([], |row| {
+            let mut values = Vec::with_capacity(column_count);
+            for index in 0..column_count {
+                values.push(catalog_value(row.get::<_, rusqlite::types::Value>(index)?));
+            }
+            Ok(values)
+        })?;
+        Ok(CatalogTableSnapshot {
+            columns,
+            rows: rows.collect::<std::result::Result<Vec<_>, _>>()?,
+        })
+    }
+
+    pub fn restore_catalog_table(
+        &mut self,
+        table: &str,
+        snapshot: &CatalogTableSnapshot,
+    ) -> Result<()> {
+        validate_catalog_table(table)?;
+        self.conn.execute(&format!("DELETE FROM {table}"), [])?;
+        if snapshot.rows.is_empty() {
+            return Ok(());
+        }
+        let placeholders = (1..=snapshot.columns.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "INSERT INTO {table} ({}) VALUES ({placeholders})",
+            snapshot.columns.join(",")
+        );
+        for row in &snapshot.rows {
+            let values = row.iter().map(sql_catalog_value).collect::<Vec<_>>();
+            self.conn.execute(&sql, params_from_iter(values))?;
+        }
+        Ok(())
     }
 
     pub fn smart_folders(&self) -> Result<Vec<SmartFolder>> {
@@ -6572,6 +6665,20 @@ mod tests {
                 .unwrap();
         }
         library.move_folder("beta", -1).unwrap();
+        assert_eq!(
+            library
+                .folder_entries()
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>(),
+            vec!["beta", "alpha"]
+        );
+        let snapshot = library.snapshot_catalog_table("folder_entries").unwrap();
+        library.move_folder("beta", 1).unwrap();
+        library
+            .restore_catalog_table("folder_entries", &snapshot)
+            .unwrap();
         assert_eq!(
             library
                 .folder_entries()
