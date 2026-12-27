@@ -905,7 +905,7 @@ impl Library {
             asset.camera = raw
                 .get("camera")
                 .and_then(Value::as_str)
-                .map(str::to_string)
+                .map(|value| normalize_camera_value(value))
                 .or(asset.camera);
             asset.iso = raw
                 .get("isoSpeed")
@@ -6713,8 +6713,14 @@ fn exif_metadata(source: &Path) -> ExifMetadata {
         return ExifMetadata::default();
     };
     let text = |tag| {
-        exif.get_field(tag, exif::In::PRIMARY)
-            .map(|field| field.display_value().to_string())
+        exif.get_field(tag, exif::In::PRIMARY).map(|field| {
+            let value = field.display_value().to_string();
+            value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(&value)
+                .to_string()
+        })
     };
     let make = text(exif::Tag::Make).unwrap_or_default();
     let model = text(exif::Tag::Model).unwrap_or_default();
@@ -6725,6 +6731,7 @@ fn exif_metadata(source: &Path) -> ExifMetadata {
         (true, false) => Some(model.trim().to_string()),
         _ => None,
     };
+    let camera = camera.map(|value| normalize_camera_value(&value));
     let number = |tag| {
         text(tag).and_then(|value| {
             value
@@ -7761,6 +7768,16 @@ fn stable_catalog_id(prefix: &str, value: &str) -> String {
     format!("{prefix}-{}", &digest[..16])
 }
 
+fn normalize_camera_value(value: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for word in value.replace('"', " ").split_whitespace() {
+        if words.last().map(String::as_str) != Some(word) {
+            words.push(word.to_string());
+        }
+    }
+    words.join(" ")
+}
+
 struct AssetRow {
     id: String,
     name: String,
@@ -7808,7 +7825,10 @@ impl AssetRow {
             mime: self.mime,
             size_bytes: self.size_bytes,
             duration_seconds: self.duration_seconds,
-            camera: self.camera,
+            camera: self
+                .camera
+                .map(|value| normalize_camera_value(&value))
+                .filter(|value| !value.is_empty()),
             iso: self.iso,
             aperture: self.aperture,
             focal_length: self.focal_length,
@@ -9665,5 +9685,17 @@ Geometry: {
             .count();
         assert!(reddish > 500, "reddish pixels {reddish}");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normalizes_legacy_quoted_camera_values() {
+        assert_eq!(
+            normalize_camera_value("\"Canon\" \"Canon EOS R5\""),
+            "Canon EOS R5"
+        );
+        assert_eq!(
+            normalize_camera_value("\"Sony\" \"ILCE-7M4\""),
+            "Sony ILCE-7M4"
+        );
     }
 }

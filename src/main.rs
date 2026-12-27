@@ -365,6 +365,7 @@ struct Preferences {
     size_filter: Option<String>,
     bpm_filter: Option<String>,
     camera_filter: Option<String>,
+    selected_cameras: Option<Vec<String>>,
     note_filter: Option<String>,
     url_filter: Option<String>,
     width_filter: Option<String>,
@@ -806,6 +807,8 @@ struct Aerie {
     size_filter: String,
     bpm_filter: String,
     camera_filter: String,
+    selected_cameras: Vec<String>,
+    camera_picker_open: bool,
     note_filter: String,
     url_filter: String,
     width_filter: String,
@@ -1453,6 +1456,8 @@ impl Aerie {
             size_filter: preferences.size_filter.clone().unwrap_or_default(),
             bpm_filter: preferences.bpm_filter.clone().unwrap_or_default(),
             camera_filter: preferences.camera_filter.clone().unwrap_or_default(),
+            selected_cameras: preferences.selected_cameras.clone().unwrap_or_default(),
+            camera_picker_open: false,
             note_filter: preferences.note_filter.clone().unwrap_or_default(),
             url_filter: preferences.url_filter.clone().unwrap_or_default(),
             width_filter: preferences.width_filter.clone().unwrap_or_default(),
@@ -1982,6 +1987,7 @@ impl Aerie {
         let advanced_filter_active = self.shape_filter != ShapeFilter::Any
             || self.annotation_filter != AnnotationFilter::Any
             || self.font_filter != FontFilter::Any
+            || !self.selected_cameras.is_empty()
             || [
                 &self.duration_filter,
                 &self.bpm_filter,
@@ -2034,6 +2040,13 @@ impl Aerie {
                         .to_lowercase()
                         .contains(query)
                         != negated
+                })
+                && matches_filter(!self.selected_cameras.is_empty(), {
+                    asset.camera.as_deref().is_some_and(|camera| {
+                        self.selected_cameras
+                            .iter()
+                            .any(|selected| selected == camera.trim())
+                    })
                 })
                 && matches_filter(!self.note_filter.is_empty(), {
                     let query = self.note_filter.trim().to_lowercase();
@@ -3188,6 +3201,7 @@ impl Aerie {
                 size_filter: Some(self.size_filter.clone()),
                 bpm_filter: Some(self.bpm_filter.clone()),
                 camera_filter: Some(self.camera_filter.clone()),
+                selected_cameras: Some(self.selected_cameras.clone()),
                 note_filter: Some(self.note_filter.clone()),
                 url_filter: Some(self.url_filter.clone()),
                 width_filter: Some(self.width_filter.clone()),
@@ -4657,6 +4671,8 @@ impl Aerie {
                                         preferences.bpm_filter.clone().unwrap_or_default();
                                     app.camera_filter =
                                         preferences.camera_filter.clone().unwrap_or_default();
+                                    app.selected_cameras =
+                                        preferences.selected_cameras.clone().unwrap_or_default();
                                     app.note_filter =
                                         preferences.note_filter.clone().unwrap_or_default();
                                     app.url_filter =
@@ -7629,6 +7645,17 @@ impl Aerie {
             .selected_color
             .clone()
             .unwrap_or_else(|| "Color".into());
+        let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for camera in self
+            .assets
+            .iter()
+            .filter_map(|asset| asset.camera.as_deref())
+        {
+            let camera = camera.trim();
+            if !camera.is_empty() {
+                *camera_counts.entry(camera.to_string()).or_default() += 1;
+            }
+        }
         v_flex()
             .w_full()
             .gap_3()
@@ -8032,6 +8059,20 @@ impl Aerie {
                                 })),
                         )
                         .child(
+                            Button::new("toggle-camera-picker")
+                                .outline()
+                                .xsmall()
+                                .label(if self.selected_cameras.is_empty() {
+                                    format!("Cameras · {}", camera_counts.len())
+                                } else {
+                                    format!("Cameras · {}", self.selected_cameras.len())
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.camera_picker_open = !this.camera_picker_open;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             Button::new("toggle-shape-filter-mode")
                                 .outline()
                                 .xsmall()
@@ -8143,6 +8184,7 @@ impl Aerie {
                                     this.size_filter.clear();
                                     this.bpm_filter.clear();
                                     this.camera_filter.clear();
+                                    this.selected_cameras.clear();
                                     this.note_filter.clear();
                                     this.url_filter.clear();
                                     this.width_filter.clear();
@@ -8169,6 +8211,45 @@ impl Aerie {
                                 })),
                         )
                         .into_any_element(),
+                    if self.camera_picker_open {
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_1()
+                            .flex_wrap()
+                            .children(camera_counts.iter().enumerate().map(
+                                |(index, (camera, count))| {
+                                    let selected =
+                                        self.selected_cameras.iter().any(|value| value == camera);
+                                    let camera_value = camera.clone();
+                                    let button = if selected {
+                                        Button::new(("camera-filter-option", index)).primary()
+                                    } else {
+                                        Button::new(("camera-filter-option", index)).outline()
+                                    };
+                                    button
+                                        .xsmall()
+                                        .label(format!("{camera} · {count}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(position) = this
+                                                .selected_cameras
+                                                .iter()
+                                                .position(|value| value == &camera_value)
+                                            {
+                                                this.selected_cameras.remove(position);
+                                            } else {
+                                                this.selected_cameras.push(camera_value.clone());
+                                            }
+                                            this.save_preferences();
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                },
+                            ))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    },
                 ]
             } else {
                 Vec::new()
