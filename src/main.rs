@@ -1562,8 +1562,8 @@ impl Render for Aerie {
                         ),
                     ),
             )
-            .children(self.catalog_context_menu_overlay(cx))
-            .children(self.asset_context_menu_overlay(cx))
+            .children(self.catalog_context_menu_overlay(window, cx))
+            .children(self.asset_context_menu_overlay(window, cx))
             .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(window, cx))
             .children(self.shortcut_overlay(window, cx))

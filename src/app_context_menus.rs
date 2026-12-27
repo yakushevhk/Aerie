@@ -3,6 +3,7 @@ use crate::*;
 impl Aerie {
     pub(crate) fn catalog_context_menu_overlay(
         &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (target, x, y) = self.catalog_context_menu.clone()?;
@@ -161,6 +162,14 @@ impl Aerie {
             }
             _ => return None,
         }
+        let viewport_width = window.viewport_size().width.as_f32();
+        let viewport_height = window.viewport_size().height.as_f32();
+        let menu_width = 224.0_f32.min((viewport_width - 16.0).max(160.0));
+        let menu_height = (items.len() as f32 * 31.0 + 8.0)
+            .min((viewport_height - 16.0).max(120.0))
+            .max(40.0);
+        let left = x.min((viewport_width - menu_width - 8.0).max(8.0));
+        let top = y.min((viewport_height - menu_height - 8.0).max(8.0));
         Some(
             div()
                 .id("catalog-context-backdrop")
@@ -174,9 +183,11 @@ impl Aerie {
                     v_flex()
                         .id("catalog-context-menu")
                         .absolute()
-                        .left(px(x.min(1190.0)))
-                        .top(px(y.min(540.0)))
-                        .w(px(224.0))
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(menu_width))
+                        .h(px(menu_height))
+                        .overflow_y_scroll()
                         .p_1()
                         .gap(px(1.0))
                         .rounded_lg()
@@ -192,7 +203,11 @@ impl Aerie {
         )
     }
 
-    pub(crate) fn asset_context_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn asset_context_menu_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (id, x, y) = self.asset_context_menu.clone()?;
         let asset = self.assets.iter().find(|asset| asset.id == id)?.clone();
         let in_trash = asset.trashed;
@@ -540,6 +555,12 @@ impl Aerie {
             ]
         });
         let open_asset = asset.clone();
+        let viewport_width = window.viewport_size().width.as_f32();
+        let viewport_height = window.viewport_size().height.as_f32();
+        let menu_width = 280.0_f32.min((viewport_width - 16.0).max(180.0));
+        let menu_height = 470.0_f32.min((viewport_height - 16.0).max(160.0));
+        let left = x.min((viewport_width - menu_width - 8.0).max(8.0));
+        let top = y.min((viewport_height - menu_height - 8.0).max(8.0));
         Some(
             div()
                 .id("asset-context-backdrop")
@@ -554,10 +575,10 @@ impl Aerie {
                     v_flex()
                         .id("asset-context-menu")
                         .absolute()
-                        .left(px(x.min(980.0)))
-                        .top(px(y.min(330.0)))
-                        .w(px(280.0))
-                        .h(px(470.0))
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(menu_width))
+                        .h(px(menu_height))
                         .overflow_y_scroll()
                         .p_1()
                         .gap(px(1.0))
