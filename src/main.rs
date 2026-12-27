@@ -3665,6 +3665,31 @@ impl Aerie {
         cx.notify();
     }
 
+    fn toggle_selected_tag_star(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::Tag(tag) = &self.selection else {
+            return;
+        };
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let starred = library
+            .tag_entries()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|entry| entry.name == *tag)
+            .is_some_and(|entry| entry.starred);
+        match library.upsert_tag(tag, !starred) {
+            Ok(_) => {
+                self.status = format!(
+                    "Tag {} · {tag}",
+                    if starred { "unstarred" } else { "starred" }
+                );
+            }
+            Err(error) => self.status = format!("Tag star failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
     fn create_tag_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_tag_input.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -4077,6 +4102,15 @@ impl Aerie {
             .collect();
         let folders = self.folder_counts();
         let tags = self.tag_counts();
+        let starred_tags: HashSet<String> = self
+            .library
+            .as_ref()
+            .and_then(|library| library.tag_entries().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| entry.starred)
+            .map(|entry| entry.name)
+            .collect();
         let tag_groups = self
             .library
             .as_ref()
@@ -4377,6 +4411,20 @@ impl Aerie {
                                 ]
                             } else {
                                 Vec::new()
+                            })
+                            .children(if matches!(self.selection, SidebarSelection::Tag(_)) {
+                                vec![
+                                    Button::new("toggle-tag-star")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Star / unstar")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_selected_tag_star(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
                             }),
                     )
                     .children(if self.tag_groups_open {
@@ -4435,7 +4483,7 @@ impl Aerie {
                                     SidebarSelection::Tag(tag.clone()),
                                     0,
                                     None,
-                                    None,
+                                    starred_tags.contains(&tag).then_some(0xe8bd42),
                                     cx,
                                 )
                             })),
