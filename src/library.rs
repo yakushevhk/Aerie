@@ -15,6 +15,7 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write};
 use std::net::ToSocketAddrs as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 use walkdir::WalkDir;
@@ -890,6 +891,56 @@ fn validate_import_redirect(current: &url::Url, location: &str) -> Result<url::U
     validate_import_url(redirected.as_str())
 }
 
+fn absolute_restore_key(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    }
+}
+
+fn restore_targets() -> &'static Mutex<std::collections::HashSet<PathBuf>> {
+    static RESTORE_TARGETS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+    RESTORE_TARGETS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+fn restore_target_active(path: &Path) -> bool {
+    let key = absolute_restore_key(path);
+    restore_targets()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(&key)
+}
+
+struct RestoreTargetGuard {
+    key: PathBuf,
+}
+
+impl RestoreTargetGuard {
+    fn begin(path: &Path) -> Result<Self> {
+        let key = absolute_restore_key(path);
+        let inserted = restore_targets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.clone());
+        if !inserted {
+            bail!("another restore is already in progress for this library");
+        }
+        Ok(Self { key })
+    }
+}
+
+impl Drop for RestoreTargetGuard {
+    fn drop(&mut self) {
+        restore_targets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.key);
+    }
+}
+
 impl Library {
     pub fn default_root() -> PathBuf {
         dirs::data_local_dir()
@@ -903,6 +954,9 @@ impl Library {
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
+        if restore_target_active(&root) {
+            bail!("library restore is in progress; refusing to recreate the active library");
+        }
         reconcile_interrupted_restore(&root);
         cleanup_interrupted_staging(&root);
         fs::create_dir_all(root.join("objects"))?;
@@ -1127,6 +1181,7 @@ impl Library {
             bail!("unsupported backup format");
         }
         integrity_check_database(&backup.join("library.db"))?;
+        let _restore_guard = RestoreTargetGuard::begin(target)?;
         let parent = target
             .parent()
             .ok_or_else(|| anyhow::anyhow!("restore target has no parent"))?;
@@ -8046,7 +8101,11 @@ fn write_thumbnail_and_palette(
     image: &image::DynamicImage,
     path: &Path,
 ) -> Result<(Vec<String>, Vec<f64>)> {
-    let thumbnail = image.thumbnail(560, 560);
+    let thumbnail = if image.width() <= 560 && image.height() <= 560 {
+        image.clone()
+    } else {
+        image.thumbnail(560, 560)
+    };
     thumbnail.save(path)?;
     Ok(palette_details_from_image(image))
 }
@@ -9394,6 +9453,17 @@ mod tests {
         assert!(!marker.exists());
         drop(library);
         let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn restore_lock_prevents_reopening_target_during_restore() {
+        let root = std::env::temp_dir().join(format!("aerie-restore-lock-{}", Uuid::new_v4()));
+        let guard = RestoreTargetGuard::begin(&root).unwrap();
+        assert!(Library::open(root.clone()).is_err());
+        drop(guard);
+        let library = Library::open(root.clone()).unwrap();
+        drop(library);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

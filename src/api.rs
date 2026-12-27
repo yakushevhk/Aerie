@@ -2929,6 +2929,8 @@ class PluginItem {
   async refreshThumbnail() { return request('/api/v2/item/refreshThumbnail', { method: 'POST', body: { id: this.id } }); }
   async open() { if (this.filePath) return eagle.shell.openPath(this.filePath); }
   async blob() { const response = await fetch(this.httpFileURL, { headers: { authorization: `Bearer ${aerieReadToken}` } }); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
+  async thumbnailBlob() { const response = await fetch(aerieApiUrl(`/api/v2/item/thumbnail?id=${encodeURIComponent(this.id)}`), { headers: { authorization: `Bearer ${aerieReadToken}` } }); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
+  async thumbnailObjectURL() { return URL.createObjectURL(await this.thumbnailBlob()); }
   async arrayBuffer() { return (await this.blob()).arrayBuffer(); }
   async text() { return (await this.blob()).text(); }
   async select() { return eagle.item.select([this.id]); }
@@ -3149,6 +3151,41 @@ const eagle = {
   },
 };
 window.eagle = eagle;
+const aerieObjectUrls = new Map();
+async function authorizeApiImage(image) {
+  const source = image.getAttribute('src') || '';
+  if (!source.startsWith('/api/')) return;
+  const key = source;
+  if (aerieObjectUrls.has(key)) {
+    image.src = aerieObjectUrls.get(key);
+    return;
+  }
+  if (image.dataset.aerieAuthorizing === key) return;
+  image.dataset.aerieAuthorizing = key;
+  try {
+    const response = await fetch(aerieApiUrl(source), { headers: { authorization: `Bearer ${aerieReadToken}` } });
+    if (!response.ok) throw new Error(response.statusText);
+    const objectUrl = URL.createObjectURL(await response.blob());
+    aerieObjectUrls.set(key, objectUrl);
+    if ((image.getAttribute('src') || '') === source) image.src = objectUrl;
+  } catch (error) {
+    console.warn('Aerie plugin media authorization failed', error);
+  } finally {
+    delete image.dataset.aerieAuthorizing;
+  }
+}
+function authorizeApiImages(root = document) {
+  if (root instanceof HTMLImageElement) authorizeApiImage(root);
+  if (root.querySelectorAll) root.querySelectorAll('img[src^="/api/"]').forEach(authorizeApiImage);
+}
+new MutationObserver(mutations => {
+  for (const mutation of mutations) {
+    if (mutation.type === 'attributes') authorizeApiImage(mutation.target);
+    mutation.addedNodes.forEach(authorizeApiImages);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => authorizeApiImages());
+else authorizeApiImages();
 async function initialize() {
   try {
     const plugins = await request('/api/v2/plugins');
