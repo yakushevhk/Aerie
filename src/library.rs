@@ -3523,7 +3523,413 @@ fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     }
 }
 
+#[derive(Clone, Debug)]
+struct ShadedModel {
+    vertices: Vec<[f32; 3]>,
+    faces: Vec<([usize; 3], [u8; 3])>,
+}
+
+fn parse_obj_material_color(path: &Path) -> Result<std::collections::HashMap<String, [u8; 3]>> {
+    let text = fs::read_to_string(path)?;
+    let mut materials = std::collections::HashMap::new();
+    let mut current = None::<String>;
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"newmtl") && parts.len() > 1 {
+            current = Some(parts[1..].join(" "));
+        } else if parts.first() == Some(&"Kd") && parts.len() >= 4 {
+            if let Some(name) = &current {
+                if let (Ok(red), Ok(green), Ok(blue)) = (
+                    parts[1].parse::<f32>(),
+                    parts[2].parse::<f32>(),
+                    parts[3].parse::<f32>(),
+                ) {
+                    materials.insert(
+                        name.clone(),
+                        [
+                            (red.clamp(0.0, 1.0) * 255.0) as u8,
+                            (green.clamp(0.0, 1.0) * 255.0) as u8,
+                            (blue.clamp(0.0, 1.0) * 255.0) as u8,
+                        ],
+                    );
+                }
+            }
+        }
+    }
+    Ok(materials)
+}
+
+fn obj_vertex_index(value: &str, vertex_count: usize) -> Option<usize> {
+    let value = value.split('/').next()?.parse::<isize>().ok()?;
+    if value > 0 {
+        usize::try_from(value - 1).ok()
+    } else if value < 0 {
+        usize::try_from(vertex_count as isize + value).ok()
+    } else {
+        None
+    }
+}
+
+fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
+    let text = fs::read_to_string(source)?;
+    let mut materials = std::collections::HashMap::new();
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"mtllib") && parts.len() > 1 {
+            let material_name = parts[1..].join(" ");
+            let material_path = source
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(material_name);
+            if material_path.is_file() {
+                materials.extend(parse_obj_material_color(&material_path)?);
+            }
+        }
+    }
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    let mut current_color = [126, 150, 184];
+    for line in text.lines() {
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.first() == Some(&"v") && parts.len() >= 4 {
+            if let (Ok(x), Ok(y), Ok(z)) = (
+                parts[1].parse::<f32>(),
+                parts[2].parse::<f32>(),
+                parts[3].parse::<f32>(),
+            ) {
+                vertices.push([x, y, z]);
+            }
+        } else if parts.first() == Some(&"usemtl") && parts.len() > 1 {
+            current_color = materials
+                .get(&parts[1..].join(" "))
+                .copied()
+                .unwrap_or(current_color);
+        } else if parts.first() == Some(&"f") && parts.len() >= 4 {
+            let indexes = parts[1..]
+                .iter()
+                .filter_map(|part| obj_vertex_index(part, vertices.len()))
+                .filter(|index| *index < vertices.len())
+                .collect::<Vec<_>>();
+            if indexes.len() >= 3 && faces.len() < 30_000 {
+                for triangle in 1..indexes.len() - 1 {
+                    faces.push((
+                        [indexes[0], indexes[triangle], indexes[triangle + 1]],
+                        current_color,
+                    ));
+                }
+            }
+        }
+    }
+    if faces.is_empty() {
+        bail!("OBJ has no shaded faces");
+    }
+    Ok(ShadedModel { vertices, faces })
+}
+
+fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
+    let bytes = fs::read(source)?;
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    let color = [126, 150, 184];
+    let binary_count = (bytes.len() >= 84)
+        .then(|| u32::from_le_bytes(bytes[80..84].try_into().unwrap_or([0; 4])) as usize)
+        .unwrap_or_default();
+    if binary_count > 0 && 84 + binary_count.saturating_mul(50) <= bytes.len() {
+        for triangle in 0..binary_count.min(30_000) {
+            let offset = 84 + triangle * 50;
+            let base = vertices.len();
+            for vertex in 0..3 {
+                let start = offset + 12 + vertex * 12;
+                let mut values = [0.0; 3];
+                for axis in 0..3 {
+                    let at = start + axis * 4;
+                    values[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
+                }
+                vertices.push(values);
+            }
+            faces.push(([base, base + 1, base + 2], color));
+        }
+    } else {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut triangle = Vec::new();
+        for line in text.lines() {
+            let parts = line.split_whitespace().collect::<Vec<_>>();
+            if parts
+                .first()
+                .is_some_and(|part| part.eq_ignore_ascii_case("vertex"))
+                && parts.len() >= 4
+            {
+                if let (Ok(x), Ok(y), Ok(z)) = (
+                    parts[1].parse::<f32>(),
+                    parts[2].parse::<f32>(),
+                    parts[3].parse::<f32>(),
+                ) {
+                    vertices.push([x, y, z]);
+                    triangle.push(vertices.len() - 1);
+                    if triangle.len() == 3 && faces.len() < 30_000 {
+                        faces.push(([triangle[0], triangle[1], triangle[2]], color));
+                        triangle.clear();
+                    }
+                }
+            }
+        }
+    }
+    if faces.is_empty() {
+        bail!("STL has no shaded triangles");
+    }
+    Ok(ShadedModel { vertices, faces })
+}
+
+fn parse_glb_shaded(source: &Path) -> Result<ShadedModel> {
+    let bytes = fs::read(source)?;
+    if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+        bail!("invalid GLB header");
+    }
+    let json_length = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+    if &bytes[16..20] != b"JSON" || 20 + json_length + 8 > bytes.len() {
+        bail!("invalid GLB JSON chunk");
+    }
+    let json_bytes = &bytes[20..20 + json_length];
+    let json_length_trimmed = json_bytes
+        .iter()
+        .rposition(|byte| *byte != 0)
+        .map(|index| index + 1)
+        .unwrap_or_default();
+    let json: Value = serde_json::from_slice(&json_bytes[..json_length_trimmed])?;
+    let mut offset = 20 + json_length;
+    let bin_length = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?) as usize;
+    if &bytes[offset + 4..offset + 8] != b"BIN\0" {
+        bail!("invalid GLB binary chunk");
+    }
+    offset += 8;
+    let end = (offset + bin_length).min(bytes.len());
+    let bin = &bytes[offset..end];
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    let Some(meshes) = json.get("meshes").and_then(Value::as_array) else {
+        bail!("GLB has no meshes");
+    };
+    for mesh in meshes {
+        let Some(primitives) = mesh.get("primitives").and_then(Value::as_array) else {
+            continue;
+        };
+        for primitive in primitives {
+            if primitive.get("mode").and_then(Value::as_u64).unwrap_or(4) != 4 {
+                continue;
+            }
+            let Some(position_index) = primitive
+                .get("attributes")
+                .and_then(|attributes| attributes.get("POSITION"))
+                .and_then(Value::as_u64)
+            else {
+                continue;
+            };
+            let positions = glb_vec3_accessor(&json, bin, position_index as usize)?;
+            let base = vertices.len();
+            vertices.extend(positions.iter().copied());
+            let color = primitive
+                .get("material")
+                .and_then(Value::as_u64)
+                .and_then(|material_index| {
+                    json.get("materials")?
+                        .as_array()?
+                        .get(material_index as usize)
+                })
+                .and_then(|material| material.get("pbrMetallicRoughness"))
+                .and_then(|pbr| pbr.get("baseColorFactor"))
+                .and_then(Value::as_array)
+                .and_then(|factor| {
+                    Some([
+                        (factor.first()?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+                        (factor.get(1)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+                        (factor.get(2)?.as_f64()?.clamp(0.0, 1.0) * 255.0) as u8,
+                    ])
+                })
+                .unwrap_or([126, 150, 184]);
+            if let Some(indices_index) = primitive.get("indices").and_then(Value::as_u64) {
+                let indices = glb_index_accessor(&json, bin, indices_index as usize)?;
+                for triangle in indices.chunks(3) {
+                    if faces.len() >= 30_000 {
+                        break;
+                    }
+                    if triangle.len() == 3 && triangle.iter().all(|index| *index < positions.len())
+                    {
+                        faces.push((
+                            [base + triangle[0], base + triangle[1], base + triangle[2]],
+                            color,
+                        ));
+                    }
+                }
+            } else {
+                for (chunk_index, triangle) in positions.chunks(3).enumerate() {
+                    if faces.len() >= 30_000 {
+                        break;
+                    }
+                    if triangle.len() == 3 {
+                        let index = chunk_index * 3;
+                        faces.push(([base + index, base + index + 1, base + index + 2], color));
+                    }
+                }
+            }
+        }
+    }
+    if faces.is_empty() {
+        bail!("GLB has no shaded triangle primitives");
+    }
+    Ok(ShadedModel { vertices, faces })
+}
+
+fn rotate_model_vertex(
+    vertex: [f32; 3],
+    center: [f32; 3],
+    scale: f32,
+    yaw: f32,
+    pitch: f32,
+) -> (f32, f32, f32) {
+    let x = (vertex[0] - center[0]) / scale;
+    let y = (vertex[1] - center[1]) / scale;
+    let z = (vertex[2] - center[2]) / scale;
+    let xz = x * yaw.cos() + z * yaw.sin();
+    let zz = -x * yaw.sin() + z * yaw.cos();
+    let yz = y * pitch.cos() - zz * pitch.sin();
+    let depth = y * pitch.sin() + zz * pitch.cos();
+    (xz, yz, depth)
+}
+
+fn shaded_model_preview(model: &ShadedModel, destination: &Path) -> Result<()> {
+    if model.vertices.is_empty() || model.faces.is_empty() {
+        bail!("model has no shaded geometry");
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for vertex in &model.vertices {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(vertex[axis]);
+            max[axis] = max[axis].max(vertex[axis]);
+        }
+    }
+    let center = [
+        (min[0] + max[0]) / 2.0,
+        (min[1] + max[1]) / 2.0,
+        (min[2] + max[2]) / 2.0,
+    ];
+    let scale = (max[0] - min[0])
+        .max(max[1] - min[1])
+        .max(max[2] - min[2])
+        .max(0.001);
+    let yaw = 0.65_f32;
+    let pitch = 0.45_f32;
+    let rotated = model
+        .vertices
+        .iter()
+        .map(|vertex| rotate_model_vertex(*vertex, center, scale, yaw, pitch))
+        .collect::<Vec<_>>();
+    let projected = rotated
+        .iter()
+        .map(|(x, y, depth)| (280.0 + x * 300.0, 160.0 - y * 250.0, *depth))
+        .collect::<Vec<_>>();
+    let mut canvas = image::RgbImage::from_pixel(560, 320, image::Rgb([248, 249, 252]));
+    let mut zbuffer = vec![f32::NEG_INFINITY; (560 * 320) as usize];
+    let light = {
+        let x = -0.45_f32;
+        let y = -0.72_f32;
+        let z = 0.53_f32;
+        let length = (x * x + y * y + z * z).sqrt();
+        [x / length, y / length, z / length]
+    };
+    let edge = |a: (f32, f32), b: (f32, f32), point: (f32, f32)| {
+        (point.0 - a.0) * (b.1 - a.1) - (point.1 - a.1) * (b.0 - a.0)
+    };
+    let mut covered = 0_usize;
+    for (indexes, color) in model.faces.iter().take(30_000) {
+        let [ia, ib, ic] = *indexes;
+        let (Some(&ra), Some(&rb), Some(&rc)) = (rotated.get(ia), rotated.get(ib), rotated.get(ic))
+        else {
+            continue;
+        };
+        let (Some(&pa), Some(&pb), Some(&pc)) =
+            (projected.get(ia), projected.get(ib), projected.get(ic))
+        else {
+            continue;
+        };
+        let normal = {
+            let ab = [rb.0 - ra.0, rb.1 - ra.1, rb.2 - ra.2];
+            let ac = [rc.0 - ra.0, rc.1 - ra.1, rc.2 - ra.2];
+            let normal = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            if length <= f32::EPSILON {
+                continue;
+            }
+            [normal[0] / length, normal[1] / length, normal[2] / length]
+        };
+        let diffuse = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]).abs();
+        let brightness = 0.34 + diffuse * 0.66;
+        let shaded = image::Rgb([
+            (color[0] as f32 * brightness).clamp(0.0, 255.0) as u8,
+            (color[1] as f32 * brightness).clamp(0.0, 255.0) as u8,
+            (color[2] as f32 * brightness).clamp(0.0, 255.0) as u8,
+        ]);
+        let a2 = (pa.0, pa.1);
+        let b2 = (pb.0, pb.1);
+        let c2 = (pc.0, pc.1);
+        let area = edge(a2, b2, c2);
+        if area.abs() <= f32::EPSILON {
+            continue;
+        }
+        let min_x = pa.0.min(pb.0).min(pc.0).floor().max(0.0) as i32;
+        let max_x = pa.0.max(pb.0).max(pc.0).ceil().min(559.0) as i32;
+        let min_y = pa.1.min(pb.1).min(pc.1).floor().max(0.0) as i32;
+        let max_y = pa.1.max(pb.1).max(pc.1).ceil().min(319.0) as i32;
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let point = (x as f32 + 0.5, y as f32 + 0.5);
+                let wa = edge(b2, c2, point) / area;
+                let wb = edge(c2, a2, point) / area;
+                let wc = edge(a2, b2, point) / area;
+                if wa < -0.0001 || wb < -0.0001 || wc < -0.0001 {
+                    continue;
+                }
+                let depth = pa.2 * wa + pb.2 * wb + pc.2 * wc;
+                let zindex = y as usize * 560 + x as usize;
+                if depth > zbuffer[zindex] {
+                    zbuffer[zindex] = depth;
+                    canvas.put_pixel(x as u32, y as u32, shaded);
+                    covered += 1;
+                }
+            }
+        }
+    }
+    if covered == 0 {
+        bail!("shaded model covered no pixels");
+    }
+    image::DynamicImage::ImageRgb8(canvas).save(destination)?;
+    Ok(())
+}
+
+fn shaded_model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let model = match extension.as_str() {
+        "obj" => parse_obj_shaded(source)?,
+        "glb" => parse_glb_shaded(source)?,
+        "stl" => parse_stl_shaded(source)?,
+        _ => bail!("no shaded parser for this model format"),
+    };
+    shaded_model_preview(&model, destination)
+}
+
 fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
+    if shaded_model_preview_thumbnail(source, destination).is_ok() {
+        return Ok(());
+    }
     let extension = source
         .extension()
         .and_then(|extension| extension.to_str())
@@ -6513,7 +6919,7 @@ mod tests {
             [-1.0, 1.0, 1.0],
         ];
         let indices: [u16; 36] = [
-            0, 1, 2, 2, 3, 0, 4, 6, 5, 5, 7, 4, 0, 4, 5, 5, 1, 0, 1, 5, 6, 6, 2, 1, 2, 6, 7, 7, 3,
+            0, 1, 2, 2, 3, 0, 4, 6, 5, 6, 7, 4, 0, 4, 5, 5, 1, 0, 1, 5, 6, 6, 2, 1, 2, 6, 7, 7, 3,
             2, 3, 7, 4, 4, 0, 3,
         ];
         let mut positions = Vec::new();
@@ -6543,7 +6949,8 @@ mod tests {
                 { "bufferView": 0, "componentType": 5126, "count": vertices.len(), "type": "VEC3" },
                 { "bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR" }
             ],
-            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }]
+            "materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.05, 0.02, 1.0] } }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 }] }]
         });
         let mut json_bytes = serde_json::to_vec(&gltf).unwrap();
         while json_bytes.len() % 4 != 0 {
@@ -7504,7 +7911,7 @@ Geometry: {
         fs::write(&source, glb_fixture()).unwrap();
         let (vertices, edges) = parse_glb_wireframe(&source).unwrap();
         assert_eq!(vertices.len(), 8);
-        assert_eq!(edges.len(), 19);
+        assert_eq!(edges.len(), 18);
         let thumbnail = root.join("thumbnail.jpg");
         model_preview_thumbnail(&source, &thumbnail).unwrap();
         assert!(thumbnail.exists());
@@ -7592,6 +7999,76 @@ Geometry: {
             .unwrap();
         assert_eq!((persisted.width, persisted.height), (Some(10), Some(10)));
         assert_eq!(persisted.sha256, cropped.sha256);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn renders_stl_previews_as_shaded_geometry() {
+        let root = std::env::temp_dir().join(format!("aerie-stl-shaded-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("test.stl"),
+            "solid test\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 -1 0\nvertex 1 1 0\nendloop\nendfacet\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 1 0\nvertex -1 1 0\nendloop\nendfacet\nendsolid test\n",
+        )
+        .unwrap();
+        let output = root.join("stl.jpg");
+        model_preview_thumbnail(&root.join("test.stl"), &output).unwrap();
+        let image = image::open(&output).unwrap().to_rgb8();
+        let shaded = image
+            .pixels()
+            .filter(|pixel| pixel.0 != [248, 249, 252])
+            .count();
+        assert!(shaded > 500, "shaded pixels {shaded}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn renders_obj_previews_with_material_colors() {
+        let root = std::env::temp_dir().join(format!("aerie-obj-material-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("test.mtl"),
+            "newmtl red\nKd 1.0 0.0 0.0\nnewmtl blue\nKd 0.0 0.0 1.0\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("test.obj"),
+            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nusemtl red\nf 1 2 3\nusemtl blue\nf 1 3 4\n",
+        )
+        .unwrap();
+        let output = root.join("obj.jpg");
+        model_preview_thumbnail(&root.join("test.obj"), &output).unwrap();
+        let image = image::open(&output).unwrap().to_rgb8();
+        let red = image
+            .pixels()
+            .filter(|pixel| {
+                pixel[0] > pixel[1].saturating_mul(2) && pixel[0] > pixel[2].saturating_mul(2)
+            })
+            .count();
+        let blue = image
+            .pixels()
+            .filter(|pixel| {
+                pixel[2] > pixel[0].saturating_mul(2) && pixel[2] > pixel[1].saturating_mul(2)
+            })
+            .count();
+        assert!(red > 100, "red pixels {red}");
+        assert!(blue > 100, "blue pixels {blue}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn renders_glb_previews_with_base_color_materials() {
+        let root = std::env::temp_dir().join(format!("aerie-glb-material-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("test.glb"), glb_fixture()).unwrap();
+        let output = root.join("glb.jpg");
+        model_preview_thumbnail(&root.join("test.glb"), &output).unwrap();
+        let image = image::open(&output).unwrap().to_rgb8();
+        let reddish = image
+            .pixels()
+            .filter(|pixel| pixel[0] > pixel[1] && pixel[0] > pixel[2])
+            .count();
+        assert!(reddish > 500, "reddish pixels {reddish}");
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -24,7 +24,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
-- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, legacy Office text extraction plus OBJ/STL/GLB wireframe thumbnails
+- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, legacy Office text extraction plus shaded material-aware OBJ/STL/GLB thumbnails and wireframe coverage for additional 3D formats
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface, a streamable-HTTP MCP endpoint at `/mcp`, and a local Eagle-style web plugin host
@@ -120,7 +120,7 @@ The JSON sidecars are redundant exports of database metadata intended for sync, 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are neural semantic models, true Office/design-file layout rendering, deeper plugin hooks, in-process native audio/video decode, material-aware 3D rendering and the deepest application-specific Eagle state compatibility.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are neural semantic models, true Office/design-file layout rendering, deeper plugin hooks, in-process native audio/video decode, full physically based 3D materials/transforms/textures and the deepest application-specific Eagle state compatibility.
 
 ## License
 
