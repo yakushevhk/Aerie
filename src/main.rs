@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -148,7 +148,84 @@ struct ShortcutSpec {
     default: &'static str,
 }
 
-static UI_DARK_MODE: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InterfaceTheme {
+    Light = 0,
+    LightGray = 1,
+    Gray = 2,
+    Dark = 3,
+    Blue = 4,
+    Purple = 5,
+}
+
+impl InterfaceTheme {
+    fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_uppercase().as_str() {
+            "LIGHT" => Some(Self::Light),
+            "LIGHTGRAY" => Some(Self::LightGray),
+            "GRAY" => Some(Self::Gray),
+            "DARK" => Some(Self::Dark),
+            "BLUE" => Some(Self::Blue),
+            "PURPLE" => Some(Self::Purple),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::LightGray => "LightGray",
+            Self::Gray => "Gray",
+            Self::Dark => "Dark",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Light => Self::LightGray,
+            Self::LightGray => Self::Gray,
+            Self::Gray => Self::Dark,
+            Self::Dark => Self::Blue,
+            Self::Blue => Self::Purple,
+            Self::Purple => Self::Light,
+        }
+    }
+
+    fn is_dark(self) -> bool {
+        !matches!(self, Self::Light | Self::LightGray)
+    }
+}
+
+static UI_THEME: AtomicU8 = AtomicU8::new(InterfaceTheme::Light as u8);
+
+fn interface_theme() -> InterfaceTheme {
+    match UI_THEME.load(Ordering::Relaxed) {
+        1 => InterfaceTheme::LightGray,
+        2 => InterfaceTheme::Gray,
+        3 => InterfaceTheme::Dark,
+        4 => InterfaceTheme::Blue,
+        5 => InterfaceTheme::Purple,
+        _ => InterfaceTheme::Light,
+    }
+}
+
+fn set_interface_theme(theme: InterfaceTheme) {
+    UI_THEME.store(theme as u8, Ordering::Relaxed);
+}
+
+fn preferences_interface_theme(preferences: &Preferences) -> InterfaceTheme {
+    preferences
+        .interface_theme
+        .as_deref()
+        .and_then(InterfaceTheme::from_name)
+        .unwrap_or(if preferences.dark_mode.unwrap_or(false) {
+            InterfaceTheme::Dark
+        } else {
+            InterfaceTheme::Light
+        })
+}
 
 fn apply_component_theme(dark: bool, cx: &mut gpui::App) {
     gpui_component::Theme::change(
@@ -162,11 +239,36 @@ fn apply_component_theme(dark: bool, cx: &mut gpui::App) {
     );
 }
 
+fn color_luminance(color: u32) -> f32 {
+    let red = ((color >> 16) & 0xff) as f32 / 255.0;
+    let green = ((color >> 8) & 0xff) as f32 / 255.0;
+    let blue = (color & 0xff) as f32 / 255.0;
+    red * 0.2126 + green * 0.7152 + blue * 0.0722
+}
+
+fn mix_color(color: u32, target: u32, amount: f32) -> u32 {
+    let mix = |shift: u32| {
+        let component = ((color >> shift) & 0xff) as f32;
+        let target_component = ((target >> shift) & 0xff) as f32;
+        (component + (target_component - component) * amount).round() as u32
+    };
+    (mix(16) << 16) | (mix(8) << 8) | mix(0)
+}
+
 fn th(light: u32, dark: u32) -> u32 {
-    if UI_DARK_MODE.load(Ordering::Relaxed) {
-        dark
-    } else {
-        light
+    match interface_theme() {
+        InterfaceTheme::Light => light,
+        InterfaceTheme::LightGray if color_luminance(light) > 0.55 => {
+            mix_color(light, 0xe5e5e5, 0.32)
+        }
+        InterfaceTheme::LightGray => light,
+        InterfaceTheme::Gray if color_luminance(dark) < 0.45 => mix_color(dark, 0x303134, 0.48),
+        InterfaceTheme::Gray => dark,
+        InterfaceTheme::Dark => dark,
+        InterfaceTheme::Blue if color_luminance(dark) < 0.45 => mix_color(dark, 0x303342, 0.58),
+        InterfaceTheme::Blue => dark,
+        InterfaceTheme::Purple if color_luminance(dark) < 0.45 => mix_color(dark, 0x343141, 0.58),
+        InterfaceTheme::Purple => dark,
     }
 }
 
@@ -379,6 +481,7 @@ struct Preferences {
     selected_color: Option<String>,
     color_accuracy: Option<f32>,
     dark_mode: Option<bool>,
+    interface_theme: Option<String>,
 }
 
 impl LayoutMode {
@@ -1242,9 +1345,9 @@ impl Aerie {
             .as_ref()
             .map(|library| load_preferences(&library.root))
             .unwrap_or_default();
-        let initial_dark_mode = preferences.dark_mode.unwrap_or(false);
-        UI_DARK_MODE.store(initial_dark_mode, Ordering::Relaxed);
-        apply_component_theme(initial_dark_mode, cx);
+        let initial_theme = preferences_interface_theme(&preferences);
+        set_interface_theme(initial_theme);
+        apply_component_theme(initial_theme.is_dark(), cx);
         let operation_history = library
             .as_ref()
             .map(|library| load_operation_history(&library.root))
@@ -2957,8 +3060,9 @@ impl Aerie {
                 match Library::open(shared_root.clone()) {
                     Ok(library) => {
                         let preferences = load_preferences(&library.root);
-                        UI_DARK_MODE
-                            .store(preferences.dark_mode.unwrap_or(false), Ordering::Relaxed);
+                        let theme = preferences_interface_theme(&preferences);
+                        set_interface_theme(theme);
+                        apply_component_theme(theme.is_dark(), cx);
                         self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
                         self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
                         self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
@@ -3214,7 +3318,8 @@ impl Aerie {
                 video_loop: Some(self.video_loop),
                 selected_color: self.selected_color.clone(),
                 color_accuracy: Some(self.color_accuracy),
-                dark_mode: Some(UI_DARK_MODE.load(Ordering::Relaxed)),
+                dark_mode: Some(interface_theme().is_dark()),
+                interface_theme: Some(interface_theme().name().to_ascii_uppercase()),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -4614,10 +4719,9 @@ impl Aerie {
                                     let assets = library.assets().unwrap_or_default();
                                     let smart_folders = library.smart_folders().unwrap_or_default();
                                     let preferences = load_preferences(&library.root);
-                                    UI_DARK_MODE.store(
-                                        preferences.dark_mode.unwrap_or(false),
-                                        Ordering::Relaxed,
-                                    );
+                                    let theme = preferences_interface_theme(&preferences);
+                                    set_interface_theme(theme);
+                                    apply_component_theme(theme.is_dark(), cx);
                                     if let Ok(mut root) = app.library_root.write() {
                                         *root = library.root.clone();
                                     }
@@ -7799,18 +7903,14 @@ impl Aerie {
                             })),
                     )
                     .child(
-                        Button::new("toggle-dark-mode")
+                        Button::new("cycle-interface-theme")
                             .outline()
                             .small()
-                            .label(if UI_DARK_MODE.load(Ordering::Relaxed) {
-                                "Dark"
-                            } else {
-                                "Light"
-                            })
+                            .label(interface_theme().name())
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let dark = !UI_DARK_MODE.load(Ordering::Relaxed);
-                                UI_DARK_MODE.store(dark, Ordering::Relaxed);
-                                apply_component_theme(dark, cx);
+                                let theme = interface_theme().next();
+                                set_interface_theme(theme);
+                                apply_component_theme(theme.is_dark(), cx);
                                 this.save_preferences();
                                 cx.notify();
                             })),
