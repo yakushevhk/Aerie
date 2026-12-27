@@ -278,8 +278,17 @@ impl AnnotationFilter {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct CatalogAssetSnapshot {
+    id: String,
+    tags: Vec<String>,
+    folders: Vec<String>,
+    order: BTreeMap<String, f64>,
+    pinned: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct CatalogOperationSnapshot {
-    assets: Vec<Asset>,
+    assets: Vec<CatalogAssetSnapshot>,
     tables: BTreeMap<String, aerie::library::CatalogTableSnapshot>,
 }
 
@@ -3028,7 +3037,17 @@ impl Aerie {
             })
             .unwrap_or_default();
         CatalogOperationSnapshot {
-            assets: self.assets.clone(),
+            assets: self
+                .assets
+                .iter()
+                .map(|asset| CatalogAssetSnapshot {
+                    id: asset.id.clone(),
+                    tags: asset.tags.clone(),
+                    folders: asset.folders.clone(),
+                    order: asset.order.clone(),
+                    pinned: asset.pinned.clone(),
+                })
+                .collect(),
             tables,
         }
     }
@@ -3055,13 +3074,30 @@ impl Aerie {
             for (table, table_snapshot) in &snapshot.tables {
                 let _ = library.restore_catalog_table(table, table_snapshot);
             }
-            for asset in &snapshot.assets {
-                let _ = library.update_asset(asset);
+            for before in &snapshot.assets {
+                if let Some(asset) = self
+                    .assets
+                    .iter()
+                    .find(|asset| asset.id == before.id)
+                    .cloned()
+                    .map(|mut asset| {
+                        asset.tags = before.tags.clone();
+                        asset.folders = before.folders.clone();
+                        asset.order = before.order.clone();
+                        asset.pinned = before.pinned.clone();
+                        asset
+                    })
+                {
+                    let _ = library.update_asset(&asset);
+                }
             }
         }
         for before in &snapshot.assets {
             if let Some(index) = self.assets.iter().position(|asset| asset.id == before.id) {
-                self.assets[index] = before.clone();
+                self.assets[index].tags = before.tags.clone();
+                self.assets[index].folders = before.folders.clone();
+                self.assets[index].order = before.order.clone();
+                self.assets[index].pinned = before.pinned.clone();
             }
         }
         current
