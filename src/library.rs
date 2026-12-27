@@ -71,6 +71,7 @@ impl Library {
                 notes TEXT NOT NULL DEFAULT '',
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 folders_json TEXT NOT NULL DEFAULT '[]',
+                order_json TEXT NOT NULL DEFAULT '{}',
                 palette_json TEXT NOT NULL DEFAULT '[]',
                 sha256 TEXT NOT NULL,
                 imported_at TEXT NOT NULL,
@@ -141,6 +142,12 @@ impl Library {
         }
         if !column_exists(&conn, "assets", "duration_seconds")? {
             conn.execute("ALTER TABLE assets ADD COLUMN duration_seconds REAL", [])?;
+        }
+        if !column_exists(&conn, "assets", "order_json")? {
+            conn.execute(
+                "ALTER TABLE assets ADD COLUMN order_json TEXT NOT NULL DEFAULT '{}'",
+                [],
+            )?;
         }
         for (column, definition) in [
             ("camera", "TEXT"),
@@ -342,6 +349,9 @@ impl Library {
                         .timestamp_millis(),
                 ),
             );
+            if !asset.order.is_empty() {
+                metadata.insert("order".into(), serde_json::to_value(&asset.order)?);
+            }
             if let Some(duration) = asset.duration_seconds {
                 metadata.insert("duration".into(), Value::from(duration));
             }
@@ -535,6 +545,17 @@ impl Library {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(order) = metadata.get("order").and_then(Value::as_object) {
+            asset.order = order
+                .iter()
+                .filter_map(|(folder_id, value)| {
+                    value
+                        .as_f64()
+                        .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
+                        .map(|order| (folder_id.clone(), order))
+                })
+                .collect();
+        }
         if let Some(duration) = metadata.get("duration").and_then(Value::as_f64) {
             asset.duration_seconds = Some(duration);
         }
@@ -616,7 +637,7 @@ impl Library {
 
     pub fn assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm FROM assets ORDER BY imported_at DESC",
+            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm FROM assets ORDER BY imported_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(AssetRow {
@@ -635,19 +656,20 @@ impl Library {
                 notes: row.get(12)?,
                 tags_json: row.get(13)?,
                 folders_json: row.get(14)?,
-                palette_json: row.get(15)?,
-                sha256: row.get(16)?,
-                imported_at: row.get(17)?,
-                modified_at: row.get(18)?,
-                trashed: row.get::<_, i64>(19)? != 0,
-                duration_seconds: row.get(20)?,
-                camera: row.get(21)?,
-                iso: row.get(22)?,
-                aperture: row.get(23)?,
-                focal_length: row.get(24)?,
-                shutter_speed: row.get(25)?,
-                captured_at: row.get(26)?,
-                bpm: row.get(27)?,
+                order_json: row.get(15)?,
+                palette_json: row.get(16)?,
+                sha256: row.get(17)?,
+                imported_at: row.get(18)?,
+                modified_at: row.get(19)?,
+                trashed: row.get::<_, i64>(20)? != 0,
+                duration_seconds: row.get(21)?,
+                camera: row.get(22)?,
+                iso: row.get(23)?,
+                aperture: row.get(24)?,
+                focal_length: row.get(25)?,
+                shutter_speed: row.get(26)?,
+                captured_at: row.get(27)?,
+                bpm: row.get(28)?,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
@@ -1890,6 +1912,7 @@ impl Library {
             notes: String::new(),
             tags: Vec::new(),
             folders: Vec::new(),
+            order: Default::default(),
             palette,
             sha256,
             imported_at: Utc::now(),
@@ -1903,7 +1926,7 @@ impl Library {
 
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
             params![
                 asset.id,
                 asset.name,
@@ -1920,6 +1943,7 @@ impl Library {
                 asset.notes,
                 serde_json::to_string(&asset.tags)?,
                 serde_json::to_string(&asset.folders)?,
+                serde_json::to_string(&asset.order)?,
                 serde_json::to_string(&asset.palette)?,
                 asset.sha256,
                 asset.imported_at.to_rfc3339(),
@@ -1951,7 +1975,7 @@ impl Library {
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
+            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
             params![
                 asset.id,
                 asset.name,
@@ -1980,6 +2004,7 @@ impl Library {
                 asset.mime,
                 asset.size_bytes as i64,
                 asset.sha256,
+                serde_json::to_string(&asset.order)?,
             ],
         )?;
         self.conn
@@ -3296,6 +3321,7 @@ struct AssetRow {
     notes: String,
     tags_json: String,
     folders_json: String,
+    order_json: String,
     palette_json: String,
     sha256: String,
     imported_at: String,
@@ -3332,6 +3358,7 @@ impl AssetRow {
             notes: self.notes,
             tags: serde_json::from_str(&self.tags_json).unwrap_or_default(),
             folders: serde_json::from_str(&self.folders_json).unwrap_or_default(),
+            order: serde_json::from_str(&self.order_json).unwrap_or_default(),
             palette: serde_json::from_str(&self.palette_json).unwrap_or_default(),
             sha256: self.sha256,
             imported_at: DateTime::parse_from_rfc3339(&self.imported_at)
@@ -3411,7 +3438,10 @@ mod tests {
                 .is_some_and(|path| path.exists())
         );
         assert!(!asset.palette.is_empty());
-        assert_eq!(library.assets().unwrap().len(), 1);
+        let mut ordered = asset.clone();
+        ordered.order.insert("folder".into(), 7.5);
+        library.update_asset(&ordered).unwrap();
+        assert_eq!(library.assets().unwrap()[0].order.get("folder"), Some(&7.5));
         assert!(
             root.join("metadata")
                 .join(format!("{}.json", asset.id))
@@ -3439,7 +3469,7 @@ mod tests {
             .unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"order":{"FOLDER1":"123.5"},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
         )
         .unwrap();
 
@@ -3455,6 +3485,7 @@ mod tests {
         assert!(asset.tags.contains(&"folder-auto".to_string()));
         assert_eq!(asset.folders, vec!["Inspiration"]);
         assert_eq!(asset.rating, 4);
+        assert_eq!(asset.order.get("FOLDER1"), Some(&123.5));
         assert_eq!(asset.notes, "client reference");
         assert_eq!(asset.url, "https://example.com/reference");
         assert!(!asset.trashed);

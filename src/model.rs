@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -37,6 +38,8 @@ pub struct Asset {
     pub notes: String,
     pub tags: Vec<String>,
     pub folders: Vec<String>,
+    #[serde(default)]
+    pub order: BTreeMap<String, f64>,
     pub palette: Vec<String>,
     pub sha256: String,
     pub imported_at: DateTime<Utc>,
@@ -796,6 +799,22 @@ pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u
     }
 }
 
+pub fn sort_assets_manual_order(assets: &mut [Asset], folder_id: &str) {
+    assets.sort_by(|a, b| {
+        let order = |asset: &Asset| {
+            asset
+                .order
+                .get(folder_id)
+                .copied()
+                .unwrap_or_else(|| asset.imported_at.timestamp_millis() as f64)
+        };
+        order(a)
+            .partial_cmp(&order(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 pub fn default_smart_folders() -> Vec<SmartFolder> {
     vec![
         SmartFolder {
@@ -870,6 +889,7 @@ mod tests {
             notes: "client reference".into(),
             tags: vec!["print".into()],
             folders: vec!["Inspiration".into()],
+            order: Default::default(),
             palette: vec![],
             sha256: "hash".into(),
             imported_at: Utc::now(),
@@ -931,6 +951,7 @@ mod tests {
             notes: String::new(),
             tags: Vec::new(),
             folders: Vec::new(),
+            order: Default::default(),
             palette: Vec::new(),
             sha256: String::new(),
             imported_at: Utc::now(),
@@ -948,5 +969,11 @@ mod tests {
         assert_eq!(assets[0].id, "large");
         sort_assets_by_order(&mut assets, "-FILESIZE", 0);
         assert_eq!(assets[0].id, "small");
+
+        small.order.insert("folder".into(), 20.0);
+        large.order.insert("folder".into(), 10.0);
+        let mut manual = vec![small, large];
+        sort_assets_manual_order(&mut manual, "folder");
+        assert_eq!(manual[0].id, "large");
     }
 }

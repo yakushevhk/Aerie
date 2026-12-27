@@ -1,6 +1,6 @@
 use aerie::model::{
     Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
-    TagGroup, sort_assets_by_order,
+    TagGroup, sort_assets_by_order, sort_assets_manual_order,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -34,6 +34,52 @@ enum PreviewDragAction {
     Create,
     Move(String),
     Resize(String),
+}
+
+#[derive(Clone, Debug)]
+struct AssetDrag {
+    asset_id: String,
+    source_index: usize,
+    name: String,
+    position: gpui::Point<gpui::Pixels>,
+}
+
+impl AssetDrag {
+    fn new(asset_id: String, source_index: usize, name: String) -> Self {
+        Self {
+            asset_id,
+            source_index,
+            name,
+            position: Default::default(),
+        }
+    }
+
+    fn position(mut self, position: gpui::Point<gpui::Pixels>) -> Self {
+        self.position = position;
+        self
+    }
+}
+
+impl Render for AssetDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .pl(self.position.x - px(72.0))
+            .pt(self.position.y - px(24.0))
+            .child(
+                div()
+                    .w(px(144.0))
+                    .h(px(48.0))
+                    .rounded_lg()
+                    .bg(rgb(0x3975f5).opacity(0.88))
+                    .text_color(rgb(0xffffff))
+                    .text_xs()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .shadow_lg()
+                    .child(self.name.clone()),
+            )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -645,6 +691,110 @@ impl Aerie {
         }
     }
 
+    fn reorder_manual_asset(
+        &mut self,
+        dragged_id: String,
+        source_index: usize,
+        target_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged_id == target_id || !matches!(self.selection, SidebarSelection::Folder(_)) {
+            return;
+        }
+        let mut entry = self.selected_folder_entry().unwrap_or_else(|| {
+            let SidebarSelection::Folder(name) = &self.selection else {
+                unreachable!()
+            };
+            aerie::model::FolderEntry {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                name: name.clone(),
+                parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                tags: Vec::new(),
+                password: None,
+                password_tips: None,
+                cover_id: None,
+                order_by: None,
+            }
+        });
+        let folder_id = entry.id.clone();
+        let mut ordered = self.active_assets();
+        let Some(source_position) = ordered.iter().position(|asset| asset.id == dragged_id) else {
+            return;
+        };
+        if source_position != source_index {
+            // The index carried by the drag payload is only a hint after filtering changes.
+        }
+        let Some(target_position) = ordered.iter().position(|asset| asset.id == target_id) else {
+            return;
+        };
+        let moving = ordered.remove(source_position);
+        let target_position = ordered
+            .iter()
+            .position(|asset| asset.id == target_id)
+            .unwrap_or(target_position.min(ordered.len()));
+        let insertion = if source_position < target_position {
+            target_position + 1
+        } else {
+            target_position
+        };
+        ordered.insert(insertion.min(ordered.len()), moving.clone());
+
+        let order_value = |asset: &Asset| {
+            asset
+                .order
+                .get(&folder_id)
+                .copied()
+                .unwrap_or_else(|| asset.imported_at.timestamp_millis() as f64)
+        };
+        let previous = insertion
+            .checked_sub(1)
+            .and_then(|index| ordered.get(index))
+            .map(order_value);
+        let next = ordered.get(insertion + 1).map(order_value);
+        let mut new_order = match (previous, next) {
+            (Some(previous), Some(next)) => (previous + next) / 2.0,
+            (Some(previous), None) => previous + 1.0,
+            (None, Some(next)) => next - 1.0,
+            (None, None) => 0.0,
+        };
+        let collided = previous.is_some_and(|value| new_order <= value)
+            || next.is_some_and(|value| new_order >= value);
+        if collided {
+            new_order = insertion as f64;
+        }
+
+        if entry.order_by.as_deref() != Some("MANUAL") {
+            entry.order_by = Some("MANUAL".into());
+        }
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        if let Err(error) = library.save_folder_entry(&entry) {
+            self.status = format!("Manual ordering failed: {error:#}");
+            cx.notify();
+            return;
+        }
+        let result = if collided {
+            ordered.iter().enumerate().try_for_each(|(index, asset)| {
+                let mut asset = asset.clone();
+                asset.order.insert(folder_id.clone(), index as f64);
+                library.update_asset(&asset)
+            })
+        } else {
+            let mut asset = moving;
+            asset.order.insert(folder_id, new_order);
+            library.update_asset(&asset)
+        };
+        match result {
+            Ok(()) => {
+                self.status = "Manual order updated".into();
+                self.reload_assets(cx);
+            }
+            Err(error) => self.status = format!("Manual ordering failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
     fn cycle_selection_order(&mut self, cx: &mut Context<Self>) {
         const ORDERS: [&str; 7] = [
             "IMPORT",
@@ -737,6 +887,18 @@ impl Aerie {
         }
     }
 
+    fn selected_folder_entry(&self) -> Option<aerie::model::FolderEntry> {
+        let SidebarSelection::Folder(name) = &self.selection else {
+            return None;
+        };
+        self.library
+            .as_ref()?
+            .folder_entries()
+            .ok()?
+            .into_iter()
+            .find(|entry| entry.name == *name)
+    }
+
     fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
         let locked_folders = self.locked_folder_names();
@@ -798,7 +960,18 @@ impl Aerie {
             }),
         }
         if let Some(order_by) = self.selected_order_by() {
-            sort_assets_by_order(&mut assets, &order_by, self.random_seed);
+            if order_by
+                .trim_start_matches('-')
+                .eq_ignore_ascii_case("manual")
+            {
+                if let Some(entry) = self.selected_folder_entry() {
+                    sort_assets_manual_order(&mut assets, &entry.id);
+                } else {
+                    sort_assets_by_order(&mut assets, &order_by, self.random_seed);
+                }
+            } else {
+                sort_assets_by_order(&mut assets, &order_by, self.random_seed);
+            }
         }
         if self.selection == SidebarSelection::Random {
             let seed = self.random_seed;
@@ -4193,7 +4366,9 @@ impl Aerie {
         let selected = self.selected_asset.as_ref() == Some(&asset.id)
             || self.selected_assets.contains(&asset.id);
         let id = asset.id.clone();
+        let drop_target_id = asset.id.clone();
         let title = asset.name.clone();
+        let drag = AssetDrag::new(asset.id.clone(), index, title.clone());
         let detail = if let Some(duration) = asset.duration_seconds {
             let mut detail = format_duration(duration);
             if let Some(bpm) = asset.bpm {
@@ -4221,6 +4396,17 @@ impl Aerie {
             .shadow_sm()
             .cursor_pointer()
             .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_md())
+            .on_drag(drag, |info, position, _, cx| {
+                cx.new(|_| info.clone().position(position))
+            })
+            .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                this.reorder_manual_asset(
+                    drag.asset_id.clone(),
+                    drag.source_index,
+                    drop_target_id.clone(),
+                    cx,
+                );
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();
                 this.select_asset(
