@@ -2447,6 +2447,8 @@ impl Library {
                 "svg"
                     | "avif"
                     | "heic"
+                    | "jxl"
+                    | "jfif"
                     | "heif"
                     | "psd"
                     | "ai"
@@ -2469,6 +2471,9 @@ impl Library {
                     palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
                     if let Ok((w, h)) = image::image_dimensions(&managed_path) {
+                        width = Some(w);
+                        height = Some(h);
+                    } else if let Some((w, h)) = imagemagick_dimensions(&managed_path) {
                         width = Some(w);
                         height = Some(h);
                     }
@@ -4102,6 +4107,20 @@ fn imagemagick_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     }
 }
 
+fn imagemagick_dimensions(source: &Path) -> Option<(u32, u32)> {
+    let output = std::process::Command::new("identify")
+        .args(["-format", "%w %h"])
+        .arg(source)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut parts = text.split_whitespace();
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 fn is_video_extension(extension: &str) -> bool {
     matches!(
         extension,
@@ -4443,7 +4462,7 @@ pub(crate) fn palette_details_from_image(image: &image::DynamicImage) -> (Vec<St
 fn is_raster_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
+        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
     )
 }
 
