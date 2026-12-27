@@ -928,6 +928,14 @@ async function send(){const out=document.getElementById('output');out.textConten
         | (Method::Get, "/api/tag/getRecentTags")
         | (Method::Get, "/api/tag/listRecent") => with_library(root, |library| {
             let mut tags = tag_values(library)?;
+            tags.sort_by_key(|tag| {
+                std::cmp::Reverse(
+                    tag.get("lastUsed")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            });
             tags.truncate(50);
             paginate(tags, &query, &body_json)
         }),
@@ -2048,9 +2056,19 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
 fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
     let assets = library.assets()?;
     let mut counts = BTreeMap::new();
+    let mut latest = BTreeMap::<String, chrono::DateTime<chrono::Utc>>::new();
     for asset in assets.into_iter().filter(|asset| !asset.trashed) {
         for tag in asset.tags {
-            *counts.entry(tag).or_insert(0usize) += 1;
+            *counts.entry(tag.clone()).or_insert(0usize) += 1;
+            let imported = asset.imported_at;
+            latest
+                .entry(tag)
+                .and_modify(|current| {
+                    if imported > *current {
+                        *current = imported;
+                    }
+                })
+                .or_insert(imported);
         }
     }
     Ok(library
@@ -2061,6 +2079,7 @@ fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "name": entry.name,
                 "count": counts.get(&entry.name).copied().unwrap_or(0),
                 "starred": entry.starred,
+                "lastUsed": latest.get(&entry.name).map(|time| time.to_rfc3339()),
             })
         })
         .collect())
