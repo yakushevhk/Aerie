@@ -758,6 +758,36 @@ fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
     }
 }
 
+pub fn palette_color_similarity_match(asset: &Asset, target_hex: &str) -> bool {
+    let Some(target) = parse_hex_rgb(target_hex) else {
+        return false;
+    };
+    asset
+        .palette
+        .iter()
+        .enumerate()
+        .filter_map(|(index, color)| parse_hex_rgb(color).map(|rgb| (index, rgb)))
+        .any(|(index, rgb)| {
+            let dr = rgb[0] as f64 - target[0] as f64;
+            let dg = rgb[1] as f64 - target[1] as f64;
+            let db = rgb[2] as f64 - target[2] as f64;
+            let distance = (dr * dr + dg * dg + db * db).sqrt();
+            distance <= if index == 0 { 72.0 } else { 46.0 }
+        })
+}
+
+fn parse_hex_rgb(color: &str) -> Option<[u8; 3]> {
+    let color = color.trim().strip_prefix('#').unwrap_or(color.trim());
+    if color.len() != 6 {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&color[0..2], 16).ok()?,
+        u8::from_str_radix(&color[2..4], 16).ok()?,
+        u8::from_str_radix(&color[4..6], 16).ok()?,
+    ])
+}
+
 pub fn date_query_match(date: DateTime<Utc>, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -1020,6 +1050,46 @@ mod tests {
             sort_increase: None,
         };
         assert!(folder.matches(&asset, &duplicates));
+    }
+
+    #[test]
+    fn palette_color_matching_uses_similarity() {
+        let mut asset = Asset {
+            id: "asset".into(),
+            name: "asset.png".into(),
+            managed_path: std::path::PathBuf::from("asset.png"),
+            thumbnail_path: None,
+            original_path: None,
+            url: String::new(),
+            extension: "png".into(),
+            mime: "image/png".into(),
+            size_bytes: 0,
+            duration_seconds: None,
+            camera: None,
+            iso: None,
+            aperture: None,
+            focal_length: None,
+            shutter_speed: None,
+            captured_at: None,
+            bpm: None,
+            width: None,
+            height: None,
+            rating: 0,
+            notes: String::new(),
+            tags: Vec::new(),
+            folders: Vec::new(),
+            order: Default::default(),
+            pinned: Default::default(),
+            palette: vec!["#c83232".into()],
+            sha256: String::new(),
+            imported_at: Utc::now(),
+            modified_at: None,
+            trashed: false,
+        };
+        assert!(palette_color_similarity_match(&asset, "#d03030"));
+        assert!(!palette_color_similarity_match(&asset, "#3030d0"));
+        asset.palette.clear();
+        assert!(!palette_color_similarity_match(&asset, "#d03030"));
     }
 
     #[test]

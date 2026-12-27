@@ -1,7 +1,7 @@
 use aerie::model::{
     Asset, KindFilter, QuickAccessItem, SidebarSelection, SmartCondition, SmartFolder, SmartRule,
-    SortMode, TagGroup, date_query_match, sort_assets_by_order_direction,
-    sort_assets_manual_order_direction, sort_assets_pinned,
+    SortMode, TagGroup, date_query_match, palette_color_similarity_match,
+    sort_assets_by_order_direction, sort_assets_manual_order_direction, sort_assets_pinned,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -1221,7 +1221,7 @@ impl Aerie {
             .filter(|asset| {
                 self.selected_color
                     .as_ref()
-                    .is_none_or(|color| asset.palette.iter().any(|candidate| candidate == color))
+                    .is_none_or(|color| palette_color_similarity_match(asset, color))
             })
             .filter(|asset| self.shape_filter.matches(asset))
             .filter(|asset| {
