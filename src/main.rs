@@ -339,6 +339,8 @@ struct Preferences {
     size_filter: Option<String>,
     bpm_filter: Option<String>,
     camera_filter: Option<String>,
+    note_filter: Option<String>,
+    url_filter: Option<String>,
     width_filter: Option<String>,
     height_filter: Option<String>,
     imported_date_filter: Option<String>,
@@ -729,6 +731,8 @@ struct Aerie {
     size_filter: String,
     bpm_filter: String,
     camera_filter: String,
+    note_filter: String,
+    url_filter: String,
     width_filter: String,
     height_filter: String,
     imported_date_filter: String,
@@ -798,6 +802,8 @@ struct Aerie {
     size_filter_input: Entity<InputState>,
     bpm_filter_input: Entity<InputState>,
     camera_filter_input: Entity<InputState>,
+    note_filter_input: Entity<InputState>,
+    url_filter_input: Entity<InputState>,
     width_filter_input: Entity<InputState>,
     height_filter_input: Entity<InputState>,
     imported_date_filter_input: Entity<InputState>,
@@ -984,6 +990,11 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("BPM · exact, >120 or 90-140"));
         let camera_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Camera make or model"));
+        let note_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Notes/comments contain · ! excludes")
+        });
+        let url_filter_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Source URL contains · ! excludes"));
         let width_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Width px · >=1920, 800-2000 or !>=1920")
         });
@@ -1075,6 +1086,20 @@ impl Aerie {
         let camera_filter_events = cx.subscribe(&camera_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.camera_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
+                cx.notify();
+            }
+        });
+        let note_filter_events = cx.subscribe(&note_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.note_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
+                cx.notify();
+            }
+        });
+        let url_filter_events = cx.subscribe(&url_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.url_filter = input.read(cx).value().trim().to_string();
                 this.save_preferences();
                 cx.notify();
             }
@@ -1286,6 +1311,8 @@ impl Aerie {
             (&size_filter_input, &preferences.size_filter),
             (&bpm_filter_input, &preferences.bpm_filter),
             (&camera_filter_input, &preferences.camera_filter),
+            (&note_filter_input, &preferences.note_filter),
+            (&url_filter_input, &preferences.url_filter),
             (&width_filter_input, &preferences.width_filter),
             (&height_filter_input, &preferences.height_filter),
             (
@@ -1345,6 +1372,8 @@ impl Aerie {
             size_filter: preferences.size_filter.clone().unwrap_or_default(),
             bpm_filter: preferences.bpm_filter.clone().unwrap_or_default(),
             camera_filter: preferences.camera_filter.clone().unwrap_or_default(),
+            note_filter: preferences.note_filter.clone().unwrap_or_default(),
+            url_filter: preferences.url_filter.clone().unwrap_or_default(),
             width_filter: preferences.width_filter.clone().unwrap_or_default(),
             height_filter: preferences.height_filter.clone().unwrap_or_default(),
             imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
@@ -1414,6 +1443,8 @@ impl Aerie {
             size_filter_input,
             bpm_filter_input,
             camera_filter_input,
+            note_filter_input,
+            url_filter_input,
             width_filter_input,
             height_filter_input,
             imported_date_filter_input,
@@ -1439,6 +1470,8 @@ impl Aerie {
                 size_filter_events,
                 bpm_filter_events,
                 camera_filter_events,
+                note_filter_events,
+                url_filter_events,
                 width_filter_events,
                 height_filter_events,
                 imported_date_filter_events,
@@ -1871,6 +1904,8 @@ impl Aerie {
                 &self.bpm_filter,
                 &self.size_filter,
                 &self.camera_filter,
+                &self.note_filter,
+                &self.url_filter,
                 &self.width_filter,
                 &self.height_filter,
                 &self.imported_date_filter,
@@ -1915,6 +1950,20 @@ impl Aerie {
                         .to_lowercase()
                         .contains(query)
                         != negated
+                })
+                && matches_filter(!self.note_filter.is_empty(), {
+                    let query = self.note_filter.trim().to_lowercase();
+                    let (negated, query) = query
+                        .strip_prefix('!')
+                        .map_or((false, query.as_str()), |query| (true, query));
+                    asset.notes.to_lowercase().contains(query) != negated
+                })
+                && matches_filter(!self.url_filter.is_empty(), {
+                    let query = self.url_filter.trim().to_lowercase();
+                    let (negated, query) = query
+                        .strip_prefix('!')
+                        .map_or((false, query.as_str()), |query| (true, query));
+                    asset.url.to_lowercase().contains(query) != negated
                 })
                 && matches_filter(
                     !self.width_filter.is_empty(),
@@ -3045,6 +3094,8 @@ impl Aerie {
                 size_filter: Some(self.size_filter.clone()),
                 bpm_filter: Some(self.bpm_filter.clone()),
                 camera_filter: Some(self.camera_filter.clone()),
+                note_filter: Some(self.note_filter.clone()),
+                url_filter: Some(self.url_filter.clone()),
                 width_filter: Some(self.width_filter.clone()),
                 height_filter: Some(self.height_filter.clone()),
                 imported_date_filter: Some(self.imported_date_filter.clone()),
@@ -4501,6 +4552,10 @@ impl Aerie {
                                         preferences.bpm_filter.clone().unwrap_or_default();
                                     app.camera_filter =
                                         preferences.camera_filter.clone().unwrap_or_default();
+                                    app.note_filter =
+                                        preferences.note_filter.clone().unwrap_or_default();
+                                    app.url_filter =
+                                        preferences.url_filter.clone().unwrap_or_default();
                                     app.width_filter =
                                         preferences.width_filter.clone().unwrap_or_default();
                                     app.height_filter =
@@ -7858,6 +7913,16 @@ impl Aerie {
                         .child(
                             div()
                                 .w(px(190.0))
+                                .child(Input::new(&self.note_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.url_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.0))
                                 .child(Input::new(&self.width_filter_input).small()),
                         )
                         .child(
@@ -7890,6 +7955,8 @@ impl Aerie {
                                     this.size_filter.clear();
                                     this.bpm_filter.clear();
                                     this.camera_filter.clear();
+                                    this.note_filter.clear();
+                                    this.url_filter.clear();
                                     this.width_filter.clear();
                                     this.height_filter.clear();
                                     this.imported_date_filter.clear();
@@ -7899,6 +7966,8 @@ impl Aerie {
                                         &this.size_filter_input,
                                         &this.bpm_filter_input,
                                         &this.camera_filter_input,
+                                        &this.note_filter_input,
+                                        &this.url_filter_input,
                                         &this.width_filter_input,
                                         &this.height_filter_input,
                                         &this.imported_date_filter_input,
@@ -11704,6 +11773,8 @@ impl Render for Aerie {
                 (&self.size_filter_input, preferences.size_filter),
                 (&self.bpm_filter_input, preferences.bpm_filter),
                 (&self.camera_filter_input, preferences.camera_filter),
+                (&self.note_filter_input, preferences.note_filter),
+                (&self.url_filter_input, preferences.url_filter),
                 (&self.width_filter_input, preferences.width_filter),
                 (&self.height_filter_input, preferences.height_filter),
                 (
