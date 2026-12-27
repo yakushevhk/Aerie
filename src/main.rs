@@ -7842,45 +7842,164 @@ impl Render for Aerie {
     }
 }
 
+fn shortcut_overrides() -> HashMap<String, String> {
+    let path = dirs::data_local_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+        .join("aerie")
+        .join("shortcuts.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(action, key)| {
+                    key.as_str().map(|key| (action.clone(), key.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn binding<A: gpui::Action>(
+    _cx: &gpui::App,
+    overrides: &HashMap<String, String>,
+    action_name: &str,
+    default: &'static str,
+    action: A,
+) -> KeyBinding {
+    let configured = overrides
+        .get(action_name)
+        .cloned()
+        .unwrap_or_else(|| default.to_string());
+    let configured: &'static str = Box::leak(configured.into_boxed_str());
+    let keystrokes = if gpui::Keystroke::parse(configured).is_ok() {
+        configured
+    } else {
+        default
+    };
+    KeyBinding::new(keystrokes, action, None)
+}
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            let overrides = shortcut_overrides();
             cx.bind_keys([
-                KeyBinding::new("right", NextAsset, None),
-                KeyBinding::new("left", PreviousAsset, None),
-                KeyBinding::new("space", TogglePreview, None),
-                KeyBinding::new("escape", ClosePreview, None),
-                KeyBinding::new("delete", TrashSelection, None),
-                KeyBinding::new("backspace", TrashSelection, None),
-                KeyBinding::new("ctrl-a", SelectAllAssets, None),
-                KeyBinding::new("ctrl-f", FocusSearch, None),
-                KeyBinding::new("ctrl-j", QuickSearchOpen, None),
-                KeyBinding::new("ctrl-v", PasteImport, None),
-                KeyBinding::new("ctrl-shift-f", ToggleFilterPanel, None),
-                KeyBinding::new("ctrl-shift-alt-f", ResetFilterPanel, None),
-                KeyBinding::new("ctrl-shift-c", CopyTagsShortcut, None),
-                KeyBinding::new("ctrl-shift-v", PasteTagsShortcut, None),
-                KeyBinding::new("alt-1", LayoutGridMode, None),
-                KeyBinding::new("alt-2", LayoutJustifiedMode, None),
-                KeyBinding::new("alt-3", LayoutWaterfallMode, None),
-                KeyBinding::new("alt-4", LayoutListMode, None),
-                KeyBinding::new("ctrl-1", ViewAllMode, None),
-                KeyBinding::new("ctrl-2", ViewUnfiledMode, None),
-                KeyBinding::new("ctrl-3", ViewUntaggedMode, None),
-                KeyBinding::new("ctrl-4", ViewRecentMode, None),
-                KeyBinding::new("ctrl-5", ViewRandomMode, None),
-                KeyBinding::new("ctrl-7", ViewTrashMode, None),
-                KeyBinding::new("ctrl-=", ZoomInShortcut, None),
-                KeyBinding::new("ctrl--", ZoomOutShortcut, None),
-                KeyBinding::new("ctrl-0", ZoomActualSize, None),
-                KeyBinding::new("shift-enter", OpenSelectedAsset, None),
-                KeyBinding::new("ctrl-alt-1", ToggleSidebarPanel, None),
-                KeyBinding::new("ctrl-alt-2", ToggleInspectorPanel, None),
-                KeyBinding::new("ctrl-alt-3", ToggleAllPanels, None),
-                KeyBinding::new("ctrl-z", UndoImageEdit, None),
-                KeyBinding::new("ctrl-shift-z", RedoImageEdit, None),
+                binding(cx, &overrides, "NextAsset", "right", NextAsset),
+                binding(cx, &overrides, "PreviousAsset", "left", PreviousAsset),
+                binding(cx, &overrides, "TogglePreview", "space", TogglePreview),
+                binding(cx, &overrides, "ClosePreview", "escape", ClosePreview),
+                binding(cx, &overrides, "TrashSelection", "delete", TrashSelection),
+                binding(
+                    cx,
+                    &overrides,
+                    "TrashSelection",
+                    "backspace",
+                    TrashSelection,
+                ),
+                binding(cx, &overrides, "SelectAllAssets", "ctrl-a", SelectAllAssets),
+                binding(cx, &overrides, "FocusSearch", "ctrl-f", FocusSearch),
+                binding(cx, &overrides, "QuickSearchOpen", "ctrl-j", QuickSearchOpen),
+                binding(cx, &overrides, "PasteImport", "ctrl-v", PasteImport),
+                binding(
+                    cx,
+                    &overrides,
+                    "ToggleFilterPanel",
+                    "ctrl-shift-f",
+                    ToggleFilterPanel,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "ResetFilterPanel",
+                    "ctrl-shift-alt-f",
+                    ResetFilterPanel,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "CopyTagsShortcut",
+                    "ctrl-shift-c",
+                    CopyTagsShortcut,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "PasteTagsShortcut",
+                    "ctrl-shift-v",
+                    PasteTagsShortcut,
+                ),
+                binding(cx, &overrides, "LayoutGridMode", "alt-1", LayoutGridMode),
+                binding(
+                    cx,
+                    &overrides,
+                    "LayoutJustifiedMode",
+                    "alt-2",
+                    LayoutJustifiedMode,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "LayoutWaterfallMode",
+                    "alt-3",
+                    LayoutWaterfallMode,
+                ),
+                binding(cx, &overrides, "LayoutListMode", "alt-4", LayoutListMode),
+                binding(cx, &overrides, "ViewAllMode", "ctrl-1", ViewAllMode),
+                binding(cx, &overrides, "ViewUnfiledMode", "ctrl-2", ViewUnfiledMode),
+                binding(
+                    cx,
+                    &overrides,
+                    "ViewUntaggedMode",
+                    "ctrl-3",
+                    ViewUntaggedMode,
+                ),
+                binding(cx, &overrides, "ViewRecentMode", "ctrl-4", ViewRecentMode),
+                binding(cx, &overrides, "ViewRandomMode", "ctrl-5", ViewRandomMode),
+                binding(cx, &overrides, "ViewTrashMode", "ctrl-7", ViewTrashMode),
+                binding(cx, &overrides, "ZoomInShortcut", "ctrl-=", ZoomInShortcut),
+                binding(cx, &overrides, "ZoomOutShortcut", "ctrl--", ZoomOutShortcut),
+                binding(cx, &overrides, "ZoomActualSize", "ctrl-0", ZoomActualSize),
+                binding(
+                    cx,
+                    &overrides,
+                    "OpenSelectedAsset",
+                    "shift-enter",
+                    OpenSelectedAsset,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "ToggleSidebarPanel",
+                    "ctrl-alt-1",
+                    ToggleSidebarPanel,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "ToggleInspectorPanel",
+                    "ctrl-alt-2",
+                    ToggleInspectorPanel,
+                ),
+                binding(
+                    cx,
+                    &overrides,
+                    "ToggleAllPanels",
+                    "ctrl-alt-3",
+                    ToggleAllPanels,
+                ),
+                binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
+                binding(
+                    cx,
+                    &overrides,
+                    "RedoImageEdit",
+                    "ctrl-shift-z",
+                    RedoImageEdit,
+                ),
             ]);
             let bounds = Bounds::centered(None, size(px(1440.0), px(920.0)), cx);
             gpui_kit::open_window(
