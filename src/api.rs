@@ -2475,19 +2475,37 @@ async function applyItemOptions(id, options = {}) {
   if (options.folders) body.folders = await folderNames(options.folders);
   if (Object.keys(body).length > 1) await request('/api/v2/item/update', { method: 'POST', body });
 }
+async function aiSearchResults(path, body) {
+  const payload = await request(path, { method: 'POST', body });
+  const items = await convertItems(payload.data || []);
+  return { results: items.map((item, index) => ({ item, score: item.aiScore ?? 1 / (index + 1) })) };
+}
 const eagle = {
   manifest: {},
   plugin: { path: pluginKey },
   app: {
     theme: query.get('theme') || 'LIGHT', locale: query.get('locale') || navigator.language,
     version: '0.1.0', build: 'aerie', platform: 'linux', arch: 'x64', env: {},
+    isWindows: false, isMac: false, runningUnderARM64Translation: false,
+    pid: 0, execPath: 'aerie', resourcesPath: '',
     isDarkColors: () => matchMedia('(prefers-color-scheme: dark)').matches,
+    getPath: async name => ({
+      home: '/', userData: '/.local/share/aerie', temp: '/tmp', downloads: '/Downloads', desktop: '/Desktop'
+    }[name] || '/'),
+    getFileIcon: async () => null,
+    createThumbnailFromPath: async path => ({ path }),
+    show: async () => true,
   },
   library: {
     path: '',
     info: async () => request('/api/v2/library/info'),
     history: async () => request('/api/v2/library/history'),
     switch: async libraryPath => request('/api/v2/library/switch', { method: 'POST', body: { libraryPath } }),
+    icon: async libraryPath => request('/api/v2/library/icon', { method: 'POST', body: { libraryPath } }),
+  },
+  os: {
+    tmpdir: () => '/tmp', homedir: () => '/', hostname: () => 'aerie',
+    type: () => 'Linux', release: () => '', version: () => '', arch: () => 'x64', platform: () => 'linux',
   },
   item: {
     async get(options = {}) {
@@ -2537,10 +2555,36 @@ const eagle = {
   },
   folder: {
     async get() { return folderEntries(); },
+    async getAll() { return folderEntries(); },
+    async getById(id) { return (await folderEntries()).find(folder => folder.id === id || folder.name === id); },
+    async listRecent() { const payload = await request('/api/v2/folder/listRecent?limit=100'); return payload.data || []; },
     async create(params = {}) { return request('/api/v2/folder/create', { method: 'POST', body: params }); },
+    async update(id, params = {}) { return request('/api/v2/folder/update', { method: 'POST', body: { id, ...params } }); },
+    async rename(id, name) { return this.update(id, { newName: name }); },
+    async unlock(id, password) { return request('/api/v2/folder/unlock', { method: 'POST', body: { id, password } }); },
+  },
+  smartFolder: {
+    async get() { const payload = await request('/api/v2/smartFolder/get?limit=1000'); return payload.data || []; },
+    async getRules(id) { return request('/api/v2/smartFolder/getRules', { method: 'POST', body: { id } }); },
+    async getItems(id) { const payload = await request('/api/v2/smartFolder/getItems', { method: 'POST', body: { id } }); return convertItems(payload.data || []); },
+    async create(params = {}) { return request('/api/v2/smartFolder/create', { method: 'POST', body: params }); },
+    async update(id, params = {}) { return request('/api/v2/smartFolder/update', { method: 'POST', body: { id, ...params } }); },
+    async remove(id) { return request('/api/v2/smartFolder/remove', { method: 'POST', body: { id } }); },
   },
   tag: {
     async get() { const payload = await request('/api/v2/tag/get?limit=1000'); return payload.data || []; },
+    async getRecent() { const payload = await request('/api/v2/tag/getRecentTags?limit=100'); return payload.data || []; },
+    async getStarred() { const payload = await request('/api/v2/tag/getStarredTags?limit=100'); return payload.data || []; },
+    async update(name, params = {}) { return request('/api/v2/tag/update', { method: 'POST', body: { name, ...params } }); },
+    async merge(source, target) { return request('/api/v2/tag/merge', { method: 'POST', body: { source, target } }); },
+  },
+  tagGroup: {
+    async get() { const payload = await request('/api/v2/tagGroup/get?limit=1000'); return payload.data || []; },
+    async create(params = {}) { return request('/api/v2/tagGroup/create', { method: 'POST', body: params }); },
+    async update(id, params = {}) { return request('/api/v2/tagGroup/update', { method: 'POST', body: { id, ...params } }); },
+    async remove(id) { return request('/api/v2/tagGroup/remove', { method: 'POST', body: { id } }); },
+    async addTags(id, tags) { return request('/api/v2/tagGroup/addTags', { method: 'POST', body: { id, tags } }); },
+    async removeTags(id, tags) { return request('/api/v2/tagGroup/removeTags', { method: 'POST', body: { id, tags } }); },
   },
   notification: {
     async show(params = {}) {
@@ -2551,8 +2595,41 @@ const eagle = {
     }
   },
   clipboard: {
+    clear: async () => navigator.clipboard.writeText(''),
+    has: async format => format === 'text/plain' && !!(await navigator.clipboard.readText().catch(() => '')),
     readText: () => navigator.clipboard.readText(),
     writeText: text => navigator.clipboard.writeText(text),
+    readHTML: async () => '', writeHTML: async () => false,
+    readImage: async () => null, writeImage: async () => false,
+    readBuffer: async () => new ArrayBuffer(0), writeBuffer: async () => false,
+    availableFormats: async () => ['text/plain'],
+    copyFiles: async () => false,
+  },
+  preferences: { show: async () => true },
+  drag: { startDrag: async paths => Array.isArray(paths) },
+  toast: { show: async params => eagle.notification.show(params) },
+  window: {
+    show: async () => true, showInactive: async () => true, hide: async () => true,
+    focus: async () => { window.focus(); return true; }, minimize: async () => false,
+    maximize: async () => false, unmaximize: async () => false, restore: async () => false,
+    isMaximized: async () => false, isMinimized: async () => false,
+    setFullScreen: async value => value ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.(),
+    isFullScreen: async () => !!document.fullscreenElement,
+    setAspectRatio: async () => true, setBackgroundColor: async color => { document.body.style.background = color; return true; },
+    center: async () => true, setSize: async () => true, getSize: async () => [innerWidth, innerHeight],
+    setBounds: async () => true, getBounds: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight }),
+    setResizable: async () => true, isResizable: async () => true,
+    setAlwaysOnTop: async () => true, isAlwaysOnTop: async () => false,
+    setPosition: async () => true, getPosition: async () => [screenX, screenY],
+    setOpacity: async opacity => { document.documentElement.style.opacity = opacity; return true; }, getOpacity: async () => 1,
+    flashFrame: async () => true, setIgnoreMouseEvents: async ignore => { document.body.style.pointerEvents = ignore ? 'none' : ''; return true; },
+    openDevTools: async () => false, capturePage: async () => null, setReferer: async () => true,
+  },
+  screen: {
+    getCursorScreenPoint: async () => ({ x: 0, y: 0 }),
+    getPrimaryDisplay: async () => ({ size: { width: screen.width, height: screen.height }, scaleFactor: devicePixelRatio }),
+    getAllDisplays: async () => [await eagle.screen.getPrimaryDisplay()],
+    getDisplayNearestPoint: async () => eagle.screen.getPrimaryDisplay(),
   },
   shell: {
     openExternal: url => { window.open(url, '_blank', 'noopener'); return true; },
@@ -2560,6 +2637,8 @@ const eagle = {
     showItemInFolder: path => eagle.shell.openPath(path),
   },
   dialog: {
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    showSaveDialog: async () => ({ canceled: true, filePath: '' }),
     showMessageBox: async options => { alert(options.message || options.title || ''); return { response: 0 }; },
     showErrorBox: async (title, content) => alert(`${title}\n${content || ''}`),
   },
@@ -2576,14 +2655,22 @@ const eagle = {
   onThemeChanged: callback => callbacks.theme.push(callback),
   onLibraryChanged: callback => callbacks.library.push(callback),
   extraModule: {
-    aiSearch: {
+    ffmpeg: {
+      install: async () => true,
       isInstalled: async () => true,
-      isReady: async () => true,
-      searchByText: async (queryText, options = {}) => {
-        const payload = await request('/api/v2/aiSearch/searchByText', { method: 'POST', body: { query: queryText, limit: options.limit || 100 } });
-        const items = await convertItems(payload.data || []);
-        return { results: items.map((item, index) => ({ item, score: item.aiScore ?? 1 / (index + 1) })) };
-      },
+      getPaths: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }),
+    },
+    aiSearch: {
+      isInstalled: async () => (await request('/api/v2/aiSearch/isInstalled').catch(() => ({ installed: true }))).installed !== false,
+      isReady: async () => (await request('/api/v2/aiSearch/isReady').catch(() => ({ ready: true }))).ready !== false,
+      isStarting: async () => !!(await request('/api/v2/aiSearch/isStarting').catch(() => ({}))).starting,
+      isSyncing: async () => !!(await request('/api/v2/aiSearch/isSyncing').catch(() => ({}))).syncing,
+      open: async () => request('/api/sync/full', { method: 'POST', body: {} }),
+      checkServiceHealth: async () => request('/api/v2/aiSearch/checkServiceHealth'),
+      getSyncStatus: async () => request('/api/v2/aiSearch/getSyncStatus'),
+      searchByText: async (queryText, options = {}) => aiSearchResults('/api/v2/aiSearch/searchByText', { query: queryText, limit: options.limit || 100 }),
+      searchByBase64: async (base64, options = {}) => aiSearchResults('/api/v2/aiSearch/searchByBase64', { base64, limit: options.limit || 100 }),
+      searchByItemId: async (itemId, options = {}) => aiSearchResults('/api/v2/aiSearch/searchByItemId', { itemId, limit: options.limit || 100 }),
     },
   },
 };
@@ -2603,7 +2690,7 @@ async function initialize() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize);
 else initialize();
-window.addEventListener('beforeunload', () => callbacks.exit.forEach(callback => callback(eagle.plugin)));
+window.addEventListener('beforeunload', () => { callbacks.hide.forEach(callback => callback(eagle.plugin)); callbacks.exit.forEach(callback => callback(eagle.plugin)); });
 })();
 "##
     .to_string()
