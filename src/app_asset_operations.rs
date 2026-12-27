@@ -1681,7 +1681,7 @@ impl Aerie {
         } else {
             let mut exact_groups: HashMap<String, Vec<usize>> = HashMap::new();
             for (index, asset) in self.assets.iter().enumerate() {
-                if !asset.trashed {
+                if !asset.trashed && self.duplicate_scan_in_scope(&asset.id) {
                     exact_groups
                         .entry(asset.sha256.clone())
                         .or_default()
@@ -1745,10 +1745,13 @@ impl Aerie {
         let groups = if self.duplicate_scan_similar {
             self.similar_duplicate_groups().len()
         } else {
-            let hashes = self.duplicate_hashes();
+            let hashes = self.scan_duplicate_hashes();
             let mut counts = HashMap::new();
             for asset in &self.assets {
-                if !asset.trashed && hashes.contains(&asset.sha256) {
+                if !asset.trashed
+                    && self.duplicate_scan_in_scope(&asset.id)
+                    && hashes.contains(&asset.sha256)
+                {
                     *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
                 }
             }

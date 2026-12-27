@@ -278,6 +278,36 @@ impl Aerie {
                                     ),
                             )
                             .child(
+                                Button::new("scan-duplicates-all")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Find duplicates: all"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_duplicate_scan(DuplicateScanScope::All, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("scan-duplicates-current")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Find duplicates: current list"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_duplicate_scan(
+                                            DuplicateScanScope::CurrentList,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                            .child(
+                                Button::new("scan-duplicates-selected")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Find duplicates: selected"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_duplicate_scan(DuplicateScanScope::Selected, cx)
+                                    })),
+                            )
+                            .child(
                                 Button::new("set-library-icon")
                                     .ghost()
                                     .xsmall()

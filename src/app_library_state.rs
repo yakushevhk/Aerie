@@ -433,6 +433,58 @@ impl Aerie {
         assets
     }
 
+    pub(crate) fn open_duplicate_scan(
+        &mut self,
+        scope: DuplicateScanScope,
+        cx: &mut Context<Self>,
+    ) {
+        let scope_ids = match scope {
+            DuplicateScanScope::All => HashSet::new(),
+            DuplicateScanScope::CurrentList => self
+                .active_assets()
+                .into_iter()
+                .map(|asset| asset.id)
+                .collect(),
+            DuplicateScanScope::Selected => self.selected_ids().into_iter().collect(),
+        };
+        if scope == DuplicateScanScope::Selected && scope_ids.len() < 2 {
+            self.status = "Select at least two assets to scan selected duplicates".into();
+            cx.notify();
+            return;
+        }
+        if scope == DuplicateScanScope::CurrentList && scope_ids.len() < 2 {
+            self.status = "Current list needs at least two assets for duplicate scan".into();
+            cx.notify();
+            return;
+        }
+        self.duplicate_scan_scope = scope;
+        self.duplicate_scope_ids = scope_ids;
+        self.selection = SidebarSelection::Duplicates;
+        self.preview_open = false;
+        if self.duplicate_scan_similar
+            && let Some(library) = self.library.as_mut()
+        {
+            library.ensure_perceptual_hashes(&self.assets);
+        }
+        let scope_label = match scope {
+            DuplicateScanScope::All => "all assets",
+            DuplicateScanScope::CurrentList => "current list",
+            DuplicateScanScope::Selected => "selected assets",
+        };
+        self.status = format!("Duplicate scan · {scope_label}");
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub(crate) fn duplicate_scan_in_scope(&self, asset_id: &str) -> bool {
+        match self.duplicate_scan_scope {
+            DuplicateScanScope::All => true,
+            DuplicateScanScope::CurrentList | DuplicateScanScope::Selected => {
+                self.duplicate_scope_ids.contains(asset_id)
+            }
+        }
+    }
+
     pub(crate) fn duplicate_hashes(&self) -> HashSet<String> {
         let mut counts = HashMap::new();
         for asset in &self.assets {
@@ -447,8 +499,28 @@ impl Aerie {
             .collect()
     }
 
+    pub(crate) fn scan_duplicate_hashes(&self) -> HashSet<String> {
+        let mut counts = HashMap::new();
+        for asset in &self.assets {
+            if !asset.trashed && self.duplicate_scan_in_scope(&asset.id) {
+                *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(hash, _)| hash)
+            .collect()
+    }
+
     pub(crate) fn duplicate_cache_signature(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
+        self.duplicate_scan_scope.hash(&mut hasher);
+        let mut scoped_ids = self.duplicate_scope_ids.iter().collect::<Vec<_>>();
+        scoped_ids.sort();
+        for id in scoped_ids {
+            id.hash(&mut hasher);
+        }
         for asset in self.assets.iter().filter(|asset| !asset.trashed) {
             asset.id.hash(&mut hasher);
             asset.sha256.hash(&mut hasher);
@@ -475,6 +547,7 @@ impl Aerie {
             .assets
             .iter()
             .filter(|asset| !asset.trashed)
+            .filter(|asset| self.duplicate_scan_in_scope(&asset.id))
             .filter_map(|asset| {
                 library
                     .perceptual_hash_for_asset(asset)
@@ -572,10 +645,11 @@ impl Aerie {
             SidebarSelection::FiveStars => !asset.trashed && asset.rating == 5,
             SidebarSelection::Duplicates => {
                 !asset.trashed
+                    && self.duplicate_scan_in_scope(&asset.id)
                     && if self.duplicate_scan_similar {
                         similar_duplicate_ids.contains(&asset.id)
                     } else {
-                        duplicate_hashes.contains(&asset.sha256)
+                        self.scan_duplicate_hashes().contains(&asset.sha256)
                     }
             }
             SidebarSelection::Folder(folder) => {

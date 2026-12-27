@@ -83,6 +83,13 @@ enum LayoutMode {
     List,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DuplicateScanScope {
+    All,
+    CurrentList,
+    Selected,
+}
+
 #[derive(Default)]
 struct GifPreviewState {
     asset_id: Option<String>,
@@ -478,6 +485,8 @@ struct Aerie {
     modified_date_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
     duplicate_scan_similar: bool,
+    duplicate_scan_scope: DuplicateScanScope,
+    duplicate_scope_ids: HashSet<String>,
     similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
     card_annotation_counts: RefCell<HashMap<String, (usize, usize)>>,
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
@@ -1288,6 +1297,8 @@ impl Aerie {
             modified_date_filter_input,
             editing_comment: None,
             duplicate_scan_similar: false,
+            duplicate_scan_scope: DuplicateScanScope::All,
+            duplicate_scope_ids: HashSet::new(),
             similar_duplicate_cache: RefCell::new(None),
             card_annotation_counts: RefCell::new(HashMap::new()),
             auto_import_seen: HashMap::new(),
