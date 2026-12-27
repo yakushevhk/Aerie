@@ -188,6 +188,7 @@ dependencies = [
  "dirs 6.0.0",
  "fastembed",
  "flate2",
+ "gpui-component",
  "gpui-kit",
  "hex",
  "image",

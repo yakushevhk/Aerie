@@ -150,6 +150,18 @@ struct ShortcutSpec {
 
 static UI_DARK_MODE: AtomicBool = AtomicBool::new(false);
 
+fn apply_component_theme(dark: bool, cx: &mut gpui::App) {
+    gpui_component::Theme::change(
+        if dark {
+            gpui_component::ThemeMode::Dark
+        } else {
+            gpui_component::ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+}
+
 fn th(light: u32, dark: u32) -> u32 {
     if UI_DARK_MODE.load(Ordering::Relaxed) {
         dark
@@ -1227,7 +1239,9 @@ impl Aerie {
             .as_ref()
             .map(|library| load_preferences(&library.root))
             .unwrap_or_default();
-        UI_DARK_MODE.store(preferences.dark_mode.unwrap_or(false), Ordering::Relaxed);
+        let initial_dark_mode = preferences.dark_mode.unwrap_or(false);
+        UI_DARK_MODE.store(initial_dark_mode, Ordering::Relaxed);
+        apply_component_theme(initial_dark_mode, cx);
         let operation_history = library
             .as_ref()
             .map(|library| load_operation_history(&library.root))
@@ -7769,6 +7783,7 @@ impl Aerie {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let dark = !UI_DARK_MODE.load(Ordering::Relaxed);
                                 UI_DARK_MODE.store(dark, Ordering::Relaxed);
+                                apply_component_theme(dark, cx);
                                 this.save_preferences();
                                 cx.notify();
                             })),
