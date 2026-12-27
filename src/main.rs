@@ -4410,6 +4410,32 @@ impl Aerie {
         cx.notify();
     }
 
+    fn move_selected_tag(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let SidebarSelection::Tag(tag) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.move_tag(&tag, direction) {
+                Ok(()) => self.status = "Tag order updated".into(),
+                Err(error) => self.status = format!("Tag reorder failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn move_selected_tag_group(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let SidebarSelection::TagGroup(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.move_tag_group(&id, direction) {
+                Ok(()) => self.status = "Tag group order updated".into(),
+                Err(error) => self.status = format!("Tag group reorder failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn remove_selected_tag_group(&mut self, cx: &mut Context<Self>) {
         let SidebarSelection::TagGroup(id) = &self.selection else {
             return;
@@ -5252,6 +5278,22 @@ impl Aerie {
                             )
                             .children(if matches!(self.selection, SidebarSelection::TagGroup(_)) {
                                 vec![
+                                    Button::new("move-tag-group-up")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Up")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag_group(-1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("move-tag-group-down")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Down")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag_group(1, cx)
+                                        }))
+                                        .into_any_element(),
                                     Button::new("remove-tag-group")
                                         .ghost()
                                         .xsmall()
@@ -5266,6 +5308,22 @@ impl Aerie {
                             })
                             .children(if matches!(self.selection, SidebarSelection::Tag(_)) {
                                 vec![
+                                    Button::new("move-tag-up")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Up")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag(-1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("move-tag-down")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Down")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag(1, cx)
+                                        }))
+                                        .into_any_element(),
                                     Button::new("toggle-tag-star")
                                         .ghost()
                                         .xsmall()

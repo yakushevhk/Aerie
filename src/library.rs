@@ -227,6 +227,12 @@ impl Library {
         if !column_exists(&conn, "tag_groups", "color")? {
             conn.execute("ALTER TABLE tag_groups ADD COLUMN color TEXT", [])?;
         }
+        if !column_exists(&conn, "tag_entries", "position")? {
+            conn.execute("ALTER TABLE tag_entries ADD COLUMN position INTEGER", [])?;
+        }
+        if !column_exists(&conn, "tag_groups", "position")? {
+            conn.execute("ALTER TABLE tag_groups ADD COLUMN position INTEGER", [])?;
+        }
         Ok(Self { root, conn })
     }
 
@@ -634,6 +640,11 @@ impl Library {
         let tags_json_path = root.join("tags.json");
         if tags_json_path.is_file() {
             if let Ok(tags_json) = serde_json::from_slice::<Value>(&fs::read(&tags_json_path)?) {
+                if let Some(history) = tags_json.get("historyTags").and_then(Value::as_array) {
+                    for tag in history.iter().filter_map(Value::as_str) {
+                        let _ = self.upsert_tag(tag, false);
+                    }
+                }
                 if let Some(starred) = tags_json.get("starredTags").and_then(Value::as_array) {
                     for tag in starred.iter().filter_map(Value::as_str) {
                         let _ = self.upsert_tag(tag, true);
@@ -1158,9 +1169,9 @@ impl Library {
     }
 
     pub fn tag_entries(&self) -> Result<Vec<TagEntry>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT name,starred FROM tag_entries ORDER BY name")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT name,starred FROM tag_entries ORDER BY position IS NULL, position, name",
+        )?;
         let rows = stmt.query_map([], |row| {
             Ok(TagEntry {
                 name: row.get::<_, String>(0)?,
@@ -1178,13 +1189,13 @@ impl Library {
                 }
             }
         }
+        derived.sort();
         for name in derived {
             entries.push(TagEntry {
                 name,
                 starred: false,
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
 
@@ -1193,9 +1204,17 @@ impl Library {
         if clean.is_empty() {
             bail!("tag name is empty");
         }
+        let position = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position)+1,0) FROM tag_entries",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0);
         self.conn.execute(
-            "INSERT INTO tag_entries (name,starred) VALUES (?1,?2) ON CONFLICT(name) DO UPDATE SET starred=excluded.starred",
-            params![clean, if starred { 1 } else { 0 }],
+            "INSERT INTO tag_entries (name,starred,position) VALUES (?1,?2,?3) ON CONFLICT(name) DO UPDATE SET starred=excluded.starred",
+            params![clean, if starred { 1 } else { 0 }, position],
         )?;
         Ok(TagEntry {
             name: clean.to_string(),
@@ -1241,6 +1260,44 @@ impl Library {
         Ok(())
     }
 
+    pub fn move_tag(&mut self, name: &str, direction: i32) -> Result<()> {
+        let mut entries = self.tag_entries()?;
+        let Some(index) = entries.iter().position(|entry| entry.name == name) else {
+            bail!("tag not found");
+        };
+        let target = index as i32 + direction;
+        if target < 0 || target as usize >= entries.len() {
+            return Ok(());
+        }
+        entries.swap(index, target as usize);
+        for (position, entry) in entries.iter().enumerate() {
+            self.conn.execute(
+                "INSERT INTO tag_entries (name,starred,position) VALUES (?1,?2,?3) ON CONFLICT(name) DO UPDATE SET position=excluded.position",
+                params![entry.name, entry.starred as i64, position as i64],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn move_tag_group(&mut self, id: &str, direction: i32) -> Result<()> {
+        let mut groups = self.tag_groups()?;
+        let Some(index) = groups.iter().position(|group| group.id == id) else {
+            bail!("tag group not found");
+        };
+        let target = index as i32 + direction;
+        if target < 0 || target as usize >= groups.len() {
+            return Ok(());
+        }
+        groups.swap(index, target as usize);
+        for (position, group) in groups.iter().enumerate() {
+            self.conn.execute(
+                "UPDATE tag_groups SET position=?2 WHERE id=?1",
+                params![group.id, position as i64],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn merge_tags(&mut self, source: &str, target: &str) -> Result<()> {
         self.rename_tag(source, target)
     }
@@ -1248,7 +1305,7 @@ impl Library {
     pub fn tag_groups(&self) -> Result<Vec<TagGroup>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,tags_json,color FROM tag_groups ORDER BY name")?;
+            .prepare("SELECT id,name,tags_json,color FROM tag_groups ORDER BY position IS NULL, position, name")?;
         let rows = stmt.query_map([], |row| {
             Ok(TagGroup {
                 id: row.get(0)?,
@@ -1261,13 +1318,22 @@ impl Library {
     }
 
     pub fn save_tag_group(&mut self, group: &TagGroup) -> Result<()> {
+        let position = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position)+1,0) FROM tag_groups",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0);
         self.conn.execute(
-            "INSERT INTO tag_groups (id,name,tags_json,color) VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,tags_json=excluded.tags_json,color=excluded.color",
+            "INSERT INTO tag_groups (id,name,tags_json,color,position) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,tags_json=excluded.tags_json,color=excluded.color",
             params![
                 group.id,
                 group.name,
                 serde_json::to_string(&group.tags)?,
-                group.color
+                group.color,
+                position
             ],
         )?;
         Ok(())
@@ -5653,6 +5719,46 @@ mod tests {
         assert!(redone.managed_path.exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn reorders_tags_and_tag_groups() {
+        let root = std::env::temp_dir().join(format!("aerie-tag-order-test-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        for tag in ["alpha", "beta", "gamma"] {
+            library.upsert_tag(tag, false).unwrap();
+        }
+        library.move_tag("gamma", -1).unwrap();
+        assert_eq!(
+            library
+                .tag_entries()
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>(),
+            vec!["alpha", "gamma", "beta"]
+        );
+        for (id, name) in [("one", "One"), ("two", "Two")] {
+            library
+                .save_tag_group(&TagGroup {
+                    id: id.into(),
+                    name: name.into(),
+                    tags: vec![],
+                    color: None,
+                })
+                .unwrap();
+        }
+        library.move_tag_group("two", -1).unwrap();
+        assert_eq!(
+            library
+                .tag_groups()
+                .unwrap()
+                .into_iter()
+                .map(|group| group.id)
+                .collect::<Vec<_>>(),
+            vec!["two", "one"]
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
