@@ -174,7 +174,9 @@ async function send(){const out=document.getElementById('output');out.textConten
         .unwrap_or_else(|_| Library::default_root());
     let root = &root_path;
 
-    if method == Method::Get && (path == "/api/v2/item/file" || path == "/api/item/file") {
+    if method == Method::Get
+        && (path == "/api/v2/item/file" || path == "/api/item/file" || path == "/item")
+    {
         let result = with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
             let asset = library

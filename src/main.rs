@@ -147,6 +147,13 @@ actions!(
         NextTenVideoFrames,
         CopyCurrentVideoFrame,
         SaveCurrentVideoFrame,
+        CopyPathShortcut,
+        CopyFolderPathShortcut,
+        RefreshThumbnailShortcut,
+        ClipboardThumbnailShortcut,
+        RotateImageShortcut,
+        FlipImageShortcut,
+        ExportSelectionShortcut,
         OpenSelectedAsset,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
@@ -520,13 +527,48 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
     },
     ShortcutSpec {
         action: "CopyCurrentVideoFrame",
-        label: "Copy current video frame",
+        label: "Copy frame / crop image",
         default: "shift-c",
     },
     ShortcutSpec {
         action: "SaveCurrentVideoFrame",
         label: "Save current video frame",
         default: "shift-s",
+    },
+    ShortcutSpec {
+        action: "CopyPathShortcut",
+        label: "Copy file path",
+        default: "ctrl-alt-c",
+    },
+    ShortcutSpec {
+        action: "CopyFolderPathShortcut",
+        label: "Copy folder path",
+        default: "ctrl-alt-shift-c",
+    },
+    ShortcutSpec {
+        action: "RefreshThumbnailShortcut",
+        label: "Refresh thumbnail",
+        default: "ctrl-alt-r",
+    },
+    ShortcutSpec {
+        action: "ClipboardThumbnailShortcut",
+        label: "Use clipboard thumbnail",
+        default: "ctrl-shift-alt-t",
+    },
+    ShortcutSpec {
+        action: "RotateImageShortcut",
+        label: "Rotate image",
+        default: "shift-r",
+    },
+    ShortcutSpec {
+        action: "FlipImageShortcut",
+        label: "Flip image",
+        default: "shift-f",
+    },
+    ShortcutSpec {
+        action: "ExportSelectionShortcut",
+        label: "Export selection",
+        default: "ctrl-e",
     },
     ShortcutSpec {
         action: "OpenSelectedAsset",
@@ -3807,7 +3849,77 @@ impl Aerie {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.selected().is_some_and(|asset| asset.is_image()) {
+            self.preview_open = true;
+            self.preview_drag_mode = Some(PreviewDragMode::Crop);
+            self.status = "Crop: drag on the image".into();
+            cx.notify();
+            return;
+        }
         self.copy_current_video_frame(cx);
+    }
+
+    fn on_copy_path_shortcut(
+        &mut self,
+        _: &CopyPathShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_paths(cx);
+    }
+
+    fn on_copy_folder_path_shortcut(
+        &mut self,
+        _: &CopyFolderPathShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_folder_paths(cx);
+    }
+
+    fn on_refresh_thumbnail_shortcut(
+        &mut self,
+        _: &RefreshThumbnailShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_selected_thumbnail(cx);
+    }
+
+    fn on_clipboard_thumbnail_shortcut(
+        &mut self,
+        _: &ClipboardThumbnailShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_custom_thumbnail_from_clipboard(cx);
+    }
+
+    fn on_rotate_image_shortcut(
+        &mut self,
+        _: &RotateImageShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transform_selected_images("rotate90", cx);
+    }
+
+    fn on_flip_image_shortcut(
+        &mut self,
+        _: &FlipImageShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transform_selected_images("flip-horizontal", cx);
+    }
+
+    fn on_export_selection_shortcut(
+        &mut self,
+        _: &ExportSelectionShortcut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.export_selected(cx);
     }
 
     fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
@@ -4799,6 +4911,85 @@ impl Aerie {
 ",
         )));
         self.status = format!("Copied {} path(s)", paths.len());
+        cx.notify();
+    }
+
+    fn copy_selected_folder_paths(&mut self, cx: &mut Context<Self>) {
+        let paths = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| {
+                self.assets
+                    .iter()
+                    .find(|asset| asset.id == id)
+                    .and_then(|asset| asset.managed_path.parent())
+                    .map(|path| path.display().to_string())
+            })
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(paths.join("\n")));
+        self.status = format!("Copied {} folder path(s)", paths.len());
+        cx.notify();
+    }
+
+    fn copy_selected_names(&mut self, cx: &mut Context<Self>) {
+        let names = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| {
+                self.assets
+                    .iter()
+                    .find(|asset| asset.id == id)
+                    .map(|asset| asset.name.clone())
+            })
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(names.join("\n")));
+        self.status = format!("Copied {} name(s)", names.len());
+        cx.notify();
+    }
+
+    fn copy_selected_eagle_links(&mut self, cx: &mut Context<Self>) {
+        let links = self
+            .selected_ids()
+            .into_iter()
+            .map(|id| format!("http://localhost:41595/item?id={id}"))
+            .collect::<Vec<_>>();
+        if links.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(links.join("\n")));
+        self.status = format!("Copied {} Eagle link(s)", links.len());
+        cx.notify();
+    }
+
+    fn copy_selected_base64(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        match std::fs::read(&asset.managed_path) {
+            Ok(bytes) => {
+                use base64::Engine as _;
+                let mime = if asset.mime.is_empty() {
+                    mime_guess::from_path(&asset.managed_path)
+                        .first_or_octet_stream()
+                        .essence_str()
+                        .to_string()
+                } else {
+                    asset.mime.clone()
+                };
+                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!(
+                    "data:{mime};base64,{encoded}"
+                )));
+                self.status = format!("Copied base64 data · {}", asset.name);
+            }
+            Err(error) => self.status = format!("Copy base64 failed: {error:#}"),
+        }
         cx.notify();
     }
 
@@ -10749,6 +10940,30 @@ impl Aerie {
                     cx,
                 ),
                 item(
+                    "context-copy-folder-path",
+                    "· Copy folder path",
+                    Rc::new(|this, _, cx| this.copy_selected_folder_paths(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-name",
+                    "· Copy name",
+                    Rc::new(|this, _, cx| this.copy_selected_names(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-eagle-link",
+                    "· Copy Eagle link",
+                    Rc::new(|this, _, cx| this.copy_selected_eagle_links(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-base64",
+                    "· Copy base64 data",
+                    Rc::new(|this, _, cx| this.copy_selected_base64(cx)),
+                    cx,
+                ),
+                item(
                     "context-copy-image",
                     "· Copy image",
                     Rc::new(|this, _, cx| this.copy_selected_image(cx)),
@@ -12781,6 +12996,13 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_next_ten_video_frames))
             .on_action(cx.listener(Self::on_copy_current_video_frame))
             .on_action(cx.listener(Self::on_save_current_video_frame))
+            .on_action(cx.listener(Self::on_copy_path_shortcut))
+            .on_action(cx.listener(Self::on_copy_folder_path_shortcut))
+            .on_action(cx.listener(Self::on_refresh_thumbnail_shortcut))
+            .on_action(cx.listener(Self::on_clipboard_thumbnail_shortcut))
+            .on_action(cx.listener(Self::on_rotate_image_shortcut))
+            .on_action(cx.listener(Self::on_flip_image_shortcut))
+            .on_action(cx.listener(Self::on_export_selection_shortcut))
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
@@ -13061,6 +13283,55 @@ fn register_key_bindings(cx: &mut gpui::App) {
             "SaveCurrentVideoFrame",
             "shift-s",
             SaveCurrentVideoFrame,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "CopyPathShortcut",
+            "ctrl-alt-c",
+            CopyPathShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "CopyFolderPathShortcut",
+            "ctrl-alt-shift-c",
+            CopyFolderPathShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "RefreshThumbnailShortcut",
+            "ctrl-alt-r",
+            RefreshThumbnailShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ClipboardThumbnailShortcut",
+            "ctrl-shift-alt-t",
+            ClipboardThumbnailShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "RotateImageShortcut",
+            "shift-r",
+            RotateImageShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "FlipImageShortcut",
+            "shift-f",
+            FlipImageShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ExportSelectionShortcut",
+            "ctrl-e",
+            ExportSelectionShortcut,
         ),
         binding(
             cx,
