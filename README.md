@@ -21,7 +21,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Batch export, image-to-WebP conversion, rotate/flip, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and exact/perceptual duplicate resolution
-- Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
+- Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, responsive embedded text/code quick preview, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, legacy Office text extraction plus shaded material-aware OBJ/STL/GLB thumbnails and wireframe coverage for additional 3D formats

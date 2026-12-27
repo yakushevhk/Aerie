@@ -733,6 +733,7 @@ struct Aerie {
     slideshow_elapsed_ms: u64,
     preview_drag_mode: Option<PreviewDragMode>,
     preview_drag: Option<PreviewDrag>,
+    text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
     show_inspector: bool,
@@ -1261,6 +1262,7 @@ impl Aerie {
             slideshow_elapsed_ms: 0,
             preview_drag_mode: None,
             preview_drag: None,
+            text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
             show_inspector: preferences.show_inspector.unwrap_or(true),
@@ -10162,6 +10164,63 @@ impl Aerie {
         )
     }
 
+    fn text_preview_content(&self, asset: &Asset) -> Option<Rc<String>> {
+        if !matches!(
+            asset.extension.as_str(),
+            "txt"
+                | "md"
+                | "csv"
+                | "json"
+                | "xml"
+                | "html"
+                | "css"
+                | "js"
+                | "ts"
+                | "rs"
+                | "py"
+                | "log"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "url"
+                | "mhtml"
+        ) {
+            return None;
+        }
+        if let Some((id, text)) = self.text_preview_cache.borrow().as_ref() {
+            if id == &asset.id {
+                return Some(text.clone());
+            }
+        }
+        let metadata = std::fs::metadata(&asset.managed_path).ok()?;
+        let limit = 256_usize * 1024;
+        let mut bytes = if metadata.len() as usize <= limit {
+            std::fs::read(&asset.managed_path).ok()?
+        } else {
+            let mut file = std::fs::File::open(&asset.managed_path).ok()?;
+            let mut buffer = vec![0_u8; limit];
+            let read = std::io::Read::read(&mut file, &mut buffer).ok()?;
+            buffer.truncate(read);
+            buffer
+        };
+        if bytes.iter().take(1024).any(|byte| *byte == 0) {
+            return None;
+        }
+        let truncated = metadata.len() as usize > bytes.len();
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if truncated {
+            text.push_str(
+                "
+
+… preview truncated …",
+            );
+        }
+        bytes.clear();
+        let text = Rc::new(text);
+        *self.text_preview_cache.borrow_mut() = Some((asset.id.clone(), text.clone()));
+        Some(text)
+    }
+
     fn preview_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.preview_open {
             return None;
@@ -10343,6 +10402,56 @@ impl Aerie {
                         .object_fit(ObjectFit::Contain),
                 )
                 .children(annotations)
+                .into_any_element()
+        } else if let Some(text) = self.text_preview_content(&asset) {
+            let line_count = text.lines().count();
+            let viewport = window.viewport_size();
+            let preview_width = (viewport.width.as_f32() - 64.0).clamp(320.0, 760.0);
+            let preview_height = (viewport.height.as_f32() - 120.0).clamp(260.0, 520.0);
+            v_flex()
+                .w(px(preview_width))
+                .h(px(preview_height))
+                .rounded_xl()
+                .overflow_hidden()
+                .bg(rgb(0x10141b))
+                .shadow_lg()
+                .child(
+                    h_flex()
+                        .h(px(42.0))
+                        .px_4()
+                        .items_center()
+                        .justify_between()
+                        .bg(rgb(0x171c25))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xe8edf5))
+                                .child(asset.extension.to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x8792a3))
+                                .child(format!("{line_count} lines")),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .id("preview-text-scroll")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .p_4()
+                        .child(
+                            div()
+                                .font_family("monospace")
+                                .text_xs()
+                                .line_height(px(18.0))
+                                .text_color(rgb(0xd6e0ee))
+                                .child(text.as_str().to_string()),
+                        ),
+                )
                 .into_any_element()
         } else if asset.is_video() {
             let playing_here = self.playback_asset.as_deref() == Some(asset.id.as_str());
