@@ -1,5 +1,11 @@
 const API = "http://127.0.0.1:41595";
 const statusNode = document.getElementById("status");
+const imagesNode = document.getElementById("images");
+const summaryNode = document.getElementById("summary");
+const importButton = document.getElementById("import");
+const selectAllButton = document.getElementById("selectAll");
+const selectNoneButton = document.getElementById("selectNone");
+let scannedImages = [];
 
 function status(text) {
   statusNode.textContent = text;
@@ -34,7 +40,6 @@ async function captureScreenshot() {
   });
   status("Screenshot saved to Aerie");
 }
-
 
 async function captureFullPage() {
   const tab = await activeTab();
@@ -102,6 +107,127 @@ async function savePage() {
   status("Page saved to Aerie");
 }
 
+function fileName(url) {
+  try {
+    const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "image");
+    return name || "image";
+  } catch {
+    return "embedded image";
+  }
+}
+
+async function scanPageImages() {
+  const tab = await activeTab();
+  const [{ result: entries }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      const seen = new Set();
+      const results = [];
+      const add = (entry) => {
+        if (!entry.src || seen.has(entry.src)) return;
+        seen.add(entry.src);
+        results.push(entry);
+      };
+      for (const image of document.images) {
+        add({
+          src: image.currentSrc || image.src || "",
+          width: image.naturalWidth || 0,
+          height: image.naturalHeight || 0,
+          alt: image.alt || "",
+        });
+      }
+      for (const video of document.querySelectorAll("video[poster]")) {
+        add({ src: video.poster || "", width: video.videoWidth || 0, height: video.videoHeight || 0, alt: "video poster" });
+      }
+      for (const element of document.querySelectorAll("*")) {
+        if (results.length >= 300) break;
+        const background = getComputedStyle(element).backgroundImage || "";
+        const match = background.match(/url\(["']?(.*?)["']?\)/);
+        if (match?.[1]) add({ src: new URL(match[1], location.href).href, width: 0, height: 0, alt: "background image" });
+      }
+      return results.slice(0, 300);
+    },
+  });
+  const minWidth = Number(document.getElementById("minWidth").value || 0);
+  const minHeight = Number(document.getElementById("minHeight").value || 0);
+  scannedImages = (entries || [])
+    .filter((entry) => !entry.width || entry.width >= minWidth)
+    .filter((entry) => !entry.height || entry.height >= minHeight)
+    .map((entry, index) => ({ ...entry, index, selected: true }));
+  renderScanResults();
+  status(scannedImages.length ? `Found ${scannedImages.length} matching images` : "No matching page images found");
+}
+
+function renderScanResults() {
+  imagesNode.textContent = "";
+  const hasResults = scannedImages.length > 0;
+  imagesNode.style.display = hasResults ? "block" : "none";
+  importButton.style.display = hasResults ? "block" : "none";
+  selectAllButton.disabled = !hasResults;
+  selectNoneButton.disabled = !hasResults;
+  for (const entry of scannedImages) {
+    const row = document.createElement("label");
+    row.className = "item";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = entry.selected;
+    checkbox.addEventListener("change", () => {
+      entry.selected = checkbox.checked;
+      updateScanSummary();
+    });
+    const thumb = document.createElement("img");
+    thumb.src = entry.src;
+    thumb.alt = "";
+    const meta = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = entry.alt || fileName(entry.src);
+    const detail = document.createElement("div");
+    detail.className = "meta";
+    detail.textContent = `${entry.width || "?"}×${entry.height || "?"} · ${fileName(entry.src)}`;
+    meta.append(name, detail);
+    row.append(checkbox, thumb, meta);
+    imagesNode.append(row);
+  }
+  updateScanSummary();
+}
+
+function updateScanSummary() {
+  const selected = scannedImages.filter((entry) => entry.selected).length;
+  summaryNode.textContent = scannedImages.length ? `${selected}/${scannedImages.length} selected` : "No image scan yet";
+  importButton.disabled = selected === 0;
+  importButton.textContent = selected ? `Import ${selected} selected` : "Import selected";
+}
+
+async function importSelectedImages() {
+  const tab = await activeTab();
+  const selected = scannedImages.filter((entry) => entry.selected);
+  if (!selected.length) return;
+  importButton.disabled = true;
+  let imported = 0;
+  let failed = 0;
+  for (const [index, entry] of selected.entries()) {
+    status(`Importing ${index + 1}/${selected.length}…`);
+    try {
+      if (entry.src.startsWith("data:image/")) {
+        await post("/api/item/addFromBase64", {
+          base64: entry.src,
+          name: `browser-image-${Date.now()}-${index}.png`,
+          url: tab.url || "",
+        });
+      } else {
+        await post("/api/item/addFromURL", { url: entry.src, websiteUrl: tab.url || "" });
+      }
+      imported += 1;
+    } catch (error) {
+      failed += 1;
+      console.warn("Aerie batch image import failed", entry.src, error);
+    }
+  }
+  status(`Batch import complete: ${imported} imported, ${failed} failed`);
+  importButton.disabled = false;
+}
+
 async function checkApi() {
   try {
     const response = await fetch(`${API}/api/v2/app/info`);
@@ -123,5 +249,20 @@ document.getElementById("fullpage").addEventListener("click", () => {
 document.getElementById("page").addEventListener("click", () => {
   status("Saving…");
   savePage().catch((error) => status(error.message));
+});
+document.getElementById("scan").addEventListener("click", () => {
+  status("Scanning page images…");
+  scanPageImages().catch((error) => status(error.message));
+});
+selectAllButton.addEventListener("click", () => {
+  scannedImages.forEach((entry) => entry.selected = true);
+  renderScanResults();
+});
+selectNoneButton.addEventListener("click", () => {
+  scannedImages.forEach((entry) => entry.selected = false);
+  renderScanResults();
+});
+importButton.addEventListener("click", () => {
+  importSelectedImages().catch((error) => status(error.message));
 });
 checkApi();
