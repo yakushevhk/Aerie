@@ -4337,6 +4337,19 @@ impl Aerie {
         cx.notify();
     }
 
+    fn reveal_selected_file(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if let Some(parent) = asset.managed_path.parent() {
+            cx.open_with_system(parent);
+            self.status = format!("Opened containing folder · {}", asset.name);
+        } else {
+            self.status = "Containing folder is unavailable".into();
+        }
+        cx.notify();
+    }
+
     fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -9854,6 +9867,12 @@ impl Aerie {
                             "context-open",
                             "Open externally",
                             Rc::new(move |_, _, cx| open_asset_externally(&open_asset, cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-reveal-file",
+                            "Open containing folder",
+                            Rc::new(|this, _, cx| this.reveal_selected_file(cx)),
                             cx,
                         ))
                         .child(item(
