@@ -1,5 +1,34 @@
 use crate::*;
 
+const ICON_GRID: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2" width="5.5" height="5.5" rx="1"/><rect x="10.5" y="2" width="5.5" height="5.5" rx="1"/><rect x="2" y="10.5" width="5.5" height="5.5" rx="1"/><rect x="10.5" y="10.5" width="5.5" height="5.5" rx="1"/></svg>"#;
+const ICON_FOLDER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5h5l1.5 2H16v7.5H2z"/></svg>"#;
+const ICON_TAG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3h5.8l7.2 7.2-5.3 5.3L3 8.3z"/><circle cx="6" cy="6.5" r="1"/></svg>"#;
+const ICON_RANDOM: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h3l8 8h3"/><path d="m13.5 10.5 2.5 2.5-2.5 2.5"/><path d="M2 13h3l2-2"/><path d="m13.5 2.5 2.5 2.5-2.5 2.5"/><path d="M11 7l2-2h3"/></svg>"#;
+const ICON_TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12"/><path d="M7 5V3h4v2"/><path d="M5 5l.7 10h6.6L13 5"/><path d="M8 8v4M10 8v4"/></svg>"#;
+
+fn compact_nav_icon(selection: &SidebarSelection) -> &'static [u8] {
+    match selection {
+        SidebarSelection::All => ICON_GRID,
+        SidebarSelection::Unfiled => ICON_FOLDER,
+        SidebarSelection::Untagged => ICON_TAG,
+        SidebarSelection::Random => ICON_RANDOM,
+        SidebarSelection::Trash => ICON_TRASH,
+        _ => ICON_GRID,
+    }
+}
+
+fn localized_catalog_name(name: &str) -> String {
+    if interface_language().name() != "RU" {
+        return name.to_string();
+    }
+    match name {
+        "Added this week" => "На этой неделе".into(),
+        "Five stars" => "Пять звёзд".into(),
+        "Duplicates" => "Дубликаты".into(),
+        _ => name.to_string(),
+    }
+}
+
 impl Aerie {
     pub(crate) fn nav_row(
         &self,
@@ -21,21 +50,21 @@ impl Aerie {
             .justify_between()
             .cursor_pointer()
             .bg(if selected {
-                rgb(th(0xe8eefc, 0x284b87))
+                rgb(th(0xe9eaee, 0x2d3038))
             } else {
                 rgb(th(0xf7f7f8, 0x202329))
             })
             .hover(|this| {
                 this.bg(if selected {
-                    rgb(th(0xe8eefc, 0x284b87))
+                    rgb(th(0xe9eaee, 0x2d3038))
                 } else {
                     rgb(th(0xf0f1f4, 0x2b2e35))
                 })
             })
             .text_color(if selected {
-                rgb(th(0x1d4fbe, 0x9fc0ff))
+                rgb(th(0x20242c, 0xeef1f5))
             } else {
-                rgb(0x3d4149)
+                rgb(th(0x3d4149, 0xc9ced7))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selection = selection.clone();
@@ -49,9 +78,145 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
+                    .text_color(rgb(th(0x626873, 0xa6adb8)))
                     .child(count.to_string()),
             )
+            .into_any_element()
+    }
+
+    pub(crate) fn compact_nav_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        count: usize,
+        selection: SidebarSelection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.selection == selection;
+        let icon = compact_nav_icon(&selection);
+        v_flex()
+            .id(id)
+            .w_full()
+            .h(px(48.0))
+            .rounded_md()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(if selected {
+                rgb(th(0xe9eaee, 0x2d3038))
+            } else {
+                rgb(th(0xf7f7f8, 0x202329))
+            })
+            .hover(|row| {
+                row.bg(if selected {
+                    rgb(th(0xe9eaee, 0x2d3038))
+                } else {
+                    rgb(th(0xf0f1f4, 0x2b2e35))
+                })
+            })
+            .text_color(if selected {
+                rgb(th(0x20242c, 0xeef1f5))
+            } else {
+                rgb(th(0x3d4149, 0xc9ced7))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selection = selection.clone();
+                this.selected_color = None;
+                this.preview_open = false;
+                this.save_preferences();
+                cx.notify();
+            }))
+            .child(svg().data(icon).size(px(16.0)).text_color(if selected {
+                rgb(th(0x252932, 0xf0f3f7))
+            } else {
+                rgb(th(0x565c66, 0xc8ced7))
+            }))
+            .child(div().text_size(px(9.0)).child(label))
+            .child(
+                div()
+                    .text_color(rgb(th(0x626873, 0xa7afbb)))
+                    .text_size(px(9.0))
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn compact_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let total = self.assets.iter().filter(|asset| !asset.trashed).count();
+        let unfiled = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed && asset.folders.is_empty())
+            .count();
+        let untagged = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed && asset.tags.is_empty())
+            .count();
+        let trash = self.assets.iter().filter(|asset| asset.trashed).count();
+        let russian = interface_language().name() == "RU";
+        let labels = if russian {
+            ("Все", "Б/п", "Б/т", "Слч", "Кор")
+        } else {
+            ("All", "Unf", "Unt", "Rnd", "Tr")
+        };
+        v_flex()
+            .w(px(54.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(th(0xf7f7f8, 0x202329)))
+            .border_r_1()
+            .border_color(rgb(th(0xe3e4e8, 0x343842)))
+            .px_1()
+            .py_2()
+            .gap_1()
+            .child(
+                div()
+                    .size(px(34.0))
+                    .rounded_lg()
+                    .bg(rgb(0x2f68dd))
+                    .text_color(rgb(0xffffff))
+                    .font_weight(FontWeight::BOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child("A"),
+            )
+            .child(self.compact_nav_row(
+                "compact-nav-all",
+                labels.0,
+                total,
+                SidebarSelection::All,
+                cx,
+            ))
+            .child(self.compact_nav_row(
+                "compact-nav-unfiled",
+                labels.1,
+                unfiled,
+                SidebarSelection::Unfiled,
+                cx,
+            ))
+            .child(self.compact_nav_row(
+                "compact-nav-untagged",
+                labels.2,
+                untagged,
+                SidebarSelection::Untagged,
+                cx,
+            ))
+            .child(self.compact_nav_row(
+                "compact-nav-random",
+                labels.3,
+                total,
+                SidebarSelection::Random,
+                cx,
+            ))
+            .child(self.compact_nav_row(
+                "compact-nav-trash",
+                labels.4,
+                trash,
+                SidebarSelection::Trash,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -85,7 +250,11 @@ impl Aerie {
                             )
                     })
                     .count();
-                (folder.id.clone(), folder.name.clone(), count)
+                (
+                    folder.id.clone(),
+                    localized_catalog_name(&folder.name),
+                    count,
+                )
             })
             .collect();
         let folders = self.folder_counts();
@@ -157,22 +326,22 @@ impl Aerie {
             .filter(|path| path.exists());
 
         v_flex()
-            .w(px(252.0))
+            .w(px(240.0))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(th(0xf7f7f8, 0x202329)))
             .border_r_1()
             .border_color(rgb(th(0xe3e4e8, 0x343842)))
             .px_3()
-            .py_4()
-            .gap_4()
+            .py_3()
+            .gap_3()
             .child(
                 h_flex()
                     .items_center()
                     .gap_3()
                     .children(library_icon.map(|path| {
                         div()
-                            .size(px(38.0))
+                            .size(px(30.0))
                             .rounded_lg()
                             .overflow_hidden()
                             .bg(rgb(th(0xe8eaf0, 0x2e323a)))
@@ -184,7 +353,7 @@ impl Aerie {
                             .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_xl()
+                                    .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(th(0x191b20, 0xe8eaf0)))
                                     .child(tr("Aerie")),
@@ -192,7 +361,7 @@ impl Aerie {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(th(0x828792, 0x9aa1ad)))
+                                    .text_color(rgb(th(0x626873, 0x9aa1ad)))
                                     .child(tr("Reference library")),
                             ),
                     ),
@@ -607,21 +776,41 @@ impl Aerie {
                     .flex_1()
                     .min_h(px(0.0))
                     .gap(px(6.0))
-                    .child(section_label(tr("Folders")))
                     .child(
                         h_flex()
-                            .gap_1()
-                            .child(Input::new(&self.new_folder_input).small())
+                            .items_center()
+                            .justify_between()
+                            .child(section_label(tr("Folders")))
                             .child(
-                                Button::new("create-folder-entry")
-                                    .outline()
+                                Button::new("toggle-folder-creator")
+                                    .ghost()
                                     .xsmall()
-                                    .label(tr("Add"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.create_folder_entry(window, cx)
+                                    .label("+")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.folder_creator_open = !this.folder_creator_open;
+                                        cx.notify();
                                     })),
                             ),
                     )
+                    .children(if self.folder_creator_open {
+                        vec![
+                            h_flex()
+                                .gap_1()
+                                .child(Input::new(&self.new_folder_input).small())
+                                .child(
+                                    Button::new("create-folder-entry")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Add"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.create_folder_entry(window, cx)
+                                        })),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .children(if let SidebarSelection::Folder(folder) = &self.selection {
                         vec![
                             Button::new("protect-folder")
@@ -711,21 +900,41 @@ impl Aerie {
                                 },
                             )),
                     )
-                    .child(section_label(tr("Tags")))
                     .child(
                         h_flex()
-                            .gap_1()
-                            .child(Input::new(&self.new_tag_input).small())
+                            .items_center()
+                            .justify_between()
+                            .child(section_label(tr("Tags")))
                             .child(
-                                Button::new("create-tag-entry")
-                                    .outline()
+                                Button::new("toggle-tag-creator")
+                                    .ghost()
                                     .xsmall()
-                                    .label(tr("Add"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.create_tag_entry(window, cx)
+                                    .label("+")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.tag_creator_open = !this.tag_creator_open;
+                                        cx.notify();
                                     })),
                             ),
                     )
+                    .children(if self.tag_creator_open {
+                        vec![
+                            h_flex()
+                                .gap_1()
+                                .child(Input::new(&self.new_tag_input).small())
+                                .child(
+                                    Button::new("create-tag-entry")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Add"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.create_tag_entry(window, cx)
+                                        })),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .child(
                         h_flex()
                             .gap_1()
@@ -734,9 +943,9 @@ impl Aerie {
                                     .ghost()
                                     .xsmall()
                                     .label(if self.tag_groups_open {
-                                        "Hide groups"
+                                        tr("Hide groups")
                                     } else {
-                                        "Tag groups"
+                                        tr("Tag groups")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.tag_groups_open = !this.tag_groups_open;
@@ -946,19 +1155,19 @@ impl Aerie {
             .justify_between()
             .cursor_pointer()
             .bg(if selected {
-                rgb(th(0xe8eefc, 0x284b87))
+                rgb(th(0xe9eaee, 0x2d3038))
             } else {
                 rgb(th(0xf7f7f8, 0x202329))
             })
             .hover(|this| {
                 this.bg(if selected {
-                    rgb(th(0xe8eefc, 0x284b87))
+                    rgb(th(0xe9eaee, 0x2d3038))
                 } else {
                     rgb(th(0xf0f1f4, 0x2b2e35))
                 })
             })
             .text_color(if selected {
-                rgb(th(0x1d4fbe, 0x9fc0ff))
+                rgb(th(0x20242c, 0xeef1f5))
             } else {
                 rgb(th(0x4a4e56, 0xc9ced7))
             })
@@ -1012,7 +1221,7 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
+                    .text_color(rgb(th(0x626873, 0xa6adb8)))
                     .child(count.to_string()),
             );
         match selection {
@@ -1034,6 +1243,77 @@ impl Aerie {
         }
     }
 
+    fn palette_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut items = vec![{
+            let selected = self.selected_color.as_deref() == Some("gray");
+            div()
+                .id("toolbar-palette-grayscale")
+                .size(px(16.0))
+                .rounded_full()
+                .bg(rgb(0x9e9e9e))
+                .border_2()
+                .border_color(if selected {
+                    rgb(th(0x1d4fbe, 0x9fc0ff))
+                } else {
+                    rgb(th(0xd7dbe3, 0x5c6470))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let next = (this.selected_color.as_deref() != Some("gray"))
+                        .then(|| "gray".to_string());
+                    this.selected_color = next.clone();
+                    this.color_filter_input.update(cx, |input, cx| {
+                        input.set_value(next.unwrap_or_default(), window, cx)
+                    });
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .into_any_element()
+        }];
+        items.extend(
+            self.palette_counts()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (color, _))| {
+                    let selected = self.selected_color.as_ref() == Some(&color);
+                    let parsed = parse_hex(&color).unwrap_or(0x999999);
+                    div()
+                        .id(("toolbar-palette", index))
+                        .size(px(16.0))
+                        .rounded_full()
+                        .bg(rgb(parsed))
+                        .border_2()
+                        .border_color(if selected {
+                            rgb(th(0x1d4fbe, 0x9fc0ff))
+                        } else {
+                            rgb(th(0xd7dbe3, 0x5c6470))
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let next = if this.selected_color.as_ref() == Some(&color) {
+                                None
+                            } else {
+                                Some(color.clone())
+                            };
+                            this.selected_color = next.clone();
+                            this.color_filter_input.update(cx, |input, cx| {
+                                input.set_value(next.unwrap_or_default(), window, cx)
+                            });
+                            this.save_preferences();
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }),
+        );
+        vec![
+            h_flex()
+                .items_center()
+                .gap_1()
+                .children(items)
+                .into_any_element(),
+        ]
+    }
+
     pub(crate) fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let sort_label = match self.sort_mode {
             SortMode::Newest => "Newest",
@@ -1049,54 +1329,200 @@ impl Aerie {
             self.selection,
             SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
         );
-        let color_label = self
-            .selected_color
-            .clone()
-            .unwrap_or_else(|| "Color".into());
         let russian = interface_language().name() == "RU";
-        let import_files_label = if compact {
+        let import_label = if compact {
             if russian { "+Файлы" } else { "+Files" }
         } else {
             tr("Import files")
         };
-        let import_folder_label = if compact {
-            if russian { "+Папка" } else { "+Folder" }
-        } else {
-            tr("Import folder")
-        };
-        let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for camera in self
-            .assets
-            .iter()
-            .filter_map(|asset| asset.camera.as_deref())
-        {
-            let camera = camera.trim();
-            if !camera.is_empty() {
-                *camera_counts.entry(camera.to_string()).or_default() += 1;
-            }
+        let mut operation_controls = Vec::new();
+        if let Some(control) = &self.import_control {
+            let (completed, total) = control.progress();
+            operation_controls.push(
+                Button::new("cancel-import")
+                    .danger()
+                    .xsmall()
+                    .label(if total == 0 {
+                        tr("Cancel import").to_string()
+                    } else {
+                        format!("{} · {completed}/{total}", tr("Cancel import"))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_import(cx)))
+                    .into_any_element(),
+            );
         }
+        if self.backup_control.is_some() {
+            operation_controls.push(
+                Button::new("cancel-backup")
+                    .danger()
+                    .xsmall()
+                    .label(tr("Cancel backup"))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_backup(cx)))
+                    .into_any_element(),
+            );
+        }
+        if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
+            operation_controls.push(
+                Button::new("resume-import")
+                    .outline()
+                    .xsmall()
+                    .label(format!(
+                        "{} · {}",
+                        tr("Resume import"),
+                        self.pending_import_resume.len()
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.resume_import(cx)))
+                    .into_any_element(),
+            );
+        }
+
+        let mut overflow_controls = vec![
+            Button::new("toggle-search-scope")
+                .ghost()
+                .xsmall()
+                .label(if self.search_all {
+                    tr("All").to_string()
+                } else {
+                    tr("Current").to_string()
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.search_all = !this.search_all;
+                    this.save_preferences();
+                    this.status = if this.search_all {
+                        "Search scope: whole library".into()
+                    } else {
+                        "Search scope: current view".into()
+                    };
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Button::new("toggle-url-import")
+                .ghost()
+                .xsmall()
+                .label(tr("URL"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.url_import_open = !this.url_import_open;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Button::new("import-folder")
+                .ghost()
+                .xsmall()
+                .label(if compact {
+                    if russian { "+Папка" } else { "+Folder" }
+                } else {
+                    tr("Import folder")
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.import_with(true, cx)))
+                .into_any_element(),
+            Button::new("cycle-interface-theme")
+                .ghost()
+                .xsmall()
+                .label(tr(interface_theme().name()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let theme = interface_theme().next();
+                    set_interface_theme(theme);
+                    apply_component_theme(theme.is_dark(), cx);
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if has_custom_order_target {
+            overflow_controls.push(
+                Button::new("cycle-selection-order")
+                    .ghost()
+                    .xsmall()
+                    .label(format!(
+                        "{} · {}",
+                        tr("Order"),
+                        selection_order
+                            .as_deref()
+                            .map_or_else(|| tr("Default").to_string(), str::to_string)
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_selection_order(cx)))
+                    .into_any_element(),
+            );
+            overflow_controls.push(
+                Button::new("toggle-selection-sort-direction")
+                    .ghost()
+                    .xsmall()
+                    .label(if selection_sort_increase {
+                        tr("Increase")
+                    } else {
+                        tr("Decrease")
+                    })
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.toggle_selection_sort_direction(cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        overflow_controls.extend(self.palette_buttons(cx));
+        overflow_controls.extend([
+            Button::new("cycle-kind")
+                .ghost()
+                .xsmall()
+                .label(tr(self.kind_filter.label()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.kind_filter = this.kind_filter.next();
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Button::new("cycle-rating")
+                .ghost()
+                .xsmall()
+                .label(format!("{}+", self.minimum_rating))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.minimum_rating = match this.minimum_rating {
+                        0 => 1,
+                        1 => 3,
+                        3 => 5,
+                        _ => 0,
+                    };
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Button::new("clear-color")
+                .ghost()
+                .xsmall()
+                .label(tr("Color"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.selected_color = None;
+                    this.color_filter_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ]);
+
         v_flex()
             .w_full()
-            .gap_3()
-            .px_5()
-            .py_4()
+            .gap_1()
+            .px_4()
+            .py_2()
             .border_b_1()
             .border_color(rgb(th(0xe4e5e9, 0x343842)))
-            .bg(rgb(th(0xffffff, 0x24262d)))
+            .bg(rgb(th(0xfbfbfc, 0x23252b)))
             .child(
                 h_flex()
                     .w_full()
+                    .h(px(36.0))
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .child(
                         div()
-                            .flex_1()
+                            .w(px(if compact { 170.0 } else { 300.0 }))
+                            .min_w(px(140.0))
                             .child(Input::new(&self.search_input).cleanable(true)),
                     )
                     .child(
                         Button::new("toggle-ai-search")
-                            .outline()
-                            .small()
+                            .ghost()
+                            .xsmall()
                             .label(if !self.ai_search_pending.is_empty() {
                                 "AI…"
                             } else if self.query.to_lowercase().starts_with("ai:") {
@@ -1120,105 +1546,13 @@ impl Aerie {
                             })),
                     )
                     .child(
-                        Button::new("toggle-search-scope")
-                            .outline()
-                            .small()
-                            .label(if self.search_all {
-                                "All"
-                            } else if compact {
-                                "Cur"
-                            } else {
-                                "Current"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_all = !this.search_all;
-                                this.save_preferences();
-                                this.status = if this.search_all {
-                                    "Search scope: whole library".into()
-                                } else {
-                                    "Search scope: current view".into()
-                                };
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("toggle-url-import")
-                            .outline()
-                            .small()
-                            .label(tr("URL"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.url_import_open = !this.url_import_open;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("import-files")
-                            .primary()
-                            .small()
-                            .label(import_files_label)
-                            .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
-                    )
-                    .child(
-                        Button::new("import-folder")
-                            .secondary()
-                            .small()
-                            .label(import_folder_label)
-                            .on_click(cx.listener(|this, _, _, cx| this.import_with(true, cx))),
-                    )
-                    .children(if let Some(control) = &self.import_control {
-                        let (completed, total) = control.progress();
-                        vec![
-                            Button::new("cancel-import")
-                                .danger()
-                                .small()
-                                .label(if total == 0 {
-                                    tr("Cancel import").to_string()
-                                } else {
-                                    format!("Cancel · {completed}/{total}")
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_import(cx)))
-                                .into_any_element(),
-                        ]
-                    } else {
-                        Vec::new()
-                    })
-                    .children(if self.backup_control.is_some() {
-                        vec![
-                            Button::new("cancel-backup")
-                                .danger()
-                                .small()
-                                .label(tr("Cancel backup"))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_backup(cx)))
-                                .into_any_element(),
-                        ]
-                    } else {
-                        Vec::new()
-                    })
-                    .children(
-                        if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
-                            vec![
-                                Button::new("resume-import")
-                                    .outline()
-                                    .small()
-                                    .label(format!(
-                                        "Resume import · {}",
-                                        self.pending_import_resume.len()
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| this.resume_import(cx)))
-                                    .into_any_element(),
-                            ]
-                        } else {
-                            Vec::new()
-                        },
-                    )
-                    .child(
                         Button::new("cycle-sort")
-                            .outline()
-                            .small()
+                            .ghost()
+                            .xsmall()
                             .label(if compact {
-                                sort_label.to_string()
+                                tr(sort_label).to_string()
                             } else {
-                                format!("{} · {sort_label}", tr("Sort"))
+                                format!("{} · {}", tr("Sort"), tr(sort_label))
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.sort_mode = match this.sort_mode {
@@ -1233,43 +1567,14 @@ impl Aerie {
                                 cx.notify();
                             })),
                     )
-                    .children(if has_custom_order_target {
-                        vec![
-                            Button::new("cycle-selection-order")
-                                .outline()
-                                .small()
-                                .label(format!(
-                                    "Order · {}",
-                                    selection_order.as_deref().unwrap_or("Default")
-                                ))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.cycle_selection_order(cx)),
-                                )
-                                .into_any_element(),
-                            Button::new("toggle-selection-sort-direction")
-                                .outline()
-                                .small()
-                                .label(if selection_sort_increase {
-                                    "Increase"
-                                } else {
-                                    "Decrease"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_selection_sort_direction(cx)
-                                }))
-                                .into_any_element(),
-                        ]
-                    } else {
-                        Vec::new()
-                    })
                     .child(
                         Button::new("cycle-layout")
-                            .outline()
-                            .small()
+                            .ghost()
+                            .xsmall()
                             .label(if compact {
-                                self.layout_mode.label().to_string()
+                                tr(self.layout_mode.label()).to_string()
                             } else {
-                                format!("{} · {}", tr("Layout"), self.layout_mode.label())
+                                format!("{} · {}", tr("Layout"), tr(self.layout_mode.label()))
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.layout_mode = this.layout_mode.next();
@@ -1278,138 +1583,28 @@ impl Aerie {
                             })),
                     )
                     .child(
-                        Button::new("cycle-interface-theme")
-                            .outline()
-                            .small()
-                            .label(interface_theme().name())
+                        Button::new("zoom-out")
+                            .ghost()
+                            .xsmall()
+                            .label("−")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let theme = interface_theme().next();
-                                set_interface_theme(theme);
-                                apply_component_theme(theme.is_dark(), cx);
+                                this.card_width = (this.card_width - 24.0).max(112.0);
                                 this.save_preferences();
                                 cx.notify();
                             })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(th(0x777d89, 0x9aa1ad)))
-                            .child(tr("Palette")),
                     )
-                    .children(if self.url_import_open {
-                        vec![
-                            div()
-                                .w(px(260.0))
-                                .child(Input::new(&self.url_input).small())
-                                .into_any_element(),
-                            Button::new("import-url")
-                                .secondary()
-                                .xsmall()
-                                .label(tr("Add URL"))
-                                .on_click(cx.listener(|this, _, _, cx| this.import_url(cx)))
-                                .into_any_element(),
-                        ]
-                    } else {
-                        Vec::new()
-                    })
-                    .child({
-                        let selected = self.selected_color.as_deref() == Some("gray");
-                        div()
-                            .id("palette-grayscale")
-                            .size(px(20.0))
-                            .rounded_full()
-                            .bg(rgb(0x9e9e9e))
-                            .border_2()
-                            .border_color(if selected {
-                                rgb(th(0x1d4fbe, 0x9fc0ff))
-                            } else {
-                                rgb(th(0xffffff, 0x24262d))
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let next = (this.selected_color.as_deref() != Some("gray"))
-                                    .then(|| "gray".to_string());
-                                this.selected_color = next.clone();
-                                this.color_filter_input.update(cx, |input, cx| {
-                                    input.set_value(next.unwrap_or_default(), window, cx)
-                                });
-                                this.save_preferences();
-                                cx.notify();
-                            }))
-                    })
-                    .children(self.palette_counts().into_iter().enumerate().map(
-                        |(index, (color, _))| {
-                            let selected = self.selected_color.as_ref() == Some(&color);
-                            let parsed = parse_hex(&color).unwrap_or(0x999999);
-                            div()
-                                .id(("palette", index))
-                                .size(px(20.0))
-                                .rounded_full()
-                                .bg(rgb(parsed))
-                                .border_2()
-                                .border_color(if selected {
-                                    rgb(th(0x1d4fbe, 0x9fc0ff))
-                                } else {
-                                    rgb(th(0xffffff, 0x24262d))
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let next = if this.selected_color.as_ref() == Some(&color) {
-                                        None
-                                    } else {
-                                        Some(color.clone())
-                                    };
-                                    this.selected_color = next.clone();
-                                    this.color_filter_input.update(cx, |input, cx| {
-                                        input.set_value(next.unwrap_or_default(), window, cx)
-                                    });
-                                    this.save_preferences();
-                                    cx.notify();
-                                }))
-                        },
+                    .child(Button::new("zoom-in").ghost().xsmall().label("+").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.card_width = (this.card_width + 24.0).min(320.0);
+                            this.save_preferences();
+                            cx.notify();
+                        }),
                     ))
                     .child(
-                        Button::new("cycle-kind")
-                            .outline()
-                            .xsmall()
-                            .label(self.kind_filter.label())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.kind_filter = this.kind_filter.next();
-                                this.save_preferences();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("cycle-rating")
-                            .outline()
-                            .xsmall()
-                            .label(format!("Rating {}+", self.minimum_rating))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.minimum_rating = match this.minimum_rating {
-                                    0 => 1,
-                                    1 => 3,
-                                    3 => 5,
-                                    _ => 0,
-                                };
-                                this.save_preferences();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         Button::new("toggle-filter-panel")
-                            .outline()
+                            .ghost()
                             .xsmall()
-                            .label(if self.filter_panel_open {
-                                "Hide filters"
-                            } else {
-                                "Filters"
-                            })
+                            .label(tr("Filters"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.filter_panel_open = !this.filter_panel_open;
                                 this.save_preferences();
@@ -1417,330 +1612,600 @@ impl Aerie {
                             })),
                     )
                     .child(
-                        Button::new("zoom-out")
-                            .ghost()
-                            .xsmall()
-                            .label(tr("−"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.card_width = (this.card_width - 24.0).max(112.0);
-                                this.save_preferences();
-                                cx.notify();
-                            })),
+                        div()
+                            .id("import-files")
+                            .h(px(28.0))
+                            .px_3()
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgb(0x2f68dd))
+                            .text_color(rgb(0xffffff))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(|button| button.bg(rgb(0x2860cc)))
+                            .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx)))
+                            .child(import_label),
                     )
+                    .children(operation_controls)
                     .child(
-                        Button::new("zoom-in")
+                        Button::new("toggle-toolbar-overflow")
                             .ghost()
                             .xsmall()
-                            .label(tr("+"))
+                            .label("⋯")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.card_width = (this.card_width + 24.0).min(320.0);
-                                this.save_preferences();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("clear-color")
-                            .ghost()
-                            .xsmall()
-                            .label(color_label)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.selected_color = None;
-                                this.color_filter_input
-                                    .update(cx, |input, cx| input.set_value("", window, cx));
-                                this.save_preferences();
+                                this.toolbar_overflow_open = !this.toolbar_overflow_open;
                                 cx.notify();
                             })),
                     ),
             )
-            .children(if self.filter_panel_open {
+            .children(if self.url_import_open {
                 vec![
                     h_flex()
                         .w_full()
                         .items_center()
                         .gap_2()
-                        .flex_wrap()
+                        .child(div().flex_1().child(Input::new(&self.url_input).small()))
                         .child(
-                            div()
-                                .w(px(92.0))
-                                .child(Input::new(&self.color_filter_input).small()),
-                        )
-                        .child(
-                            Button::new("cycle-color-accuracy")
-                                .outline()
+                            Button::new("import-url")
+                                .secondary()
                                 .xsmall()
-                                .label(format!("±{}", self.color_accuracy.round() as u32))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.color_accuracy = match this.color_accuracy.round() as u32 {
-                                        5 => 10.0,
-                                        10 => 20.0,
-                                        20 => 30.0,
-                                        30 => 40.0,
-                                        _ => 5.0,
-                                    };
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("cycle-exact-rating")
-                                .outline()
-                                .xsmall()
-                                .label(
-                                    self.exact_rating
-                                        .map(|rating| format!("Rating ={rating}"))
-                                        .unwrap_or_else(|| "Exact rating".into()),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.exact_rating = match this.exact_rating {
-                                        None => Some(0),
-                                        Some(0) => Some(1),
-                                        Some(1) => Some(2),
-                                        Some(2) => Some(3),
-                                        Some(3) => Some(4),
-                                        Some(4) => Some(5),
-                                        _ => None,
-                                    };
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("cycle-shape-filter")
-                                .outline()
-                                .xsmall()
-                                .label(self.shape_filter.label())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.shape_filter = this.shape_filter.next();
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("cycle-annotation-filter")
-                                .outline()
-                                .xsmall()
-                                .label(self.annotation_filter.label())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.annotation_filter = this.annotation_filter.next();
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("cycle-font-filter")
-                                .outline()
-                                .xsmall()
-                                .label(self.font_filter.label())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.font_filter = this.font_filter.next();
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("toggle-camera-picker")
-                                .outline()
-                                .xsmall()
-                                .label(if self.selected_cameras.is_empty() {
-                                    format!("Cameras · {}", camera_counts.len())
-                                } else {
-                                    format!("Cameras · {}", self.selected_cameras.len())
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.camera_picker_open = !this.camera_picker_open;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("toggle-shape-filter-mode")
-                                .outline()
-                                .xsmall()
-                                .label(if self.shape_filter_exclude {
-                                    "Shape: exclude"
-                                } else {
-                                    "Shape: include"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.shape_filter_exclude = !this.shape_filter_exclude;
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("toggle-annotation-filter-mode")
-                                .outline()
-                                .xsmall()
-                                .label(if self.annotation_filter_exclude {
-                                    "Notes: exclude"
-                                } else {
-                                    "Notes: include"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.annotation_filter_exclude =
-                                        !this.annotation_filter_exclude;
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("toggle-advanced-filter-mode")
-                                .outline()
-                                .xsmall()
-                                .label(if self.advanced_filter_exclude {
-                                    "Exclude matches"
-                                } else {
-                                    "Include matches"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.advanced_filter_exclude = !this.advanced_filter_exclude;
-                                    this.save_preferences();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .w(px(170.0))
-                                .child(Input::new(&self.duration_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .child(Input::new(&self.size_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(150.0))
-                                .child(Input::new(&self.bpm_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .child(Input::new(&self.camera_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(190.0))
-                                .child(Input::new(&self.note_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .child(Input::new(&self.url_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(190.0))
-                                .child(Input::new(&self.width_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(190.0))
-                                .child(Input::new(&self.height_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(230.0))
-                                .child(Input::new(&self.imported_date_filter_input).small()),
-                        )
-                        .child(
-                            div()
-                                .w(px(260.0))
-                                .child(Input::new(&self.modified_date_filter_input).small()),
-                        )
-                        .child(
-                            Button::new("clear-advanced-filters")
-                                .ghost()
-                                .xsmall()
-                                .label(tr("Clear filters"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.shape_filter = ShapeFilter::Any;
-                                    this.shape_filter_exclude = false;
-                                    this.annotation_filter_exclude = false;
-                                    this.font_filter = FontFilter::Any;
-                                    this.advanced_filter_exclude = false;
-                                    this.save_preferences();
-                                    this.duration_filter.clear();
-                                    this.size_filter.clear();
-                                    this.bpm_filter.clear();
-                                    this.camera_filter.clear();
-                                    this.selected_cameras.clear();
-                                    this.note_filter.clear();
-                                    this.url_filter.clear();
-                                    this.width_filter.clear();
-                                    this.height_filter.clear();
-                                    this.imported_date_filter.clear();
-                                    this.modified_date_filter.clear();
-                                    for input in [
-                                        &this.duration_filter_input,
-                                        &this.size_filter_input,
-                                        &this.bpm_filter_input,
-                                        &this.camera_filter_input,
-                                        &this.note_filter_input,
-                                        &this.url_filter_input,
-                                        &this.width_filter_input,
-                                        &this.height_filter_input,
-                                        &this.imported_date_filter_input,
-                                        &this.modified_date_filter_input,
-                                    ] {
-                                        input.update(cx, |input, cx| {
-                                            input.set_value("", window, cx)
-                                        });
-                                    }
-                                    cx.notify();
-                                })),
+                                .label(tr("Add URL"))
+                                .on_click(cx.listener(|this, _, _, cx| this.import_url(cx))),
                         )
                         .into_any_element(),
-                    if self.camera_picker_open {
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_1()
-                            .flex_wrap()
-                            .children(camera_counts.iter().enumerate().map(
-                                |(index, (camera, count))| {
-                                    let selected =
-                                        self.selected_cameras.iter().any(|value| value == camera);
-                                    let camera_value = camera.clone();
-                                    let button = if selected {
-                                        Button::new(("camera-filter-option", index)).primary()
-                                    } else {
-                                        Button::new(("camera-filter-option", index)).outline()
-                                    };
-                                    button
-                                        .xsmall()
-                                        .label(format!("{camera} · {count}"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(position) = this
-                                                .selected_cameras
-                                                .iter()
-                                                .position(|value| value == &camera_value)
-                                            {
-                                                this.selected_cameras.remove(position);
-                                            } else {
-                                                this.selected_cameras.push(camera_value.clone());
-                                            }
-                                            this.save_preferences();
-                                            cx.notify();
-                                        }))
-                                        .into_any_element()
-                                },
-                            ))
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    },
                 ]
             } else {
                 Vec::new()
             })
+            .children(if self.toolbar_overflow_open {
+                vec![
+                    h_flex()
+                        .id("toolbar-overflow-scroll")
+                        .w_full()
+                        .items_center()
+                        .gap_1()
+                        .overflow_x_scroll()
+                        .children(overflow_controls)
+                        .into_any_element(),
+                ]
+            } else {
+                Vec::new()
+            })
+            .children(self.active_filter_pills_row(cx))
             .into_any_element()
+    }
+
+    pub(crate) fn clear_advanced_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shape_filter = ShapeFilter::Any;
+        self.shape_filter_exclude = false;
+        self.annotation_filter = AnnotationFilter::Any;
+        self.annotation_filter_exclude = false;
+        self.font_filter = FontFilter::Any;
+        self.advanced_filter_exclude = false;
+        self.exact_rating = None;
+        self.minimum_rating = 0;
+        self.selected_color = None;
+        self.duration_filter.clear();
+        self.size_filter.clear();
+        self.bpm_filter.clear();
+        self.camera_filter.clear();
+        self.selected_cameras.clear();
+        self.note_filter.clear();
+        self.url_filter.clear();
+        self.width_filter.clear();
+        self.height_filter.clear();
+        self.imported_date_filter.clear();
+        self.modified_date_filter.clear();
+        for input in [
+            &self.color_filter_input,
+            &self.duration_filter_input,
+            &self.size_filter_input,
+            &self.bpm_filter_input,
+            &self.camera_filter_input,
+            &self.note_filter_input,
+            &self.url_filter_input,
+            &self.width_filter_input,
+            &self.height_filter_input,
+            &self.imported_date_filter_input,
+            &self.modified_date_filter_input,
+        ] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub(crate) fn advanced_filter_controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for camera in self
+            .assets
+            .iter()
+            .filter_map(|asset| asset.camera.as_deref())
+        {
+            let camera = camera.trim();
+            if !camera.is_empty() {
+                *camera_counts.entry(camera.to_string()).or_default() += 1;
+            }
+        }
+        vec![
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    div()
+                        .w(px(110.0))
+                        .child(Input::new(&self.color_filter_input).small()),
+                )
+                .child(
+                    Button::new("cycle-color-accuracy")
+                        .outline()
+                        .xsmall()
+                        .label(format!("±{}", self.color_accuracy.round() as u32))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.color_accuracy = match this.color_accuracy.round() as u32 {
+                                5 => 10.0,
+                                10 => 20.0,
+                                20 => 30.0,
+                                30 => 40.0,
+                                _ => 5.0,
+                            };
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("cycle-exact-rating")
+                        .outline()
+                        .xsmall()
+                        .label(
+                            self.exact_rating
+                                .map(|rating| format!("{} ={rating}", tr("Rating")))
+                                .unwrap_or_else(|| tr("Exact rating").into()),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.exact_rating = match this.exact_rating {
+                                None => Some(0),
+                                Some(0) => Some(1),
+                                Some(1) => Some(2),
+                                Some(2) => Some(3),
+                                Some(3) => Some(4),
+                                Some(4) => Some(5),
+                                _ => None,
+                            };
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("cycle-shape-filter")
+                        .outline()
+                        .xsmall()
+                        .label(tr(self.shape_filter.label()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shape_filter = this.shape_filter.next();
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("cycle-annotation-filter")
+                        .outline()
+                        .xsmall()
+                        .label(tr(self.annotation_filter.label()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.annotation_filter = this.annotation_filter.next();
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("cycle-font-filter")
+                        .outline()
+                        .xsmall()
+                        .label(tr(self.font_filter.label()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.font_filter = this.font_filter.next();
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("toggle-camera-picker")
+                        .outline()
+                        .xsmall()
+                        .label(if self.selected_cameras.is_empty() {
+                            format!("{} · {}", tr("Cameras"), camera_counts.len())
+                        } else {
+                            format!("{} · {}", tr("Cameras"), self.selected_cameras.len())
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.camera_picker_open = !this.camera_picker_open;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("toggle-shape-filter-mode")
+                        .outline()
+                        .xsmall()
+                        .label(if self.shape_filter_exclude {
+                            tr("Shape: exclude")
+                        } else {
+                            tr("Shape: include")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shape_filter_exclude = !this.shape_filter_exclude;
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("toggle-annotation-filter-mode")
+                        .outline()
+                        .xsmall()
+                        .label(if self.annotation_filter_exclude {
+                            tr("Notes: exclude")
+                        } else {
+                            tr("Notes: include")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.annotation_filter_exclude = !this.annotation_filter_exclude;
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("toggle-advanced-filter-mode")
+                        .outline()
+                        .xsmall()
+                        .label(if self.advanced_filter_exclude {
+                            tr("Exclude matches")
+                        } else {
+                            tr("Include matches")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.advanced_filter_exclude = !this.advanced_filter_exclude;
+                            this.save_preferences();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .w(px(290.0))
+                        .child(Input::new(&self.duration_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(300.0))
+                        .child(Input::new(&self.size_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(250.0))
+                        .child(Input::new(&self.bpm_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(300.0))
+                        .child(Input::new(&self.camera_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .child(Input::new(&self.note_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .child(Input::new(&self.url_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(310.0))
+                        .child(Input::new(&self.width_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(310.0))
+                        .child(Input::new(&self.height_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .child(Input::new(&self.imported_date_filter_input).small()),
+                )
+                .child(
+                    div()
+                        .w(px(340.0))
+                        .child(Input::new(&self.modified_date_filter_input).small()),
+                )
+                .child(
+                    Button::new("clear-advanced-filters")
+                        .ghost()
+                        .xsmall()
+                        .label(tr("Clear filters"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.shape_filter = ShapeFilter::Any;
+                            this.shape_filter_exclude = false;
+                            this.annotation_filter_exclude = false;
+                            this.font_filter = FontFilter::Any;
+                            this.advanced_filter_exclude = false;
+                            this.save_preferences();
+                            this.duration_filter.clear();
+                            this.size_filter.clear();
+                            this.bpm_filter.clear();
+                            this.camera_filter.clear();
+                            this.selected_cameras.clear();
+                            this.note_filter.clear();
+                            this.url_filter.clear();
+                            this.width_filter.clear();
+                            this.height_filter.clear();
+                            this.imported_date_filter.clear();
+                            this.modified_date_filter.clear();
+                            for input in [
+                                &this.duration_filter_input,
+                                &this.size_filter_input,
+                                &this.bpm_filter_input,
+                                &this.camera_filter_input,
+                                &this.note_filter_input,
+                                &this.url_filter_input,
+                                &this.width_filter_input,
+                                &this.height_filter_input,
+                                &this.imported_date_filter_input,
+                                &this.modified_date_filter_input,
+                            ] {
+                                input.update(cx, |input, cx| input.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            if self.camera_picker_open {
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .flex_wrap()
+                    .children(
+                        camera_counts
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (camera, count))| {
+                                let selected =
+                                    self.selected_cameras.iter().any(|value| value == camera);
+                                let camera_value = camera.clone();
+                                let button = if selected {
+                                    Button::new(("camera-filter-option", index)).primary()
+                                } else {
+                                    Button::new(("camera-filter-option", index)).outline()
+                                };
+                                button
+                                    .xsmall()
+                                    .label(format!("{camera} · {count}"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(position) = this
+                                            .selected_cameras
+                                            .iter()
+                                            .position(|value| value == &camera_value)
+                                        {
+                                            this.selected_cameras.remove(position);
+                                        } else {
+                                            this.selected_cameras.push(camera_value.clone());
+                                        }
+                                        this.save_preferences();
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            }),
+                    )
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            },
+        ]
+    }
+
+    pub(crate) fn active_filter_pills_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut pills: Vec<AnyElement> = Vec::new();
+        macro_rules! pill {
+            ($id:expr, $label:expr, $this:ident, $window:ident, $cx_inner:ident, $body:block) => {
+                pills.push(
+                    Button::new($id)
+                        .outline()
+                        .xsmall()
+                        .label(format!("{} ×", $label))
+                        .on_click(cx.listener(move |$this, _, $window, $cx_inner| $body))
+                        .into_any_element(),
+                );
+            };
+        }
+        if let Some(color) = &self.selected_color {
+            let label = format!("{} · {color}", tr("Color"));
+            pill!("pill-color", label, this, window, cx, {
+                this.selected_color = None;
+                this.color_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if self.minimum_rating > 0 {
+            let label = format!("{} {}+", tr("Rating"), self.minimum_rating);
+            pill!("pill-rating", label, this, window, cx, {
+                this.minimum_rating = 0;
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if let Some(rating) = self.exact_rating {
+            let label = format!("{} ={rating}", tr("Rating"));
+            pill!("pill-exact-rating", label, this, window, cx, {
+                this.exact_rating = None;
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if self.shape_filter != ShapeFilter::Any {
+            let label = tr(self.shape_filter.label());
+            pill!("pill-shape", label, this, window, cx, {
+                this.shape_filter = ShapeFilter::Any;
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if self.annotation_filter != AnnotationFilter::Any {
+            let label = tr(self.annotation_filter.label());
+            pill!("pill-annotations", label, this, window, cx, {
+                this.annotation_filter = AnnotationFilter::Any;
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if self.font_filter != FontFilter::Any {
+            let label = tr(self.font_filter.label());
+            pill!("pill-fonts", label, this, window, cx, {
+                this.font_filter = FontFilter::Any;
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.selected_cameras.is_empty() {
+            let label = format!("{} · {}", tr("Cameras"), self.selected_cameras.len());
+            pill!("pill-cameras", label, this, window, cx, {
+                this.selected_cameras.clear();
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.duration_filter.is_empty() {
+            let label = format!("{} · {}", tr("Duration"), self.duration_filter);
+            pill!("pill-duration", label, this, window, cx, {
+                this.duration_filter.clear();
+                this.duration_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.size_filter.is_empty() {
+            let label = format!("{} · {}", tr("File size"), self.size_filter);
+            pill!("pill-size", label, this, window, cx, {
+                this.size_filter.clear();
+                this.size_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.bpm_filter.is_empty() {
+            let label = format!("BPM · {}", self.bpm_filter);
+            pill!("pill-bpm", label, this, window, cx, {
+                this.bpm_filter.clear();
+                this.bpm_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.camera_filter.is_empty() {
+            let label = format!("{} · {}", tr("Camera"), self.camera_filter);
+            pill!("pill-camera", label, this, window, cx, {
+                this.camera_filter.clear();
+                this.camera_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.note_filter.is_empty() {
+            let label = format!("{} · {}", tr("Notes"), self.note_filter);
+            pill!("pill-notes", label, this, window, cx, {
+                this.note_filter.clear();
+                this.note_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.url_filter.is_empty() {
+            let label = format!("URL · {}", self.url_filter);
+            pill!("pill-url", label, this, window, cx, {
+                this.url_filter.clear();
+                this.url_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.width_filter.is_empty() {
+            let label = format!("{} · {}", tr("Width"), self.width_filter);
+            pill!("pill-width", label, this, window, cx, {
+                this.width_filter.clear();
+                this.width_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.height_filter.is_empty() {
+            let label = format!("{} · {}", tr("Height"), self.height_filter);
+            pill!("pill-height", label, this, window, cx, {
+                this.height_filter.clear();
+                this.height_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.imported_date_filter.is_empty() {
+            let label = format!("{} · {}", tr("Imported"), self.imported_date_filter);
+            pill!("pill-imported", label, this, window, cx, {
+                this.imported_date_filter.clear();
+                this.imported_date_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if !self.modified_date_filter.is_empty() {
+            let label = format!("{} · {}", tr("Modified"), self.modified_date_filter);
+            pill!("pill-modified", label, this, window, cx, {
+                this.modified_date_filter.clear();
+                this.modified_date_filter_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                this.save_preferences();
+                cx.notify();
+            });
+        }
+        if pills.is_empty() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_1()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(th(0x68707c, 0xaab1bd)))
+                        .child(tr("Active filters")),
+                )
+                .children(pills)
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn card_details_height(&self) -> f32 {
         match (self.show_card_names, self.show_card_metadata) {
-            (true, true) => 108.0,
-            (true, false) | (false, true) => 76.0,
-            (false, false) => 42.0,
+            (true, true) => 46.0,
+            (true, false) | (false, true) => 26.0,
+            (false, false) => 6.0,
         }
     }
 
@@ -1801,12 +2266,7 @@ impl Aerie {
         let pinned_in_folder = self
             .selected_folder_entry()
             .is_some_and(|entry| asset.pinned.contains_key(&entry.id));
-        let mut meta = format!(
-            "{}{} · {}",
-            if pinned_in_folder { "PIN · " } else { "" },
-            asset.kind(),
-            detail
-        );
+        let mut meta = format!("{}{}", if pinned_in_folder { "PIN · " } else { "" }, detail);
         if self.show_card_annotations
             && let Some((count, rectangles)) = self.card_annotation_counts.borrow().get(&asset.id)
             && *count > 0
@@ -1824,16 +2284,26 @@ impl Aerie {
             .id(("asset", index))
             .rounded_lg()
             .overflow_hidden()
-            .bg(rgb(th(0xffffff, 0x24262d)))
-            .border_1()
-            .border_color(if selected {
-                rgb(0x3975f5)
+            .p_1()
+            .bg(if selected {
+                rgb(th(0xe8eefc, 0x22324d))
             } else {
-                rgb(th(0xe5e6eb, 0x343842))
+                rgb(th(0xffffff, 0x24262d)).opacity(0.0)
             })
-            .shadow_sm()
+            .border_2()
+            .border_color(if selected {
+                rgb(0x2f68dd)
+            } else {
+                rgb(th(0xe5e6eb, 0x343842)).opacity(0.0)
+            })
             .cursor_pointer()
-            .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_md())
+            .hover(move |this| {
+                this.border_color(if selected {
+                    rgb(0x2f68dd)
+                } else {
+                    rgb(th(0xdde1e8, 0x4a505c))
+                })
+            })
             .on_drag(drag, |info, position, _, cx| {
                 cx.new(|_| info.clone().position(position))
             })
@@ -1871,8 +2341,10 @@ impl Aerie {
             .child(art)
             .child(
                 v_flex()
-                    .gap(px(4.0))
-                    .p_3()
+                    .gap(px(2.0))
+                    .px_1()
+                    .pt_2()
+                    .pb_1()
                     .children(self.show_card_names.then(|| {
                         div()
                             .h(px(20.0))
@@ -1887,26 +2359,12 @@ impl Aerie {
                         div()
                             .h(px(16.0))
                             .text_xs()
-                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .text_color(rgb(th(0x626873, 0xa3a9b4)))
                             .text_ellipsis()
                             .child(meta)
                             .into_any_element()
                     }))
-                    .children(self.show_card_metadata.then(|| {
-                        h_flex()
-                            .h(px(12.0))
-                            .gap_1()
-                            .children(asset.palette.iter().take(4).filter_map(|color| {
-                                parse_hex(color).map(|parsed| {
-                                    div()
-                                        .size(px(10.0))
-                                        .rounded_full()
-                                        .bg(rgb(parsed))
-                                        .into_any_element()
-                                })
-                            }))
-                            .into_any_element()
-                    })),
+                    .into_any_element(),
             );
         let card = if let Some(ratio) = flex_ratio {
             card.flex_grow(ratio).flex_basis(card_width)
@@ -1928,7 +2386,7 @@ impl Aerie {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x2b2e35)).child(tr("Build your reference library")))
+                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(th(0x2b2e35, 0xe8eaf0))).child(tr("Build your reference library")))
                 .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child(tr("Import images, videos, fonts and design files. Aerie copies them into an open library you control.")))
                 .child(
                     Button::new("empty-import")
@@ -1939,18 +2397,24 @@ impl Aerie {
                 .into_any_element();
         }
 
-        let compact_chrome = window.viewport_size().width.as_f32() < 1360.0;
-        let panel_width = 42.0
-            + if self.show_sidebar { 252.0 } else { 0.0 }
-            + if self.show_inspector {
-                if compact_chrome { 280.0 } else { 322.0 }
+        let viewport_width = window.viewport_size().width.as_f32();
+        let compact_chrome = viewport_width < 1360.0;
+        let sidebar_width = if self.show_sidebar {
+            if viewport_width < 1100.0 { 54.0 } else { 240.0 }
+        } else {
+            0.0
+        };
+        let inline_inspector_width =
+            if self.show_inspector && self.selected().is_some() && viewport_width >= 1100.0 {
+                if compact_chrome { 272.0 } else { 288.0 }
             } else {
                 0.0
             };
-        let available_width = (window.viewport_size().width.as_f32() - panel_width).max(220.0);
+        let panel_width = sidebar_width + inline_inspector_width;
+        let available_width = (viewport_width - panel_width).max(220.0);
         match self.layout_mode {
             LayoutMode::Grid => {
-                let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
+                let column_count = ((available_width - 32.0) / (self.card_width + 12.0))
                     .floor()
                     .max(1.0) as usize;
                 let row_height = self.card_width * 0.727 + self.card_details_height();
@@ -1958,7 +2422,7 @@ impl Aerie {
                 let row_count = grid_assets.len().div_ceil(column_count);
                 div()
                     .size_full()
-                    .p_5()
+                    .p_4()
                     .child(
                         uniform_list(
                             "asset-grid-rows",
@@ -1972,7 +2436,7 @@ impl Aerie {
                                         h_flex()
                                             .id(("asset-grid-row", row_index))
                                             .h(px(row_height))
-                                            .gap_4()
+                                            .gap_3()
                                             .children((start..end).filter_map(|index| {
                                                 grid_assets
                                                     .get(index)
@@ -1990,9 +2454,9 @@ impl Aerie {
             }
             LayoutMode::Waterfall => {
                 let column_count =
-                    (((available_width - 40.0) / (self.card_width + 16.0)).floor() as usize).max(2);
+                    (((available_width - 32.0) / (self.card_width + 12.0)).floor() as usize).max(2);
                 let band_height = 720.0_f32;
-                let gap = 16.0_f32;
+                let gap = 12.0_f32;
                 let mut column_heights = vec![0.0_f32; column_count];
                 let mut positioned = Vec::with_capacity(assets.len());
                 for (index, asset) in assets.iter().cloned().enumerate() {
@@ -2037,7 +2501,7 @@ impl Aerie {
                 let state = self.waterfall_list_state.clone();
                 div()
                     .size_full()
-                    .p_5()
+                    .p_4()
                     .child(
                         gpui::list(
                             state,
@@ -2082,7 +2546,7 @@ impl Aerie {
                         }
                         _ => 1.375,
                     };
-                    if row_ratio * target_art_height > available_width - 60.0
+                    if row_ratio * target_art_height > available_width - 52.0
                         && !rows.last().is_none_or(|row| row.is_empty())
                     {
                         rows.push(Vec::new());
@@ -2107,14 +2571,14 @@ impl Aerie {
                                         rows.get(row_index).map(|row| {
                                             let total_ratio: f32 =
                                                 row.iter().map(|(_, _, ratio)| ratio).sum();
-                                            let row_width = (available_width - 40.0).max(240.0);
+                                            let row_width = (available_width - 32.0).max(240.0);
                                             let gap_width =
                                                 16.0 * row.len().saturating_sub(1) as f32;
                                             h_flex()
                                                 .id(("asset-justified-row", row_index))
                                                 .h(px(row_height))
                                                 .w_full()
-                                                .gap_4()
+                                                .gap_3()
                                                 .children(row.iter().cloned().map(
                                                     |(index, asset, ratio)| {
                                                         this.asset_card_layout(
@@ -2190,7 +2654,7 @@ impl Aerie {
             .bg(rgb(th(0xffffff, 0x24262d)))
             .border_1()
             .border_color(if selected {
-                rgb(0x3975f5)
+                rgb(0x2f68dd)
             } else {
                 rgb(th(0xe5e6eb, 0x343842))
             })
@@ -2231,8 +2695,8 @@ impl Aerie {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
-                            .child(format!("{} · {}", asset.kind(), dimensions)),
+                            .text_color(rgb(th(0x626873, 0xa3a9b4)))
+                            .child(format!("{} · {}", tr(asset.kind()), dimensions)),
                     ),
             )
             .child(
@@ -2251,21 +2715,21 @@ impl Aerie {
                 div()
                     .w(px(74.0))
                     .text_xs()
-                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                    .text_color(rgb(th(0x626873, 0xa3a9b4)))
                     .child(format_size(asset.size_bytes)),
             )
             .child(
                 div()
                     .w(px(44.0))
                     .text_xs()
-                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                    .text_color(rgb(th(0x626873, 0xa3a9b4)))
                     .child(format!("{}★", asset.rating)),
             )
             .into_any_element()
     }
 
     pub(crate) fn inspector(&self, compact_chrome: bool, cx: &mut Context<Self>) -> AnyElement {
-        let panel_width = if compact_chrome { 280.0 } else { 322.0 };
+        let panel_width = if compact_chrome { 272.0 } else { 288.0 };
         let content_width = panel_width - 34.0;
         let panel = v_flex()
             .id("inspector-panel")
@@ -2277,7 +2741,35 @@ impl Aerie {
             .border_color(rgb(th(0xe2e3e8, 0x3a3e47)))
             .p_4()
             .gap_4()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .children(if compact_chrome {
+                vec![
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Inspector")),
+                        )
+                        .child(
+                            Button::new("close-inspector-drawer")
+                                .ghost()
+                                .xsmall()
+                                .label(tr("Close"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_inspector = false;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                ]
+            } else {
+                Vec::new()
+            });
 
         let Some(asset) = self.selected().cloned() else {
             return panel
@@ -2286,7 +2778,7 @@ impl Aerie {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(th(0x878c96, 0xa3a9b4)))
+                        .text_color(rgb(th(0x626873, 0xa3a9b4)))
                         .text_center()
                         .child(tr(
                             "Select an asset to inspect metadata, tags, folders, notes and rating.",
@@ -2299,7 +2791,7 @@ impl Aerie {
             &asset,
             px(content_width),
             px(190.0),
-            true,
+            false,
             self.thumbnail_background,
         );
         let dimensions = match (asset.width, asset.height) {
@@ -2379,7 +2871,16 @@ impl Aerie {
         let can_redo_edit = asset_can_redo_edit || !self.operation_redo.is_empty();
 
         panel
-            .child(preview)
+            .child(
+                div()
+                    .w(px(content_width))
+                    .h(px(190.0))
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .overflow_hidden()
+                    .bg(rgb(th(0xe8e9ed, 0x33363e)))
+                    .child(preview),
+            )
             .child(
                 v_flex()
                     .gap(px(3.0))
@@ -2394,24 +2895,41 @@ impl Aerie {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(th(0x828792, 0x9aa1ad)))
+                            .text_color(rgb(th(0x626873, 0x9aa1ad)))
                             .child(format!(
                                 "{} · {} · {}{}",
-                                asset.kind(),
+                                tr(asset.kind()),
                                 asset.extension.to_uppercase(),
                                 format_size(asset.size_bytes),
                                 if selection_count > 1 {
-                                    format!(" · {selection_count} selected")
+                                    if interface_language().name() == "RU" {
+                                        format!(" · выбрано: {selection_count}")
+                                    } else {
+                                        format!(" · {selection_count} selected")
+                                    }
                                 } else {
                                     String::new()
                                 }
                             )),
                     ),
             )
+            .child(h_flex().h(px(18.0)).items_center().gap_2().children(
+                asset.palette.iter().take(6).filter_map(|color| {
+                    parse_hex(color).map(|parsed| {
+                        div()
+                            .size(px(16.0))
+                            .rounded_full()
+                            .bg(rgb(parsed))
+                            .border_1()
+                            .border_color(rgb(th(0xd8dbe1, 0x4a505a)))
+                            .into_any_element()
+                    })
+                }),
+            ))
             .child(
                 v_flex()
                     .gap_2()
-                    .child(section_label("Rename"))
+                    .child(section_label(tr("Rename")))
                     .child(Input::new(&self.rename_input).small())
                     .child(
                         Button::new("rename-assets")
@@ -2421,7 +2939,7 @@ impl Aerie {
                             .on_click(cx.listener(|this, _, _, cx| this.rename_selected(cx))),
                     ),
             )
-            .child(v_flex().gap_2().child(section_label("Rating")).child(
+            .child(v_flex().gap_2().child(section_label(tr("Rating"))).child(
                 h_flex().gap_1().children((1..=5).map(|rating| {
                     let active = asset.rating >= rating;
                     div()
@@ -2534,9 +3052,9 @@ impl Aerie {
                                 .rounded_full()
                                 .flex()
                                 .items_center()
-                                .bg(rgb(0xecf6ef))
+                                .bg(rgb(th(0xecf6ef, 0x1d3a2b)))
                                 .text_xs()
-                                .text_color(rgb(0x317346))
+                                .text_color(rgb(th(0x317346, 0x9fdfba)))
                                 .cursor_pointer()
                                 .hover(|row| row.bg(rgb(th(0xdff0e5, 0x214733))))
                                 .child(folder)
@@ -2616,7 +3134,7 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(section_label("Annotation"))
+                    .child(section_label(tr("Annotation")))
                     .child(Input::new(&self.notes_input).small())
                     .child(
                         Button::new("save-note")
@@ -2629,12 +3147,12 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(section_label("Comments"))
+                    .child(section_label(tr("Comments")))
                     .children(if comments.is_empty() {
                         vec![
                             div()
                                 .text_xs()
-                                .text_color(rgb(th(0x9297a1, 0xa6adb8)))
+                                .text_color(rgb(th(0x626873, 0xa6adb8)))
                                 .child(tr("No comments yet"))
                                 .into_any_element(),
                         ]
@@ -2738,9 +3256,9 @@ impl Aerie {
                             .secondary()
                             .xsmall()
                             .label(if self.editing_comment.is_some() {
-                                "Update comment"
+                                tr("Update comment")
                             } else {
-                                "Add comment"
+                                tr("Add comment")
                             })
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_comment(window, cx)),
@@ -2750,11 +3268,11 @@ impl Aerie {
             .child(
                 v_flex()
                     .gap(px(5.0))
-                    .child(section_label("Metadata"))
-                    .child(meta_row("Dimensions", dimensions))
+                    .child(section_label(tr("Metadata")))
+                    .child(meta_row(tr("Dimensions"), dimensions))
                     .child(meta_row("Size", format_size(asset.size_bytes)))
                     .children(asset.duration_seconds.map(|duration| {
-                        meta_row("Duration", format_duration(duration)).into_any_element()
+                        meta_row(tr("Duration"), format_duration(duration)).into_any_element()
                     }))
                     .children(
                         asset
@@ -2765,7 +3283,7 @@ impl Aerie {
                         asset
                             .camera
                             .clone()
-                            .map(|camera| meta_row("Camera", camera).into_any_element()),
+                            .map(|camera| meta_row(tr("Camera"), camera).into_any_element()),
                     )
                     .children(
                         asset
@@ -2773,38 +3291,40 @@ impl Aerie {
                             .map(|iso| meta_row("ISO", format!("{iso:.0}")).into_any_element()),
                     )
                     .children(asset.aperture.map(|aperture| {
-                        meta_row("Aperture", format!("f/{aperture:.1}")).into_any_element()
+                        meta_row(tr("Aperture"), format!("f/{aperture:.1}")).into_any_element()
                     }))
                     .children(asset.focal_length.map(|focal| {
-                        meta_row("Focal length", format!("{focal:.1} mm")).into_any_element()
+                        meta_row(tr("Focal length"), format!("{focal:.1} mm")).into_any_element()
                     }))
                     .children(asset.shutter_speed.map(|shutter| {
-                        meta_row("Shutter", format!("1/{shutter:.0} s")).into_any_element()
+                        meta_row(tr("Shutter"), format!("1/{shutter:.0} s")).into_any_element()
                     }))
                     .children(asset.captured_at.map(|captured| {
-                        meta_row("Captured", captured.format("%Y/%m/%d %H:%M").to_string())
-                            .into_any_element()
+                        meta_row(
+                            tr("Captured"),
+                            captured.format("%Y/%m/%d %H:%M").to_string(),
+                        )
+                        .into_any_element()
                     }))
-                    .child(meta_row("Format", asset.extension.to_uppercase()))
+                    .child(meta_row(tr("Format"), asset.extension.to_uppercase()))
                     .children(if asset.url.is_empty() {
                         Vec::new()
                     } else {
                         vec![meta_row("URL", asset.url.clone()).into_any_element()]
                     })
                     .children(
-                        asset
-                            .attribution
-                            .as_ref()
-                            .map(|value| meta_row("Attribution", value.clone()).into_any_element()),
+                        asset.attribution.as_ref().map(|value| {
+                            meta_row(tr("Attribution"), value.clone()).into_any_element()
+                        }),
                     )
                     .children(
                         asset
                             .license
                             .as_ref()
-                            .map(|value| meta_row("License", value.clone()).into_any_element()),
+                            .map(|value| meta_row(tr("License"), value.clone()).into_any_element()),
                     )
                     .child(meta_row(
-                        "Imported",
+                        tr("Imported"),
                         asset.imported_at.format("%Y/%m/%d %H:%M").to_string(),
                     ))
                     .child(meta_row(
@@ -2941,7 +3461,7 @@ impl Aerie {
                                                 .w(px((140.0 * progress as f32).max(2.0)))
                                                 .h_full()
                                                 .rounded_full()
-                                                .bg(rgb(0x3975f5)),
+                                                .bg(rgb(0x2f68dd)),
                                         )
                                         .child(
                                             canvas(
@@ -2989,7 +3509,7 @@ impl Aerie {
                                     .into_any_element(),
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                                    .text_color(rgb(th(0x626873, 0x9aa1ad)))
                                     .child(format!(
                                         "{} / {} · vol {:.0}%",
                                         format_duration(position),
@@ -3054,7 +3574,7 @@ impl Aerie {
                                                 .w(px((140.0 * progress).max(2.0)))
                                                 .h_full()
                                                 .rounded_full()
-                                                .bg(rgb(0x3975f5)),
+                                                .bg(rgb(0x2f68dd)),
                                         )
                                         .child(
                                             canvas(
@@ -3086,7 +3606,7 @@ impl Aerie {
                                     .into_any_element(),
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                                    .text_color(rgb(th(0x626873, 0x9aa1ad)))
                                     .child(format!(
                                         "{} / {} · frame {}/{}",
                                         format_duration(position),
@@ -3290,9 +3810,40 @@ impl Aerie {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(th(0x9297a1, 0xa6adb8)))
+                    .text_color(rgb(th(0x626873, 0xa6adb8)))
                     .child(format!("id {id}")),
             )
             .into_any_element()
+    }
+    pub(crate) fn inspector_drawer_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.show_inspector || self.selected().is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .id("inspector-drawer-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_end()
+                .bg(rgb(0x000000).opacity(0.24))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_inspector = false;
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("inspector-drawer-panel")
+                        .w(px(300.0))
+                        .h_full()
+                        .flex()
+                        .justify_end()
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(self.inspector(true, cx)),
+                )
+                .into_any_element(),
+        )
     }
 }

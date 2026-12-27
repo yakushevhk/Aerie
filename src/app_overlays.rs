@@ -1,6 +1,114 @@
 use crate::*;
 
 impl Aerie {
+    pub(crate) fn advanced_filters_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if !self.filter_panel_open {
+            return None;
+        }
+        Some(
+            div()
+                .id("advanced-filters-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.34))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.filter_panel_open = false;
+                    this.save_preferences();
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("advanced-filters-dialog")
+                        .w(px(720.0))
+                        .h(px(520.0))
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .border_1()
+                        .border_color(rgb(th(0xd9dce3, 0x3d424c)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .border_b_1()
+                                .border_color(rgb(th(0xe1e3e8, 0x383d46)))
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(tr("Advanced filters")),
+                                )
+                                .child(
+                                    Button::new("close-advanced-filters")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Close"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.filter_panel_open = false;
+                                            this.save_preferences();
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .id("advanced-filters-scroll")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .overflow_y_scroll()
+                                .px_4()
+                                .py_3()
+                                .child(
+                                    v_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .children(self.advanced_filter_controls(cx)),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_2()
+                                .border_t_1()
+                                .border_color(rgb(th(0xe1e3e8, 0x383d46)))
+                                .justify_end()
+                                .child(
+                                    Button::new("reset-advanced-filters")
+                                        .outline()
+                                        .small()
+                                        .label(tr("Reset"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clear_advanced_filters(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("apply-advanced-filters")
+                                        .primary()
+                                        .small()
+                                        .label(tr("Apply"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.filter_panel_open = false;
+                                            this.save_preferences();
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+    }
+
     pub(crate) fn quick_search_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.quick_search_open {
             return None;
@@ -13,7 +121,7 @@ impl Aerie {
                     .pt_2()
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(th(0x858b96, 0xa3a9b4)))
+                    .text_color(rgb(th(0x626873, 0xa3a9b4)))
                     .child(tr("RECENT SEARCHES"))
                     .into_any_element(),
             ];
@@ -64,7 +172,7 @@ impl Aerie {
                     .px_2()
                     .py_4()
                     .text_sm()
-                    .text_color(rgb(th(0x858b96, 0xa3a9b4)))
+                    .text_color(rgb(th(0x626873, 0xa3a9b4)))
                     .child(if self.quick_query.is_empty() {
                         "Type to search across names, tags, folders, notes and formats"
                     } else {
@@ -144,7 +252,7 @@ impl Aerie {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(th(0x858b96, 0xa3a9b4)))
+                                                        .text_color(rgb(th(0x626873, 0xa3a9b4)))
                                                         .text_ellipsis()
                                                         .child(format!(
                                                             "{} · {}",
@@ -618,7 +726,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
+                                .text_color(rgb(th(0x626873, 0xa6adb8)))
                                 .child(if protected {
                                     if self.password_status.is_empty() {
                                         format!("Hint: {hint}")

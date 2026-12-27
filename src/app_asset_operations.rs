@@ -666,7 +666,7 @@ impl Aerie {
                     .cursor_pointer()
                     .hover(|this| {
                         this.bg(rgb(th(0xf4d8d8, 0x5b3030)))
-                            .text_color(rgb(0x9c2f2f))
+                            .text_color(rgb(th(0x9c2f2f, 0xf0aaaa)))
                     })
                     .child(format!("{item} ×"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1797,6 +1797,8 @@ impl Aerie {
                 .border_color(rgb(th(0xead28f, 0x6c5520)))
                 .items_center()
                 .justify_between()
+                .flex_wrap()
+                .gap_3()
                 .child(
                     v_flex()
                         .gap_1()
@@ -1806,9 +1808,13 @@ impl Aerie {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tr("Duplicate scan")),
                         )
-                        .child(div().text_xs().text_color(rgb(0x766238)).child(format!(
-                            "{groups} {scan_mode} duplicate groups · choose which copies to keep"
-                        ))),
+                        .child(div().text_xs().text_color(rgb(th(0x66521f, 0xf0d58a))).child(
+                            if interface_language().name() == "RU" {
+                                format!("{groups} групп дубликатов · выберите, какие копии оставить")
+                            } else {
+                                format!("{groups} {scan_mode} duplicate groups · choose which copies to keep")
+                            },
+                        )),
                 )
                 .child(
                     h_flex()
@@ -1818,9 +1824,9 @@ impl Aerie {
                                 .outline()
                                 .xsmall()
                                 .label(if self.duplicate_scan_similar {
-                                    "Similar scan"
+                                    tr("Similar scan")
                                 } else {
-                                    "Exact scan"
+                                    tr("Exact scan")
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.duplicate_scan_similar = !this.duplicate_scan_similar;

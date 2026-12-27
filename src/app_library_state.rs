@@ -1333,7 +1333,12 @@ impl Aerie {
                         self.selected_asset = None;
                     }
                     if count_changed {
-                        self.status = format!("Library updated · {} assets", self.assets.len());
+                        self.status = format!(
+                            "{} · {} {}",
+                            tr("Library updated"),
+                            self.assets.iter().filter(|asset| !asset.trashed).count(),
+                            tr("assets")
+                        );
                     }
                 }
                 Err(error) => self.status = format!("Could not reload library: {error:#}"),

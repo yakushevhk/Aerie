@@ -373,6 +373,7 @@ struct Aerie {
     selected_color: Option<String>,
     color_accuracy: f32,
     filter_panel_open: bool,
+    toolbar_overflow_open: bool,
     shape_filter: ShapeFilter,
     shape_filter_exclude: bool,
     annotation_filter: AnnotationFilter,
@@ -449,6 +450,8 @@ struct Aerie {
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
+    folder_creator_open: bool,
+    tag_creator_open: bool,
     smart_parent_index: usize,
     editing_smart_folder: Option<String>,
     url_import_open: bool,
@@ -697,20 +700,29 @@ fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         set_system_dark(window_dark(window.appearance()));
+        let startup_preferences = load_preferences(&Library::default_root());
+        set_interface_language(
+            startup_preferences
+                .language
+                .as_deref()
+                .and_then(language_from_name)
+                .unwrap_or_else(system_language),
+        );
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search references, tags, formats, ai:query…")
+            InputState::new(window, cx)
+                .placeholder(tr("Search references, tags, formats, ai:query…"))
         });
         let quick_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Quick search all assets…"));
         let color_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
-        let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
-        let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add folder"));
+        let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add tag")));
+        let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add folder")));
         let notes_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Annotation or note"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Annotation or note")));
         let smart_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Smart folder name"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Smart folder name")));
         let smart_conditions = vec![SmartConditionBuilder {
             rows: [0_usize, 3, 6]
                 .into_iter()
@@ -724,13 +736,15 @@ impl Aerie {
         let rename_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
         let new_folder_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Folder, old -> new, or folder :: auto-tags")
+            InputState::new(window, cx)
+                .placeholder(tr("Folder, old -> new, or folder :: auto-tags"))
         });
         let new_tag_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
-        let tag_group_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Group :: tag1, tag2 :: purple"));
-        let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Tag or old -> new")));
+        let tag_group_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr("Group :: tag1, tag2 :: purple")));
+        let comment_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add a comment")));
         let password_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Current folder password"));
         let new_password_input = cx.new(|cx| {
@@ -741,29 +755,31 @@ impl Aerie {
         let specified_export_size_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Dimensions · empty, 1920 or 1920x1080")
         });
-        let duration_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
+        let duration_filter_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr("Duration sec · >10 or 10-120")));
         let size_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("File size · >10MB or 1-50MB"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("File size · >10MB or 1-50MB")));
         let bpm_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("BPM · exact, >120 or 90-140"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("BPM · exact, >120 or 90-140")));
         let camera_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Camera make or model"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Camera make or model")));
         let note_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Notes/comments contain · ! excludes")
+            InputState::new(window, cx).placeholder(tr("Notes/comments contain · ! excludes"))
         });
-        let url_filter_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Source URL contains · ! excludes"));
+        let url_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("Source URL contains · ! excludes"))
+        });
         let width_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Width px · >=1920, 800-2000 or !>=1920")
+            InputState::new(window, cx).placeholder(tr("Width px · >=1920, 800-2000 or !>=1920"))
         });
         let height_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Height px · >=1080, 600-2000 or !>=1080")
+            InputState::new(window, cx).placeholder(tr("Height px · >=1080, 600-2000 or !>=1080"))
         });
-        let imported_date_filter_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Imported · 7d or after:2024-01-01"));
+        let imported_date_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("Imported · 7d or after:2024-01-01"))
+        });
         let modified_date_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Modified · 7d or 2024-01-01..2024-12-31")
+            InputState::new(window, cx).placeholder(tr("Modified · 7d or 2024-01-01..2024-12-31"))
         });
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
@@ -910,13 +926,12 @@ impl Aerie {
                 let assets = library.assets().unwrap_or_default();
                 let api_port = api::start(library_root.clone());
                 let api_status = api_port
-                    .map(|port| format!(" · API :{port}"))
+                    .map(|_| String::new())
                     .unwrap_or_else(|| " · API unavailable".to_string());
-                let root = library.root.display().to_string();
                 (
                     Some(library),
                     assets,
-                    format!("Library ready · {root}{api_status}"),
+                    format!("{}{api_status}", tr("Library ready")),
                     api_port,
                 )
             }
@@ -1166,7 +1181,7 @@ impl Aerie {
             kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
             minimum_rating: preferences.minimum_rating.unwrap_or(0),
             exact_rating: preferences.exact_rating,
-            card_width: preferences.card_width.unwrap_or(176.0),
+            card_width: preferences.card_width.unwrap_or(192.0),
             waterfall_list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(560.0)),
             waterfall_layout_signature: Cell::new(0),
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
@@ -1182,6 +1197,7 @@ impl Aerie {
             selected_color: preferences.selected_color.clone(),
             color_accuracy: preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0),
             filter_panel_open: preferences.filter_panel_open.unwrap_or(false),
+            toolbar_overflow_open: false,
             shape_filter: preferences.shape_filter.unwrap_or(ShapeFilter::Any),
             shape_filter_exclude: preferences.shape_filter_exclude.unwrap_or(false),
             annotation_filter: preferences
@@ -1262,6 +1278,8 @@ impl Aerie {
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
+            folder_creator_open: false,
+            tag_creator_open: false,
             smart_parent_index: 0,
             editing_smart_folder: None,
             url_import_open: false,
@@ -1434,9 +1452,15 @@ impl Render for Aerie {
         }
         let assets = self.active_assets();
         let count = assets.len();
-        let sidebar = self.sidebar(cx);
         let viewport_width = f32::from(window.viewport_size().width);
         let compact_chrome = viewport_width < 1360.0;
+        let narrow_sidebar = viewport_width < 1100.0;
+        let inspector_drawer = viewport_width < 1100.0;
+        let sidebar = if narrow_sidebar {
+            self.compact_sidebar(cx)
+        } else {
+            self.sidebar(cx)
+        };
         let toolbar = self.toolbar(compact_chrome, cx);
         let grid = self.grid(&assets, window, cx);
         let duplicate_bar = self.duplicate_resolution_bar(cx);
@@ -1556,37 +1580,55 @@ impl Render for Aerie {
                                         .flex_1()
                                         .min_w_0()
                                         .h_full()
+                                        .children(duplicate_bar)
+                                        .children(import_error_bar)
+                                        .child(div().flex_1().min_h(px(0.0)).child(grid))
                                         .child(
                                             h_flex()
-                                                .h(px(34.0))
-                                                .px_5()
+                                                .h(px(24.0))
+                                                .px_4()
                                                 .items_center()
                                                 .justify_between()
+                                                .gap_3()
+                                                .border_t_1()
+                                                .border_color(rgb(th(0xe7e8eb, 0x343842)))
                                                 .child(
                                                     div()
+                                                        .flex_shrink_0()
                                                         .text_xs()
-                                                        .text_color(rgb(th(0x777d89, 0x9aa1ad)))
-                                                        .child(format!("{count} assets")),
+                                                        .text_color(rgb(th(0x666d79, 0xb0b7c3)))
+                                                        .child(format!("{count} {}", tr("assets"))),
                                                 )
                                                 .child(
                                                     div()
+                                                        .flex_1()
+                                                        .min_w_0()
                                                         .text_xs()
-                                                        .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                                                        .text_ellipsis()
+                                                        .text_color(rgb(th(0x666d79, 0xb0b7c3)))
                                                         .child(self.status.clone()),
                                                 ),
-                                        )
-                                        .children(duplicate_bar)
-                                        .children(import_error_bar)
-                                        .child(div().flex_1().min_h(px(0.0)).child(grid)),
+                                        ),
                                 )
-                                .children(if self.show_inspector {
-                                    vec![inspector]
-                                } else {
-                                    Vec::new()
-                                }),
+                                .children(
+                                    if self.show_inspector
+                                        && self.selected().is_some()
+                                        && !inspector_drawer
+                                    {
+                                        vec![inspector]
+                                    } else {
+                                        Vec::new()
+                                    },
+                                ),
                         ),
                     ),
             )
+            .children(self.advanced_filters_overlay(cx))
+            .children(if inspector_drawer {
+                self.inspector_drawer_overlay(cx)
+            } else {
+                None
+            })
             .children(self.catalog_context_menu_overlay(window, cx))
             .children(self.asset_context_menu_overlay(window, cx))
             .children(self.quick_search_overlay(cx))

@@ -1093,7 +1093,7 @@ mod tests {
             &destination,
             "xtest",
             "input.xtest",
-            5_000,
+            15_000,
         )
         .unwrap_err();
         assert!(

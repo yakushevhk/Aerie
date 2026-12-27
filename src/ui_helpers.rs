@@ -19,13 +19,13 @@ pub(crate) fn meta_row(label: &'static str, value: String) -> impl IntoElement {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(th(0x878c96, 0xa3a9b4)))
+                .text_color(rgb(th(0x626873, 0xa3a9b4)))
                 .child(label),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(0x343842))
+                .text_color(rgb(th(0x343842, 0xd8dde5)))
                 .text_ellipsis()
                 .child(value),
         )
@@ -63,6 +63,8 @@ pub(crate) fn artwork(
         return div()
             .w(width)
             .h(height)
+            .rounded_md()
+            .overflow_hidden()
             .bg(background)
             .child(img(path).object_fit(ObjectFit::Contain).size_full())
             .into_any_element();
@@ -76,6 +78,8 @@ pub(crate) fn artwork(
     v_flex()
         .w(width)
         .h(height)
+        .rounded_md()
+        .overflow_hidden()
         .bg(rgb(th(0xecedf1, 0x30343c)))
         .items_center()
         .justify_center()
@@ -95,7 +99,7 @@ pub(crate) fn artwork(
             div()
                 .text_xs()
                 .text_color(rgb(th(0x777d88, 0x9aa1ad)))
-                .child(asset.kind()),
+                .child(crate::tr(asset.kind())),
         )
         .into_any_element()
 }

@@ -239,6 +239,7 @@ impl Aerie {
             self.selected_asset = Some(id);
         }
         self.preview_open = false;
+        self.show_inspector = true;
         self.sync_inspector_inputs(window, cx);
         cx.notify();
     }

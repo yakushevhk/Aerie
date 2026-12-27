@@ -733,12 +733,16 @@ impl Aerie {
     pub(crate) fn on_close_preview(
         &mut self,
         _: &ClosePreview,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let narrow_inspector = f32::from(window.viewport_size().width) < 1100.0;
         if self.preview_open {
             self.preview_open = false;
             self.slideshow_active = false;
+        } else if narrow_inspector && self.show_inspector && self.selected().is_some() {
+            self.show_inspector = false;
+            self.save_preferences();
         } else {
             self.selected_assets.clear();
             self.selected_asset = None;
