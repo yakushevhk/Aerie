@@ -153,7 +153,7 @@ fn handle(
                 }))
             })
         }
-        (Method::Get, "/api/library/icon") => {
+        (Method::Get, "/api/v2/library/icon") | (Method::Get, "/api/library/icon") => {
             let library_path = string_arg(&query, &body_json, "libraryPath");
             let path = if library_path.is_empty() {
                 root.join("icon.png")
