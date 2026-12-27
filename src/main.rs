@@ -191,6 +191,8 @@ actions!(
         ToggleSidebarPanel,
         ToggleInspectorPanel,
         ToggleAllPanels,
+        ToggleCardNames,
+        ToggleCardMetadata,
         UndoImageEdit,
         RedoImageEdit
     ]
@@ -734,6 +736,16 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-3",
     },
     ShortcutSpec {
+        action: "ToggleCardNames",
+        label: "Toggle asset names",
+        default: "ctrl-alt-4",
+    },
+    ShortcutSpec {
+        action: "ToggleCardMetadata",
+        label: "Toggle asset metadata",
+        default: "ctrl-alt-5",
+    },
+    ShortcutSpec {
         action: "UndoImageEdit",
         label: "Undo operation",
         default: "ctrl-z",
@@ -755,6 +767,8 @@ struct Preferences {
     layout_mode: Option<LayoutMode>,
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
+    show_card_names: Option<bool>,
+    show_card_metadata: Option<bool>,
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
@@ -1243,6 +1257,8 @@ struct Aerie {
     random_seed: u64,
     show_sidebar: bool,
     show_inspector: bool,
+    show_card_names: bool,
+    show_card_metadata: bool,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -2037,6 +2053,8 @@ impl Aerie {
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
             show_inspector: preferences.show_inspector.unwrap_or(true),
+            show_card_names: preferences.show_card_names.unwrap_or(true),
+            show_card_metadata: preferences.show_card_metadata.unwrap_or(true),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -3525,6 +3543,8 @@ impl Aerie {
                         self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
                         self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                         self.show_inspector = preferences.show_inspector.unwrap_or(true);
+                        self.show_card_names = preferences.show_card_names.unwrap_or(true);
+                        self.show_card_metadata = preferences.show_card_metadata.unwrap_or(true);
                         self.selected_color = preferences.selected_color.clone();
                         self.color_accuracy =
                             preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -3747,6 +3767,8 @@ impl Aerie {
                 layout_mode: Some(self.layout_mode),
                 show_sidebar: Some(self.show_sidebar),
                 show_inspector: Some(self.show_inspector),
+                show_card_names: Some(self.show_card_names),
+                show_card_metadata: Some(self.show_card_metadata),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
@@ -4379,6 +4401,28 @@ impl Aerie {
         let show = !(self.show_sidebar || self.show_inspector);
         self.show_sidebar = show;
         self.show_inspector = show;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_toggle_card_names(
+        &mut self,
+        _: &ToggleCardNames,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_card_names = !self.show_card_names;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_toggle_card_metadata(
+        &mut self,
+        _: &ToggleCardMetadata,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_card_metadata = !self.show_card_metadata;
         self.save_preferences();
         cx.notify();
     }
@@ -5915,6 +5959,10 @@ impl Aerie {
                                         preferences.layout_mode.unwrap_or(LayoutMode::Grid);
                                     app.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                                     app.show_inspector = preferences.show_inspector.unwrap_or(true);
+                                    app.show_card_names =
+                                        preferences.show_card_names.unwrap_or(true);
+                                    app.show_card_metadata =
+                                        preferences.show_card_metadata.unwrap_or(true);
                                     app.selected_color = preferences.selected_color.clone();
                                     app.color_accuracy =
                                         preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -9584,6 +9632,14 @@ impl Aerie {
             .into_any_element()
     }
 
+    fn card_details_height(&self) -> f32 {
+        match (self.show_card_names, self.show_card_metadata) {
+            (true, true) => 108.0,
+            (true, false) | (false, true) => 76.0,
+            (false, false) => 42.0,
+        }
+    }
+
     fn asset_card(&self, asset: Asset, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let art_height = if self.layout_mode == LayoutMode::Waterfall {
             let ratio = match (asset.width, asset.height) {
@@ -9677,15 +9733,6 @@ impl Aerie {
                     }
                 }),
             )
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                cx.listener({
-                    let id = id.clone();
-                    move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        this.open_asset_context_menu(id.clone(), event.position, window, cx);
-                    }
-                }),
-            )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();
                 this.select_asset(
@@ -9705,21 +9752,23 @@ impl Aerie {
                 v_flex()
                     .gap(px(4.0))
                     .p_3()
-                    .child(
+                    .children(self.show_card_names.then(|| {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0x252830))
+                            .text_color(rgb(th(0x252830, 0xe8ebef)))
                             .text_ellipsis()
-                            .child(title),
-                    )
-                    .child(
+                            .child(title)
+                            .into_any_element()
+                    }))
+                    .children(self.show_card_metadata.then(|| {
                         div()
                             .text_xs()
                             .text_color(rgb(th(0x858a95, 0xa3a9b4)))
-                            .child(meta),
-                    )
-                    .child(
+                            .child(meta)
+                            .into_any_element()
+                    }))
+                    .children(self.show_card_metadata.then(|| {
                         h_flex()
                             .gap_1()
                             .children(asset.palette.iter().take(4).filter_map(|color| {
@@ -9730,8 +9779,9 @@ impl Aerie {
                                         .bg(rgb(parsed))
                                         .into_any_element()
                                 })
-                            })),
-                    ),
+                            }))
+                            .into_any_element()
+                    })),
             );
         let card = if let Some(ratio) = flex_ratio {
             card.flex_grow(ratio).flex_basis(card_width)
@@ -9768,7 +9818,7 @@ impl Aerie {
                 let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
                     .floor()
                     .max(1.0) as usize;
-                let row_height = self.card_width * 0.727 + 108.0;
+                let row_height = self.card_width * 0.727 + self.card_details_height();
                 let grid_assets = assets.to_vec();
                 let row_count = grid_assets.len().div_ceil(column_count);
                 div()
@@ -9816,7 +9866,7 @@ impl Aerie {
                         _ => 0.727,
                     };
                     let art_height = (self.card_width * ratio).clamp(104.0, 320.0);
-                    let estimated = art_height + 108.0;
+                    let estimated = art_height + self.card_details_height();
                     let column = column_heights
                         .iter()
                         .enumerate()
@@ -9907,7 +9957,7 @@ impl Aerie {
                     rows.last_mut().unwrap().push((index, asset, ratio));
                 }
                 rows.retain(|row| !row.is_empty());
-                let row_height = target_art_height + 108.0;
+                let row_height = target_art_height + self.card_details_height();
                 let row_count = rows.len();
                 div()
                     .size_full()
@@ -13808,6 +13858,8 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
             .on_action(cx.listener(Self::on_toggle_all_panels))
+            .on_action(cx.listener(Self::on_toggle_card_names))
+            .on_action(cx.listener(Self::on_toggle_card_metadata))
             .on_action(cx.listener(Self::on_undo_image_edit))
             .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -14256,6 +14308,20 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ToggleAllPanels",
                 "ctrl-alt-3",
                 ToggleAllPanels,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardNames",
+                "ctrl-alt-4",
+                ToggleCardNames,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "ToggleCardMetadata",
+                "ctrl-alt-5",
+                ToggleCardMetadata,
             ),
             binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
             binding(
