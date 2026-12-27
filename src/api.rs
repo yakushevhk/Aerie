@@ -628,6 +628,8 @@ fn handle(
                         tags: Vec::new(),
                         password: None,
                         password_tips: None,
+                        cover_id: None,
+                        order_by: None,
                     });
                 entry.tags = tags
                     .iter()
@@ -636,7 +638,11 @@ fn handle(
                     .collect();
                 library.save_folder_entry(&entry)?;
             }
-            if body_json.get("password").is_some() || body_json.get("passwordTips").is_some() {
+            if body_json.get("password").is_some()
+                || body_json.get("passwordTips").is_some()
+                || body_json.get("coverId").is_some()
+                || body_json.get("orderBy").is_some()
+            {
                 let folder_name = if new_name.is_empty() {
                     old_name.clone()
                 } else {
@@ -653,6 +659,8 @@ fn handle(
                         tags: Vec::new(),
                         password: None,
                         password_tips: None,
+                        cover_id: None,
+                        order_by: None,
                     });
                 if let Some(password) = body_json.get("password") {
                     entry.password = password
@@ -664,6 +672,18 @@ fn handle(
                     entry.password_tips = tips
                         .as_str()
                         .filter(|tips| !tips.is_empty())
+                        .map(str::to_string);
+                }
+                if let Some(cover) = body_json.get("coverId") {
+                    entry.cover_id = cover
+                        .as_str()
+                        .filter(|cover| !cover.is_empty())
+                        .map(str::to_string);
+                }
+                if let Some(order) = body_json.get("orderBy") {
+                    entry.order_by = order
+                        .as_str()
+                        .filter(|order| !order.is_empty())
                         .map(str::to_string);
                 }
                 library.save_folder_entry(&entry)?;
@@ -1589,6 +1609,8 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "tags": entry.tags,
                 "password": entry.password,
                 "passwordTips": entry.password_tips,
+                "coverId": entry.cover_id,
+                "orderBy": entry.order_by,
                 "isLocked": entry.password.is_some(),
                 "count": count,
             })

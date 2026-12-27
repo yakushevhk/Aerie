@@ -249,6 +249,10 @@ pub struct FolderEntry {
     pub password: Option<String>,
     #[serde(default)]
     pub password_tips: Option<String>,
+    #[serde(default)]
+    pub cover_id: Option<String>,
+    #[serde(default)]
+    pub order_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

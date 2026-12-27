@@ -21,7 +21,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Advanced quick filters | Partial | Visual shape/duration/size/BPM/camera filters plus structured tokens; annotation/date/resolution panels and exclude-mode selection remain partial |
 | Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size/rating/duration sorting, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Broad v2/legacy item, folder, tag, smart-folder, comments, thumbnail, library and AI-search surface on 41595 |
-| Import Eagle `.library` | Partial | Originals, core metadata, folder hierarchy, nested smart conditions, EXIF/audio metadata and trash state imported; original IDs and some application-specific ordering/state are not preserved exactly |
+| Import Eagle `.library` | Partial | Originals, original item IDs/thumbnails, core metadata, folder hierarchy/password/cover/order metadata, nested smart conditions, EXIF/audio metadata and trash state imported; manual item ordering and some application-specific state are not preserved exactly |
 | Smart folders | Implemented | Visual nested-condition editor with TRUE/FALSE groups, parent selection/editing, Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
 | List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and virtualized list layouts implemented |
 | Keyboard shortcuts | Partial | Eagle-inspired navigation, layout, panel, filter, zoom, random/view and organization shortcuts; customizable shortcut editor remains missing; Ctrl+J quick-search palette with keyboard/click result selection is implemented |
@@ -33,7 +33,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
 | Image conversion | Implemented | Raster assets can be converted in place to WebP/PNG/JPEG through UI and API |
-| Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip |
+| Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip preserving item IDs, comments, folder IDs, covers, ordering metadata and folder locks |
 | Plugin API/MCP | Partial | Streamable-HTTP MCP endpoint exposes library search/import/update/info tools; browser/plugin manifest hooks remain missing |
 | AI semantic search | Partial | Compact local vector embeddings with synonym/color-aware text ranking and visual embeddings; no neural CLIP-class model yet |
 | Cloud sync/sharing | Not planned as a backend | Open file format is intended to be sync-tool friendly |

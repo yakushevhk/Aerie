@@ -2824,6 +2824,8 @@ impl Aerie {
                         tags: Vec::new(),
                         password: None,
                         password_tips: None,
+                        cover_id: None,
+                        order_by: None,
                     });
                 entry.tags = tag_text
                     .split(',')

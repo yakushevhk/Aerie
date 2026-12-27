@@ -110,7 +110,9 @@ impl Library {
                 parent TEXT,
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 password TEXT,
-                password_tips TEXT
+                password_tips TEXT,
+                cover_id TEXT,
+                order_by TEXT
             );
             CREATE TABLE IF NOT EXISTS tag_entries (
                 name TEXT PRIMARY KEY,
@@ -166,6 +168,14 @@ impl Library {
             if !column_exists(&conn, "comments", column)? {
                 conn.execute(
                     &format!("ALTER TABLE comments ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+            }
+        }
+        for column in ["cover_id", "order_by"] {
+            if !column_exists(&conn, "folder_entries", column)? {
+                conn.execute(
+                    &format!("ALTER TABLE folder_entries ADD COLUMN {column} TEXT"),
                     [],
                 )?;
             }
@@ -277,15 +287,20 @@ impl Library {
         let mut zip = zip::ZipWriter::new(output);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
+        let entries = self.folder_entries().unwrap_or_default();
         let mut folder_ids = std::collections::HashMap::<String, String>::new();
         for asset in assets {
             for folder in &asset.folders {
                 let parts = folder.split('/').collect::<Vec<_>>();
                 for index in 1..=parts.len() {
                     let path = parts[..index].join("/");
-                    folder_ids
-                        .entry(path.clone())
-                        .or_insert_with(|| stable_catalog_id("folder", &path));
+                    folder_ids.entry(path.clone()).or_insert_with(|| {
+                        entries
+                            .iter()
+                            .find(|entry| entry.name == path)
+                            .map(|entry| entry.id.clone())
+                            .unwrap_or_else(|| stable_catalog_id("folder", &path))
+                    });
                 }
             }
         }
@@ -379,7 +394,6 @@ impl Library {
                 }
             }
         }
-        let entries = self.folder_entries().unwrap_or_default();
         let folders = eagle_folder_tree(&folder_ids, &entries);
         let pack = json!({
             "images": images,
@@ -473,7 +487,8 @@ impl Library {
         if !original.is_file() {
             bail!("original file missing: {}", original.display());
         }
-        let mut asset = self.import_file(&original)?;
+        let requested_id = metadata.get("id").and_then(Value::as_str);
+        let mut asset = self.import_file_with_id(&original, requested_id)?;
         asset.name = original_name;
         asset.notes = metadata
             .get("annotation")
@@ -546,6 +561,18 @@ impl Library {
         }
         if let Some(modification_time) = metadata.get("modificationTime").and_then(Value::as_i64) {
             asset.modified_at = DateTime::from_timestamp_millis(modification_time);
+        }
+        let eagle_thumbnail = info_dir.join("_thumbnail.png");
+        if eagle_thumbnail.is_file() {
+            let thumbnail_path = self
+                .root
+                .join("thumbnails")
+                .join(format!("{}.png", asset.id));
+            fs::copy(&eagle_thumbnail, &thumbnail_path)?;
+            if let Ok(image) = image::open(&thumbnail_path) {
+                asset.palette = palette_from_image(&image);
+            }
+            asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
         if let Some(comments) = metadata.get("comments").and_then(Value::as_array) {
@@ -665,7 +692,7 @@ impl Library {
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,parent,tags_json,password,password_tips FROM folder_entries ORDER BY name")?;
+            .prepare("SELECT id,name,parent,tags_json,password,password_tips,cover_id,order_by FROM folder_entries ORDER BY name")?;
         let rows = stmt.query_map([], |row| {
             Ok(FolderEntry {
                 id: row.get(0)?,
@@ -674,6 +701,8 @@ impl Library {
                 tags: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
                 password: row.get(4)?,
                 password_tips: row.get(5)?,
+                cover_id: row.get(6)?,
+                order_by: row.get(7)?,
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -695,6 +724,8 @@ impl Library {
                 tags: Vec::new(),
                 password: None,
                 password_tips: None,
+                cover_id: None,
+                order_by: None,
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -703,8 +734,8 @@ impl Library {
 
     pub fn save_folder_entry(&mut self, entry: &FolderEntry) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips) VALUES (?1,?2,?3,?4,?5,?6)
-             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips",
+            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips,cover_id=excluded.cover_id,order_by=excluded.order_by",
             params![
                 entry.id,
                 entry.name,
@@ -712,6 +743,8 @@ impl Library {
                 serde_json::to_string(&entry.tags)?,
                 entry.password,
                 entry.password_tips,
+                entry.cover_id,
+                entry.order_by,
             ],
         )?;
         self.apply_folder_auto_tags(&entry.name)
@@ -777,6 +810,8 @@ impl Library {
             tags: Vec::new(),
             password: None,
             password_tips: None,
+            cover_id: None,
+            order_by: None,
         };
         self.conn.execute(
             "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
@@ -1641,12 +1676,35 @@ impl Library {
     }
 
     fn import_file(&mut self, source: &Path) -> Result<Asset> {
+        self.import_file_with_id(source, None)
+    }
+
+    fn import_file_with_id(&mut self, source: &Path, requested_id: Option<&str>) -> Result<Asset> {
         let bytes = fs::read(source).with_context(|| format!("read {}", source.display()))?;
         if bytes.is_empty() {
             bail!("empty files are not imported");
         }
         let sha256 = hex::encode(Sha256::digest(&bytes));
-        let id = Uuid::new_v4().simple().to_string();
+        let requested_id = requested_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && id.len() <= 128)
+            .filter(|id| {
+                id.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+                })
+            })
+            .map(str::to_string);
+        let requested_id = if let Some(id) = requested_id {
+            let exists = self
+                .conn
+                .query_row("SELECT 1 FROM assets WHERE id=?1", params![id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if exists { None } else { Some(id) }
+        } else {
+            None
+        };
+        let id = requested_id.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
         let extension = source
             .extension()
             .and_then(|ext| ext.to_str())
@@ -3104,6 +3162,16 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
                     .and_then(Value::as_str)
                     .filter(|tips| !tips.is_empty())
                     .map(str::to_string),
+                cover_id: folder
+                    .get("coverId")
+                    .and_then(Value::as_str)
+                    .filter(|cover| !cover.is_empty())
+                    .map(str::to_string),
+                order_by: folder
+                    .get("orderBy")
+                    .and_then(Value::as_str)
+                    .filter(|order| !order.is_empty())
+                    .map(str::to_string),
             });
             child_prefix = display;
         }
@@ -3177,6 +3245,8 @@ fn eagle_folder_tree(
                     "tags": entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
                     "password": entry.and_then(|entry| entry.password.clone()),
                     "passwordTips": entry.and_then(|entry| entry.password_tips.clone()),
+                    "coverId": entry.and_then(|entry| entry.cover_id.clone()),
+                    "orderBy": entry.and_then(|entry| entry.order_by.clone()),
                 })
             })
             .collect()
@@ -3354,11 +3424,14 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
         image.save(info.join("reference.png")).unwrap();
+        image::RgbImage::from_fn(4, 4, |_x, _y| image::Rgb([20, 200, 90]))
+            .save(info.join("_thumbnail.png"))
+            .unwrap();
         fs::write(
             info.join("metadata.json"),
             r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
@@ -3370,6 +3443,7 @@ mod tests {
         assert_eq!(report.failed, 0, "{:?}", report.errors);
         assert_eq!(report.imported, 1);
         let asset = &report.assets[0];
+        assert_eq!(asset.id, "ITEM001");
         assert_eq!(asset.name, "reference.png");
         assert!(asset.tags.contains(&"red".to_string()));
         assert!(asset.tags.contains(&"print".to_string()));
@@ -3379,6 +3453,12 @@ mod tests {
         assert_eq!(asset.notes, "client reference");
         assert_eq!(asset.url, "https://example.com/reference");
         assert!(!asset.trashed);
+        assert!(
+            asset
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.extension().is_some_and(|extension| extension == "png"))
+        );
         let comments = library.comments(&asset.id).unwrap();
         assert_eq!(comments.len(), 1);
         assert_eq!(comments[0].text, "rect note");
@@ -3393,6 +3473,8 @@ mod tests {
             .unwrap();
         assert_eq!(folder_entry.password.as_deref(), Some("c2VjcmV0"));
         assert_eq!(folder_entry.password_tips.as_deref(), Some("hint"));
+        assert_eq!(folder_entry.cover_id.as_deref(), Some("ITEM001"));
+        assert_eq!(folder_entry.order_by.as_deref(), Some("MANUAL"));
         let smart_folders = library.smart_folders().unwrap();
         let parent = smart_folders
             .iter()
@@ -3439,8 +3521,31 @@ mod tests {
         asset.tags = vec!["pack".into()];
         asset.folders = vec!["Inspiration/Print".into()];
         source.update_asset(&asset).unwrap();
+        source
+            .save_folder_entry(&FolderEntry {
+                id: "FOLDERPRINT".into(),
+                name: "Inspiration/Print".into(),
+                parent: Some("Inspiration".into()),
+                tags: vec!["print-ready".into()],
+                password: None,
+                password_tips: None,
+                cover_id: Some(asset.id.clone()),
+                order_by: Some("MANUAL".into()),
+            })
+            .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
-        source.export_eaglepack(&[asset], &pack).unwrap();
+        source.export_eaglepack(&[asset.clone()], &pack).unwrap();
+        let archive_file = fs::File::open(&pack).unwrap();
+        let mut archive = zip::ZipArchive::new(archive_file).unwrap();
+        let mut pack_text = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("pack.json").unwrap(), &mut pack_text)
+            .unwrap();
+        let pack_json: Value = serde_json::from_str(&pack_text).unwrap();
+        let print_folder = &pack_json["folders"][0]["children"][0];
+        assert_eq!(print_folder["id"], "FOLDERPRINT");
+        assert_eq!(print_folder["coverId"], asset.id);
+        assert_eq!(print_folder["orderBy"], "MANUAL");
+        assert_eq!(pack_json["images"][0]["id"], asset.id);
 
         let mut target = Library::open(target_root.clone()).unwrap();
         let report = target.import_paths(&[pack]).unwrap();
@@ -3450,8 +3555,16 @@ mod tests {
         assert_eq!(imported.name, "packed.png");
         assert_eq!(imported.rating, 5);
         assert_eq!(imported.notes, "pack note");
-        assert_eq!(imported.tags, vec!["pack"]);
+        assert_eq!(imported.tags, vec!["pack", "print-ready"]);
         assert_eq!(imported.folders, vec!["Inspiration/Print"]);
+        let print_entry = target
+            .folder_entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == "Inspiration/Print")
+            .unwrap();
+        assert_eq!(print_entry.cover_id.as_deref(), Some(asset.id.as_str()));
+        assert_eq!(print_entry.order_by.as_deref(), Some("MANUAL"));
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);
@@ -3540,6 +3653,8 @@ mod tests {
                 tags: vec!["print-ready".into()],
                 password: None,
                 password_tips: None,
+                cover_id: None,
+                order_by: None,
             })
             .unwrap();
         let persisted = &library.assets().unwrap()[0];
