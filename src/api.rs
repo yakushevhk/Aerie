@@ -399,6 +399,53 @@ fn handle(
                 Ok(json!(asset))
             })
         }
+        (Method::Post, "/api/v2/item/transform") | (Method::Post, "/api/item/transform") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let operation = string_arg(&query, &body_json, "operation");
+                if id.is_empty() || operation.is_empty() {
+                    anyhow::bail!("missing asset id or transform operation");
+                }
+                Ok(json!(library.transform_image(&id, &operation)?))
+            })
+        }
+        (Method::Post, "/api/v2/item/crop") | (Method::Post, "/api/item/crop") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing asset id");
+                }
+                if body_json.get("aspectWidth").is_some() || body_json.get("aspectHeight").is_some()
+                {
+                    let aspect_width = body_json
+                        .get("aspectWidth")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1) as u32;
+                    let aspect_height = body_json
+                        .get("aspectHeight")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1) as u32;
+                    return Ok(json!(library.crop_image_center(
+                        &id,
+                        aspect_width,
+                        aspect_height
+                    )?));
+                }
+                let number = |key: &str| {
+                    body_json
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default() as u32
+                };
+                Ok(json!(library.crop_image(
+                    &id,
+                    number("x"),
+                    number("y"),
+                    number("width"),
+                    number("height")
+                )?))
+            })
+        }
         (Method::Post, "/api/v2/item/refreshThumbnail")
         | (Method::Post, "/api/item/refreshThumbnail") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");

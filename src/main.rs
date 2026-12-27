@@ -1,5 +1,5 @@
 use aerie::model::{
-    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
+    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode, TagGroup,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -379,6 +379,8 @@ struct Aerie {
     rename_input: Entity<InputState>,
     new_folder_input: Entity<InputState>,
     new_tag_input: Entity<InputState>,
+    tag_group_input: Entity<InputState>,
+    tag_groups_open: bool,
     comment_input: Entity<InputState>,
     duration_filter_input: Entity<InputState>,
     size_filter_input: Entity<InputState>,
@@ -422,6 +424,8 @@ impl Aerie {
         });
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
+        let tag_group_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Group :: tag1, tag2"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
         let password_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Current folder password"));
@@ -561,6 +565,8 @@ impl Aerie {
             rename_input,
             new_folder_input,
             new_tag_input,
+            tag_group_input,
+            tag_groups_open: false,
             comment_input,
             duration_filter_input,
             size_filter_input,
@@ -690,6 +696,17 @@ impl Aerie {
                         .any(|f| f == folder || f.starts_with(&format!("{folder}/")))
             }
             SidebarSelection::Tag(tag) => !asset.trashed && asset.tags.iter().any(|t| t == tag),
+            SidebarSelection::TagGroup(id) => {
+                !asset.trashed
+                    && self
+                        .library
+                        .as_ref()
+                        .and_then(|library| library.tag_groups().ok())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|group| group.id == *id)
+                        .is_some_and(|group| group.tags.iter().any(|tag| asset.tags.contains(tag)))
+            }
             SidebarSelection::SmartFolder(id) => {
                 !asset.trashed
                     && self
@@ -2050,6 +2067,55 @@ impl Aerie {
         cx.notify();
     }
 
+    fn transform_selected_images(&mut self, operation: &'static str, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let mut changed = 0;
+        let mut failed = 0;
+        for id in ids {
+            match library.transform_image(&id, operation) {
+                Ok(_) => changed += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        self.status = if failed == 0 {
+            format!("Transformed {changed} image(s)")
+        } else {
+            format!("Transformed {changed}; {failed} failed")
+        };
+        self.reload_assets(cx);
+        cx.notify();
+    }
+
+    fn crop_selected_images_center(
+        &mut self,
+        aspect_width: u32,
+        aspect_height: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.selected_ids();
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let mut changed = 0;
+        let mut failed = 0;
+        for id in ids {
+            match library.crop_image_center(&id, aspect_width, aspect_height) {
+                Ok(_) => changed += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        self.status = if failed == 0 {
+            format!("Center-cropped {changed} image(s) to {aspect_width}:{aspect_height}")
+        } else {
+            format!("Center-cropped {changed}; {failed} failed")
+        };
+        self.reload_assets(cx);
+        cx.notify();
+    }
+
     fn toggle_font_activation(&mut self, cx: &mut Context<Self>) {
         let Some(asset) = self.selected().cloned() else {
             return;
@@ -2639,6 +2705,66 @@ impl Aerie {
         cx.notify();
     }
 
+    fn create_tag_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.tag_group_input.read(cx).value().trim().to_string();
+        let Some((name, tag_text)) = text.split_once("::") else {
+            self.status = "Use Group :: tag1, tag2".into();
+            cx.notify();
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let tags = tag_text
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let mut groups = library.tag_groups().unwrap_or_default();
+        let group = if let Some(existing) = groups.iter_mut().find(|group| group.name == name) {
+            existing.tags = tags;
+            existing.clone()
+        } else {
+            TagGroup {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                name: name.to_string(),
+                tags,
+            }
+        };
+        match library.save_tag_group(&group) {
+            Ok(_) => {
+                self.status = format!("Tag group saved · {name}");
+                self.tag_group_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.tag_groups_open = true;
+            }
+            Err(error) => self.status = format!("Tag group failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn remove_selected_tag_group(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::TagGroup(id) = &self.selection else {
+            return;
+        };
+        let id = id.clone();
+        if let Some(library) = self.library.as_mut() {
+            match library.remove_tag_group(&id) {
+                Ok(_) => {
+                    self.selection = SidebarSelection::All;
+                    self.status = "Tag group removed".into();
+                }
+                Err(error) => self.status = format!("Remove tag group failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn create_tag_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_tag_input.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -3051,6 +3177,11 @@ impl Aerie {
             .collect();
         let folders = self.folder_counts();
         let tags = self.tag_counts();
+        let tag_groups = self
+            .library
+            .as_ref()
+            .and_then(|library| library.tag_groups().ok())
+            .unwrap_or_default();
 
         v_flex()
             .w(px(252.0))
@@ -3312,6 +3443,76 @@ impl Aerie {
                                     })),
                             ),
                     )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("toggle-tag-groups")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.tag_groups_open {
+                                        "Hide groups"
+                                    } else {
+                                        "Tag groups"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.tag_groups_open = !this.tag_groups_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .children(if matches!(self.selection, SidebarSelection::TagGroup(_)) {
+                                vec![
+                                    Button::new("remove-tag-group")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Remove group")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.remove_selected_tag_group(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
+                            }),
+                    )
+                    .children(if self.tag_groups_open {
+                        vec![
+                            v_flex()
+                                .gap(px(2.0))
+                                .child(Input::new(&self.tag_group_input).small())
+                                .child(
+                                    Button::new("create-tag-group")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Save tag group")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.create_tag_group(window, cx)
+                                        })),
+                                )
+                                .children(tag_groups.iter().enumerate().map(|(index, group)| {
+                                    self.nav_row_dynamic(
+                                        SharedString::from(format!("tag-group-row-{index}")),
+                                        &group.name,
+                                        self.assets
+                                            .iter()
+                                            .filter(|asset| {
+                                                !asset.trashed
+                                                    && group
+                                                        .tags
+                                                        .iter()
+                                                        .any(|tag| asset.tags.contains(tag))
+                                            })
+                                            .count(),
+                                        SidebarSelection::TagGroup(group.id.clone()),
+                                        0,
+                                        cx,
+                                    )
+                                }))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .child(
                         v_flex()
                             .id("tag-list")
@@ -4494,6 +4695,46 @@ impl Aerie {
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.convert_selected_images(cx)),
                                 )
+                                .into_any_element(),
+                            Button::new("rotate-left")
+                                .ghost()
+                                .xsmall()
+                                .label("Rotate left")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("rotate270", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("rotate-right")
+                                .ghost()
+                                .xsmall()
+                                .label("Rotate right")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("rotate90", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("flip-horizontal")
+                                .ghost()
+                                .xsmall()
+                                .label("Flip H")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("flip-horizontal", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("crop-square")
+                                .ghost()
+                                .xsmall()
+                                .label("Crop 1:1")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.crop_selected_images_center(1, 1, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("crop-wide")
+                                .ghost()
+                                .xsmall()
+                                .label("Crop 16:9")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.crop_selected_images_center(16, 9, cx)
+                                }))
                                 .into_any_element(),
                         ]
                     } else {

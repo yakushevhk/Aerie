@@ -995,6 +995,112 @@ impl Library {
         Ok(asset)
     }
 
+    pub fn transform_image(&mut self, id: &str, operation: &str) -> Result<Asset> {
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        if !is_raster_extension(&asset.extension) {
+            bail!("only raster images can be transformed");
+        }
+        let source = image::open(&asset.managed_path)?;
+        let transformed = match operation {
+            "rotate90" => image::DynamicImage::ImageRgba8(image::imageops::rotate90(&source)),
+            "rotate180" => image::DynamicImage::ImageRgba8(image::imageops::rotate180(&source)),
+            "rotate270" => image::DynamicImage::ImageRgba8(image::imageops::rotate270(&source)),
+            "flip-horizontal" => source.fliph(),
+            "flip-vertical" => source.flipv(),
+            _ => bail!("unknown image transform: {operation}"),
+        };
+        self.replace_image_contents(&mut asset, &transformed)
+    }
+
+    pub fn crop_image(
+        &mut self,
+        id: &str,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<Asset> {
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        if !is_raster_extension(&asset.extension) {
+            bail!("only raster images can be cropped");
+        }
+        let mut source = image::open(&asset.managed_path)?;
+        if width == 0 || height == 0 || x + width > source.width() || y + height > source.height() {
+            bail!("crop rectangle is outside the image");
+        }
+        let cropped = source.crop(x, y, width, height);
+        self.replace_image_contents(&mut asset, &cropped)
+    }
+
+    pub fn crop_image_center(
+        &mut self,
+        id: &str,
+        aspect_width: u32,
+        aspect_height: u32,
+    ) -> Result<Asset> {
+        let asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        let (Some(width), Some(height)) = (asset.width, asset.height) else {
+            bail!("image dimensions are unknown");
+        };
+        if aspect_width == 0 || aspect_height == 0 {
+            bail!("invalid crop aspect ratio");
+        }
+        let source_ratio = width as f64 / height as f64;
+        let target_ratio = aspect_width as f64 / aspect_height as f64;
+        let (crop_width, crop_height) = if source_ratio > target_ratio {
+            let crop_height = height;
+            let crop_width = ((height as f64) * target_ratio).round() as u32;
+            (crop_width.max(1), crop_height)
+        } else {
+            let crop_width = width;
+            let crop_height = ((width as f64) / target_ratio).round() as u32;
+            (crop_width, crop_height.max(1))
+        };
+        let x = width.saturating_sub(crop_width) / 2;
+        let y = height.saturating_sub(crop_height) / 2;
+        self.crop_image(id, x, y, crop_width, crop_height)
+    }
+
+    fn replace_image_contents(
+        &mut self,
+        asset: &mut Asset,
+        transformed: &image::DynamicImage,
+    ) -> Result<Asset> {
+        if matches!(asset.extension.as_str(), "jpg" | "jpeg" | "bmp") {
+            image::DynamicImage::ImageRgb8(transformed.to_rgb8()).save(&asset.managed_path)?;
+        } else {
+            transformed.save(&asset.managed_path)?;
+        }
+        let bytes = fs::read(&asset.managed_path)?;
+        asset.sha256 = hex::encode(Sha256::digest(&bytes));
+        asset.size_bytes = bytes.len() as u64;
+        asset.width = Some(transformed.width());
+        asset.height = Some(transformed.height());
+        asset.modified_at = Some(Utc::now());
+        let thumb_path = self
+            .root
+            .join("thumbnails")
+            .join(format!("{}.jpg", asset.id));
+        if let Ok(colors) = write_thumbnail_and_palette(transformed, &thumb_path) {
+            asset.palette = colors;
+            asset.thumbnail_path = Some(thumb_path);
+        }
+        self.update_asset(asset)?;
+        Ok(asset.clone())
+    }
+
     pub fn refresh_thumbnail(&mut self, id: &str) -> Result<Asset> {
         let mut asset = self
             .assets()?
@@ -3275,5 +3381,37 @@ mod tests {
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn rotates_and_center_crops_raster_images() {
+        let root = std::env::temp_dir().join(format!("aerie-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("wide.png");
+        image::RgbImage::from_fn(20, 10, |x, _y| {
+            if x < 10 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        })
+        .save(&seed)
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let rotated = library.transform_image(&asset.id, "rotate90").unwrap();
+        assert_eq!((rotated.width, rotated.height), (Some(10), Some(20)));
+        let cropped = library.crop_image_center(&asset.id, 1, 1).unwrap();
+        assert_eq!((cropped.width, cropped.height), (Some(10), Some(10)));
+        let persisted = library
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert_eq!((persisted.width, persisted.height), (Some(10), Some(10)));
+        assert_eq!(persisted.sha256, cropped.sha256);
+        let _ = fs::remove_dir_all(root);
     }
 }

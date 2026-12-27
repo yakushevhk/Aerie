@@ -155,6 +155,7 @@ pub enum SidebarSelection {
     SmartFolder(String),
     Folder(String),
     Tag(String),
+    TagGroup(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
