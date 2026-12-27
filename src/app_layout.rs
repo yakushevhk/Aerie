@@ -1505,6 +1505,34 @@ impl Aerie {
                     .into_any_element(),
             );
         }
+        if let Some(control) = &self.export_control {
+            let (completed, total) = control.progress();
+            operation_controls.push(
+                Button::new("cancel-custom-export")
+                    .danger()
+                    .xsmall()
+                    .label(if total == 0 {
+                        tr(if compact { "Cancel" } else { "Cancel export" }).to_string()
+                    } else {
+                        format!(
+                            "{} · {completed}/{total}",
+                            tr(if compact { "Cancel" } else { "Cancel export" })
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_custom_export(cx)))
+                    .into_any_element(),
+            );
+        }
+        if self.export_control.is_none() && self.pending_custom_export.is_some() {
+            operation_controls.push(
+                Button::new("retry-custom-export")
+                    .outline()
+                    .xsmall()
+                    .label(tr(if compact { "Retry" } else { "Retry export" }))
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_custom_export(cx)))
+                    .into_any_element(),
+            );
+        }
         if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
             operation_controls.push(
                 Button::new("resume-import")
@@ -1663,6 +1691,7 @@ impl Aerie {
                             .min_w(px(140.0))
                             .child(Input::new(&self.search_input).cleanable(true)),
                     )
+                    .children(operation_controls)
                     .child(
                         Button::new("toggle-ai-search")
                             .ghost()
@@ -1773,7 +1802,6 @@ impl Aerie {
                             .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx)))
                             .child(import_label),
                     )
-                    .children(operation_controls)
                     .child(
                         Button::new("toggle-toolbar-overflow")
                             .ghost()

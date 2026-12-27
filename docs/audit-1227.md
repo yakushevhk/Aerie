@@ -313,3 +313,59 @@ All captures are real nested-Weston GPUI captures of the running application, no
 - Synthetic `xdotool type` Unicode injection is not accepted as evidence either way; the passing Unicode evidence uses a real keyboard layout and physical key events.
 - Compact drawer keyboard interaction was verified manually for Tab, Enter and Escape; it is not a complete accessibility-semantics audit.
 - Continuous native resize and trusted external drag/drop remain unverified in the nested-Weston harness.
+
+## Custom export lifecycle acceptance — 2026-12-27
+
+### Scope and implementation
+
+This bounded stage closed the previously open custom-export lifecycle gap for the existing specified format/dimension export. It did not add API capabilities, merge, deploy, force-push, or claim native input-to-paint/external-drag evidence. Export cancellation is cooperative between files: a file already being encoded is allowed to finish atomically, while remaining files are not started. This is deliberate because the existing encoder does not expose a safe mid-file cancellation callback.
+
+| Area | Exact implementation | Result |
+| --- | --- | --- |
+| Batch lifecycle | `RasterExportJob`, `RasterExportReport` and `export_raster_jobs_with_options` at `src/library.rs:310-360` now process custom raster export as a batch, checking cancellation before each file and recording exported/failed/remaining indices. | PASS |
+| Atomic output | Per-file export still writes `.aerie-exporting-*` temporary output and publishes through no-overwrite hard-link/rename-style atomic publication at `src/library.rs:221-233` and `src/library.rs:455-464`; temporary cleanup remains RAII at `src/library.rs:1268-1292`. No half-final file is intentionally published. | PASS |
+| Application state | `ExportControl` and `PendingCustomExport` at `src/main.rs:105-145` track progress/cancellation and remaining retry work. `src/app_asset_operations.rs:715-870` starts the background export, updates progress, stores only failed/remaining jobs for explicit retry, and clears retry state after success. | PASS |
+| Toolbar design | Progress/cancel and retry controls are visible immediately after search instead of being clipped behind lower-priority toolbar controls; compact labels are used at narrow widths at `src/app_layout.rs:1511-1538` and `src/app_layout.rs:1694`. Russian labels/status were added. | PASS |
+| Debug harness | `AERIE_TEST_CUSTOM_EXPORT_DIRECTORY` at `src/app_asset_operations.rs:888-922` is debug-build-only and only bypasses the native portal folder-picker step after the real Export button is clicked. It does not bypass export encoding, cancellation, errors or retry logic. Release builds do not use it. | PASS, harness limitation disclosed |
+| Regression coverage | `raster_batch_export_cancels_atomically_and_retries_remaining_jobs` at `src/library.rs:10651` proves cancellation after the first job, no temporary leftovers, sentinel preservation, progress callback count and retry of only the remaining job. `raster_batch_export_reports_errors_without_losing_successes` at `src/library.rs:10737` proves per-file error reporting without losing successful output. | PASS |
+
+### Native GPUI verification
+
+Real nested-Weston GPUI was used. The wide lifecycle fixture was five synthetic noise/gradient JPEGs, each 5000x3500 and about 14 MiB, imported temporarily into an isolated copy of the local library and removed afterward. The narrow error/retry fixture used one temporary synthetic 6000x4000 JPEG and a read-only destination. The library was restored to its prior 74-asset fixture after verification; exported fixtures and large outputs were deleted.
+
+| State/journey | Viewport | Result | Evidence |
+| --- | --- | --- | --- |
+| Progress during real batch export | 1280x800 dark | PASS — WebP batch progressed visibly to `3/5`; cancel control remained reachable in the final toolbar design. | `docs/evidence/export-progress-1280.png` |
+| User cancellation during progress | 1280x800 dark | PASS — cancel was clicked while the first/current file was active; after that file completed atomically, status showed `Экспорт отменён · 1 готово · 4 осталось`, retry appeared, exactly one final WebP existed and temporary-export files were zero. | `docs/evidence/export-cancelled-1280.png` |
+| Retry after cancellation | 1280x800 dark | PASS — explicit retry exported only the four remaining jobs; final output count was five valid WebP files. An unrelated sentinel file in the destination kept SHA-256 `1615b7d4e92ca81194889e005de2b6a2f66d7699f29d64cd6038179571df65e2`; temporary-export files were zero. | `docs/evidence/export-success-1280.png` |
+| Error state | 800x600 dark | PASS — read-only destination produced a visible localized error status and compact retry control without clipping; no output or temporary artifacts existed. | `docs/evidence/export-error-800.png` |
+| Retry/success at compact width | 800x600 dark | PASS — after making the destination writable, retry produced one valid WebP and success status; compact cancel control was visible while the retry was running. | `docs/evidence/export-success-800.png` |
+
+The five final wide WebP outputs were additionally opened with Pillow verification: `valid=5/5`, `bad=[]`. This proves complete readable output files, not merely file existence.
+
+### Automated verification
+
+- `cargo fmt --check`: PASS.
+- `cargo test --locked`: PASS — 106 library tests plus 5 integration tests passed, 0 failed.
+- `cargo clippy --locked`: exit 0; warnings remain and this is not a zero-warning claim.
+
+### Limits and non-claims
+
+- Cancellation is checked between files, not inside image decode/encode. A cancellation requested during one large file completes that file atomically before stopping the remaining batch.
+- Mid-process kill/crash during encoding is outside this gate; atomic temporary naming reduces publication risk but crash orphan cleanup was not tested here.
+- The native xdg-desktop-portal folder picker itself could not be driven reliably by synthetic input in the nested harness, so the debug-only destination override was used after real UI confirmation. Export lifecycle behavior after destination selection was real.
+- Duplicate-cache invalidation after import/trash/restore was not exercised because this export lifecycle does not mutate library assets or the duplicate-cache input signature; it was not directly relevant.
+- No native input-to-paint, continuous-resize or external drag/drop claim is made.
+
+| Area | Status |
+| --- | --- |
+| Synthetic large export progress | PASS |
+| User cancellation during progress | PASS |
+| No half-final artifact after cancellation | PASS within between-file cooperative cancellation scope |
+| State cleanup and explicit retry | PASS |
+| Unrelated destination files preserved | PASS |
+| Error state and retry | PASS |
+| 800x600 compact evidence | PASS for error/retry/success and responsive control reachability |
+| Wide evidence | PASS for progress/cancelled/success |
+| Restored 74-asset regression launch | PASS at 800x600 dark and 1280x800 light — `docs/evidence/export-regression-800.png`, `docs/evidence/export-regression-1280.png` |
+| Native latency/input-to-paint | BLOCKED/UNSUPPORTED, not claimed |

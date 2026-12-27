@@ -712,6 +712,149 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn cancel_custom_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(control) = &self.export_control {
+            control.cancel();
+            self.status = "Cancelling custom export…".into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn retry_custom_export(&mut self, cx: &mut Context<Self>) {
+        if self.export_control.is_some() {
+            self.status = "A custom export is already running".into();
+            cx.notify();
+            return;
+        }
+        let Some(pending) = self.pending_custom_export.take() else {
+            return;
+        };
+        self.start_custom_export(pending, cx);
+    }
+
+    fn start_custom_export(&mut self, pending: PendingCustomExport, cx: &mut Context<Self>) {
+        if self.export_control.is_some() {
+            self.status = "A custom export is already running".into();
+            cx.notify();
+            return;
+        }
+        if pending.jobs.is_empty() {
+            self.pending_custom_export = None;
+            self.status = "Custom export has no remaining files".into();
+            cx.notify();
+            return;
+        }
+        let control = Arc::new(ExportControl::default());
+        control.set_total(pending.jobs.len());
+        self.export_control = Some(control.clone());
+        self.pending_custom_export = None;
+        self.status = format!(
+            "Exporting {} images as {}…",
+            pending.jobs.len(),
+            pending.format.extension()
+        );
+        cx.notify();
+
+        let task_control = control.clone();
+        let completion_control = control.clone();
+        let task_pending = pending.clone();
+        let task = cx.background_spawn(async move {
+            aerie::library::export_raster_jobs_with_options(
+                &task_pending.jobs,
+                &task_pending.destination,
+                task_pending.format,
+                task_pending.max_width,
+                task_pending.max_height,
+                || task_control.is_cancelled(),
+                || completion_control.complete_one(),
+            )
+        });
+
+        let progress_control = control.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .export_control
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &progress_control));
+                        if !active {
+                            return false;
+                        }
+                        let (completed, total) = progress_control.progress();
+                        app.status =
+                            format!("{} · {completed}/{total}", tr("Exporting custom images"));
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let completion_pending = pending;
+        cx.spawn(async move |this, cx| {
+            let report = task.await;
+            this.update(cx, |app, cx| {
+                app.export_control = None;
+                let mut retry_indices = report.remaining_indices.clone();
+                retry_indices.extend(report.failed_indices.iter().copied());
+                retry_indices.sort_unstable();
+                retry_indices.dedup();
+                let retry_jobs = retry_indices
+                    .iter()
+                    .filter_map(|index| completion_pending.jobs.get(*index).cloned())
+                    .collect::<Vec<_>>();
+                app.pending_custom_export = if retry_jobs.is_empty() {
+                    None
+                } else {
+                    Some(PendingCustomExport {
+                        jobs: retry_jobs,
+                        ..completion_pending.clone()
+                    })
+                };
+                app.status = if report.cancelled {
+                    format!(
+                        "{} · {} {} · {} {}",
+                        tr("Custom export cancelled"),
+                        report.exported,
+                        tr("exported"),
+                        app.pending_custom_export
+                            .as_ref()
+                            .map_or(0, |pending| pending.jobs.len()),
+                        tr("remaining")
+                    )
+                } else if report.errors.is_empty() {
+                    format!(
+                        "{} · {} · {}",
+                        tr("Custom export completed"),
+                        report.exported,
+                        completion_pending.format.extension()
+                    )
+                } else {
+                    format!(
+                        "{} · {} · {} {} · {}",
+                        tr("Custom export completed with errors"),
+                        report.exported,
+                        report.failed,
+                        tr("failed"),
+                        report.errors.first().cloned().unwrap_or_default()
+                    )
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn confirm_specified_export(&mut self, cx: &mut Context<Self>) {
         let dimension_spec = self
             .specified_export_size_input
@@ -742,6 +885,39 @@ impl Aerie {
         }
         let format = self.specified_export_format;
         self.specified_export_open = false;
+        let harness_destination = if cfg!(debug_assertions) {
+            std::env::var("AERIE_TEST_CUSTOM_EXPORT_DIRECTORY").ok()
+        } else {
+            None
+        };
+        if let Some(destination) = harness_destination
+            && !destination.trim().is_empty()
+        {
+            let jobs = assets
+                .iter()
+                .map(|asset| aerie::library::RasterExportJob {
+                    source: asset.managed_path.clone(),
+                    file_stem: std::path::Path::new(&asset.name)
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("image")
+                        .to_string(),
+                    label: asset.name.clone(),
+                })
+                .collect::<Vec<_>>();
+            self.start_custom_export(
+                PendingCustomExport {
+                    jobs,
+                    destination: PathBuf::from(destination),
+                    format,
+                    max_width,
+                    max_height,
+                },
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -754,56 +930,28 @@ impl Aerie {
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(destination) = paths.first().cloned() {
-                            app.status = format!(
-                                "Exporting {} images as {}…",
-                                assets.len(),
-                                format.extension()
-                            );
-                            cx.notify();
-                            let task = cx.background_spawn(async move {
-                                let mut exported = 0_usize;
-                                let mut errors = Vec::new();
-                                for asset in &assets {
-                                    let stem = std::path::Path::new(&asset.name)
+                            let jobs = assets
+                                .iter()
+                                .map(|asset| aerie::library::RasterExportJob {
+                                    source: asset.managed_path.clone(),
+                                    file_stem: std::path::Path::new(&asset.name)
                                         .file_stem()
                                         .and_then(|stem| stem.to_str())
-                                        .unwrap_or("image");
-                                    match aerie::library::export_raster_image_with_options(
-                                        &asset.managed_path,
-                                        &destination,
-                                        stem,
-                                        format,
-                                        max_width,
-                                        max_height,
-                                    ) {
-                                        Ok(_) => exported += 1,
-                                        Err(error) => {
-                                            errors.push(format!("{}: {error:#}", asset.name))
-                                        }
-                                    }
-                                }
-                                (exported, errors)
-                            });
-                            cx.spawn(async move |this, cx| {
-                                let (exported, errors) = task.await;
-                                this.update(cx, |app, cx| {
-                                    app.status = if errors.is_empty() {
-                                        format!(
-                                            "Custom exported {exported} images as {}",
-                                            format.extension()
-                                        )
-                                    } else {
-                                        format!(
-                                            "Custom exported {exported} images · {} failed · {}",
-                                            errors.len(),
-                                            errors.first().cloned().unwrap_or_default()
-                                        )
-                                    };
-                                    cx.notify();
+                                        .unwrap_or("image")
+                                        .to_string(),
+                                    label: asset.name.clone(),
                                 })
-                                .ok();
-                            })
-                            .detach();
+                                .collect::<Vec<_>>();
+                            app.start_custom_export(
+                                PendingCustomExport {
+                                    jobs,
+                                    destination,
+                                    format,
+                                    max_width,
+                                    max_height,
+                                },
+                                cx,
+                            );
                         }
                     }
                     Ok(Ok(None)) => app.status = "Custom export cancelled".into(),

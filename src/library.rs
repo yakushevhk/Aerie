@@ -306,6 +306,59 @@ pub fn parse_export_dimension_spec(input: &str) -> Result<(Option<u32>, Option<u
     Ok((parse_dimension(&normalized)?, None))
 }
 
+#[derive(Clone, Debug)]
+pub struct RasterExportJob {
+    pub source: PathBuf,
+    pub file_stem: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RasterExportReport {
+    pub exported: usize,
+    pub failed: usize,
+    pub cancelled: bool,
+    pub errors: Vec<String>,
+    pub failed_indices: Vec<usize>,
+    pub remaining_indices: Vec<usize>,
+}
+
+pub fn export_raster_jobs_with_options(
+    jobs: &[RasterExportJob],
+    destination_directory: &Path,
+    format: ExportImageFormat,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
+    should_cancel: impl Fn() -> bool,
+    item_completed: impl Fn(),
+) -> RasterExportReport {
+    let mut report = RasterExportReport::default();
+    for (index, job) in jobs.iter().enumerate() {
+        if should_cancel() {
+            report.cancelled = true;
+            report.remaining_indices.extend(index..jobs.len());
+            break;
+        }
+        match export_raster_image_with_options(
+            &job.source,
+            destination_directory,
+            &job.file_stem,
+            format,
+            max_width,
+            max_height,
+        ) {
+            Ok(_) => report.exported += 1,
+            Err(error) => {
+                report.failed += 1;
+                report.failed_indices.push(index);
+                report.errors.push(format!("{}: {error:#}", job.label));
+            }
+        }
+        item_completed();
+    }
+    report
+}
+
 pub fn export_raster_image_with_options(
     source: &Path,
     destination_directory: &Path,
@@ -10591,6 +10644,132 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".aerie-tmp-"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn raster_batch_export_cancels_atomically_and_retries_remaining_jobs() {
+        let root = std::env::temp_dir().join(format!(
+            "aerie-raster-export-cancel-test-{}",
+            Uuid::new_v4()
+        ));
+        let sources = root.join("sources");
+        let output = root.join("output");
+        fs::create_dir_all(&sources).unwrap();
+        fs::create_dir_all(&output).unwrap();
+        let first = sources.join("first.png");
+        let second = sources.join("second.png");
+        image::RgbaImage::from_pixel(24, 24, image::Rgba([40, 120, 220, 255]))
+            .save(&first)
+            .unwrap();
+        image::RgbaImage::from_pixel(24, 24, image::Rgba([220, 80, 40, 255]))
+            .save(&second)
+            .unwrap();
+        let sentinel = output.join("sentinel.txt");
+        fs::write(&sentinel, b"keep").unwrap();
+        let jobs = vec![
+            RasterExportJob {
+                source: first,
+                file_stem: "first".into(),
+                label: "first.png".into(),
+            },
+            RasterExportJob {
+                source: second,
+                file_stem: "second".into(),
+                label: "second.png".into(),
+            },
+        ];
+        let checks = AtomicUsize::new(0);
+        let completions = AtomicUsize::new(0);
+        let report = export_raster_jobs_with_options(
+            &jobs,
+            &output,
+            ExportImageFormat::Png,
+            None,
+            None,
+            || checks.fetch_add(1, AtomicOrdering::Relaxed) >= 1,
+            || {
+                completions.fetch_add(1, AtomicOrdering::Relaxed);
+            },
+        );
+        assert!(report.cancelled);
+        assert_eq!(report.exported, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.remaining_indices, vec![1]);
+        assert_eq!(completions.load(AtomicOrdering::Relaxed), 1);
+        assert!(output.join("first.png").is_file());
+        assert!(!output.join("second.png").exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+        let temp_leftovers = fs::read_dir(&output)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".aerie-exporting-")
+            })
+            .count();
+        assert_eq!(temp_leftovers, 0);
+
+        let remaining = report
+            .remaining_indices
+            .iter()
+            .map(|index| jobs[*index].clone())
+            .collect::<Vec<_>>();
+        let retry = export_raster_jobs_with_options(
+            &remaining,
+            &output,
+            ExportImageFormat::Png,
+            None,
+            None,
+            || false,
+            || {},
+        );
+        assert!(!retry.cancelled);
+        assert_eq!(retry.exported, 1);
+        assert!(output.join("second.png").is_file());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn raster_batch_export_reports_errors_without_losing_successes() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-raster-export-error-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let valid = root.join("valid-source.png");
+        image::RgbaImage::from_pixel(12, 12, image::Rgba([20, 180, 90, 255]))
+            .save(&valid)
+            .unwrap();
+        let jobs = vec![
+            RasterExportJob {
+                source: valid,
+                file_stem: "valid".into(),
+                label: "valid.png".into(),
+            },
+            RasterExportJob {
+                source: root.join("missing.png"),
+                file_stem: "missing".into(),
+                label: "missing.png".into(),
+            },
+        ];
+        let report = export_raster_jobs_with_options(
+            &jobs,
+            &root,
+            ExportImageFormat::Png,
+            None,
+            None,
+            || false,
+            || {},
+        );
+        assert!(!report.cancelled);
+        assert_eq!(report.exported, 1);
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].contains("missing.png"));
+        assert!(root.join("valid.png").is_file());
+        assert!(!root.join("missing.png").exists());
         let _ = fs::remove_dir_all(root);
     }
 

@@ -73,6 +73,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -98,6 +99,47 @@ struct GifPreviewState {
     index: usize,
     elapsed_ms: f32,
     playing: bool,
+}
+
+#[derive(Debug, Default)]
+struct ExportControl {
+    cancelled: AtomicBool,
+    completed: AtomicUsize,
+    total: AtomicUsize,
+}
+
+impl ExportControl {
+    fn cancel(&self) {
+        self.cancelled.store(true, AtomicOrdering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(AtomicOrdering::Relaxed)
+    }
+
+    fn set_total(&self, total: usize) {
+        self.total.store(total, AtomicOrdering::Relaxed);
+    }
+
+    fn complete_one(&self) {
+        self.completed.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    fn progress(&self) -> (usize, usize) {
+        (
+            self.completed.load(AtomicOrdering::Relaxed),
+            self.total.load(AtomicOrdering::Relaxed),
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PendingCustomExport {
+    jobs: Vec<aerie::library::RasterExportJob>,
+    destination: PathBuf,
+    format: aerie::library::ExportImageFormat,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -462,6 +504,8 @@ struct Aerie {
     pending_restore: Option<PathBuf>,
     import_control: Option<Arc<ImportControl>>,
     backup_control: Option<Arc<ImportControl>>,
+    export_control: Option<Arc<ExportControl>>,
+    pending_custom_export: Option<PendingCustomExport>,
     pending_import_resume: Vec<PathBuf>,
     import_errors: Vec<String>,
     status: String,
@@ -1294,6 +1338,8 @@ impl Aerie {
             pending_restore: None,
             import_control: None,
             backup_control: None,
+            export_control: None,
+            pending_custom_export: None,
             pending_import_resume: Vec::new(),
             import_errors: Vec::new(),
             status,
