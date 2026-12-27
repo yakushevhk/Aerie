@@ -262,10 +262,16 @@ impl AnnotationFilter {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum OperationHistoryEntry {
     Metadata(Vec<Asset>),
     ImageEdit(Vec<String>),
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct StoredOperationHistory {
+    undo: Vec<OperationHistoryEntry>,
+    redo: Vec<OperationHistoryEntry>,
 }
 
 struct SmartRuleBuilderRow {
@@ -551,6 +557,13 @@ struct Aerie {
     _subscriptions: Vec<Subscription>,
 }
 
+fn load_operation_history(root: &std::path::Path) -> StoredOperationHistory {
+    std::fs::read(root.join("operation-history.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 fn tag_color_value(color: Option<&str>) -> Option<u32> {
     match color?.to_lowercase().as_str() {
         "red" => Some(0xe35d6a),
@@ -724,6 +737,10 @@ impl Aerie {
             .as_ref()
             .map(|library| load_preferences(&library.root))
             .unwrap_or_default();
+        let operation_history = library
+            .as_ref()
+            .map(|library| load_operation_history(&library.root))
+            .unwrap_or_default();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -825,8 +842,8 @@ impl Aerie {
             video_playing: false,
             video_preparing: None,
             audio_progress_bounds: Rc::new(RefCell::new(None)),
-            operation_undo: Vec::new(),
-            operation_redo: Vec::new(),
+            operation_undo: operation_history.undo,
+            operation_redo: operation_history.redo,
             smart_builder_open: false,
             smart_parent_index: 0,
             editing_smart_folder: None,
@@ -1944,6 +1961,9 @@ impl Aerie {
                             .selection
                             .clone()
                             .unwrap_or(SidebarSelection::All);
+                        let operation_history = load_operation_history(&library.root);
+                        self.operation_undo = operation_history.undo;
+                        self.operation_redo = operation_history.redo;
                         self.library = Some(library);
                         self.selected_asset = None;
                         self.selected_assets.clear();
@@ -2070,6 +2090,18 @@ impl Aerie {
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
+            }
+        }
+    }
+
+    fn persist_operation_history(&self) {
+        if let Some(library) = &self.library {
+            let history = StoredOperationHistory {
+                undo: self.operation_undo.clone(),
+                redo: self.operation_redo.clone(),
+            };
+            if let Ok(json) = serde_json::to_vec(&history) {
+                let _ = std::fs::write(library.root.join("operation-history.json"), json);
             }
         }
     }
@@ -2538,6 +2570,7 @@ impl Aerie {
             self.operation_undo
                 .push(OperationHistoryEntry::Metadata(snapshot));
             self.operation_redo.clear();
+            self.persist_operation_history();
         }
     }
 
@@ -2554,7 +2587,9 @@ impl Aerie {
                 changed.push(self.assets[index].clone());
             }
         }
-        self.push_metadata_history(before);
+        if before != changed {
+            self.push_metadata_history(before);
+        }
         if let Some(library) = self.library.as_mut() {
             let mut failed = 0;
             for asset in &changed {
@@ -2902,6 +2937,7 @@ impl Aerie {
                                     }
                                     app.status =
                                         format!("Library switched · {}", library.root.display());
+                                    let operation_history = load_operation_history(&library.root);
                                     app.library = Some(library);
                                     app.assets = assets;
                                     app.smart_folders = smart_folders;
@@ -2919,6 +2955,8 @@ impl Aerie {
                                         .selection
                                         .clone()
                                         .unwrap_or(SidebarSelection::All);
+                                    app.operation_undo = operation_history.undo;
+                                    app.operation_redo = operation_history.redo;
                                     app.selected_asset = None;
                                     app.selected_assets.clear();
                                 }
@@ -3142,6 +3180,7 @@ impl Aerie {
             self.operation_undo
                 .push(OperationHistoryEntry::ImageEdit(ids));
             self.operation_redo.clear();
+            self.persist_operation_history();
         }
     }
 
@@ -3192,6 +3231,7 @@ impl Aerie {
                     }
                 }
             }
+            self.persist_operation_history();
             cx.notify();
             return;
         }
@@ -3246,6 +3286,7 @@ impl Aerie {
                     }
                 }
             }
+            self.persist_operation_history();
             cx.notify();
             return;
         }
