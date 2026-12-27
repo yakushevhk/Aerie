@@ -1532,10 +1532,7 @@ impl Library {
             font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "pdf" {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(
-            asset.extension.as_str(),
-            "obj" | "stl" | "glb" | "dae" | "fbx"
-        ) {
+        } else if is_model_extension(&asset.extension) {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -1981,10 +1978,7 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(
-            extension.as_str(),
-            "obj" | "stl" | "glb" | "dae" | "fbx" | "ply"
-        ) {
+        } else if is_model_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2241,6 +2235,13 @@ fn is_audio_extension(extension: &str) -> bool {
 
 fn is_font_extension(extension: &str) -> bool {
     matches!(extension, "ttf" | "ttc" | "otf" | "woff" | "woff2")
+}
+
+fn is_model_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "obj" | "stl" | "glb" | "dae" | "fbx" | "ply" | "3mf" | "3ds" | "ifc"
+    )
 }
 
 fn audio_waveform_thumbnail(source: &Path, destination: &Path) -> Result<()> {
