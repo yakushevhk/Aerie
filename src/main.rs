@@ -759,6 +759,7 @@ struct Aerie {
     playback_volume: f32,
     playback_speed: f32,
     video_preparing: Option<String>,
+    pending_video_seek: Option<f64>,
     video_directory: Option<PathBuf>,
     video_fps: f64,
     video_stream_offset: f64,
@@ -1162,6 +1163,23 @@ impl Aerie {
                         if !this.video_frames.is_empty() {
                             this.video_preparing = None;
                         }
+                        if this.video_frames.len() >= 2 {
+                            if let Some(position) = this.pending_video_seek.take() {
+                                this.video_position_seconds = position;
+                                let last = this.video_frames.len() - 1;
+                                let stream_position =
+                                    (position - this.video_stream_offset).max(0.0);
+                                this.video_frame_index = (stream_position * this.video_fps)
+                                    .floor()
+                                    .clamp(0.0, last as f64)
+                                    as usize;
+                                if let Some(sink) = &this.audio_sink {
+                                    let _ =
+                                        sink.try_seek(std::time::Duration::from_secs_f64(position));
+                                }
+                                this.restart_video_stream_if_needed(position);
+                            }
+                        }
                         let finished = this
                             .playback_process
                             .as_mut()
@@ -1333,6 +1351,7 @@ impl Aerie {
             playback_volume: preferences.playback_volume.unwrap_or(1.0).clamp(0.0, 1.5),
             playback_speed: preferences.playback_speed.unwrap_or(1.0).clamp(0.25, 4.0),
             video_preparing: None,
+            pending_video_seek: None,
             video_directory: None,
             video_fps: 12.0,
             video_stream_offset: 0.0,
@@ -5175,6 +5194,27 @@ impl Aerie {
         cx.notify();
     }
 
+    fn seek_playback_position(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+            if asset.is_video() {
+                self.pending_video_seek = Some(seconds.max(0.0));
+            }
+            self.toggle_playback(cx);
+        }
+        let Some(duration) = asset.duration_seconds.filter(|duration| *duration > 0.0) else {
+            return;
+        };
+        let fraction = (seconds / duration).clamp(0.0, 1.0);
+        if asset.is_video() {
+            self.seek_video_fraction(fraction, cx);
+        } else if asset.is_audio() {
+            self.seek_audio_fraction(fraction, cx);
+        }
+    }
+
     fn seek_video_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
         if self.video_frames.len() < 2 {
             return;
@@ -5288,6 +5328,7 @@ impl Aerie {
         self.video_position_seconds = 0.0;
         self.video_playing = false;
         self.video_preparing = None;
+        self.pending_video_seek = None;
         self.video_directory = None;
         self.video_fps = 12.0;
         self.video_stream_offset = 0.0;
@@ -8617,6 +8658,7 @@ impl Aerie {
                         comments
                             .iter()
                             .map(|comment| {
+                                let comment_duration = comment.duration;
                                 v_flex()
                                     .gap(px(2.0))
                                     .p_2()
@@ -8627,8 +8669,17 @@ impl Aerie {
                                         h_flex()
                                             .items_center()
                                             .justify_between()
-                                            .child(div().text_xs().text_color(rgb(0x878d98)).child(
-                                                format!(
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "comment-time-{}",
+                                                        comment.id
+                                                    )))
+                                                    .text_xs()
+                                                    .text_color(rgb(0x878d98))
+                                                    .cursor_pointer()
+                                                    .hover(|row| row.text_color(rgb(0x3866b8)))
+                                                    .child(format!(
                                                         "{}{}",
                                                         comment
                                                             .duration
@@ -8638,8 +8689,13 @@ impl Aerie {
                                                             ))
                                                             .unwrap_or_default(),
                                                         comment.created_at.format("%Y/%m/%d %H:%M")
-                                                    ),
-                                            ))
+                                                    ))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if let Some(duration) = comment_duration {
+                                                            this.seek_playback_position(duration, cx);
+                                                        }
+                                                    })),
+                                            )
                                             .child(
                                                 h_flex()
                                                     .gap_1()
