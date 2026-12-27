@@ -520,6 +520,7 @@ struct Aerie {
     imported_date_filter: String,
     modified_date_filter: String,
     preview_open: bool,
+    asset_context_menu: Option<(String, f32, f32)>,
     slideshow_active: bool,
     slideshow_elapsed_ms: u64,
     preview_drag_mode: Option<PreviewDragMode>,
@@ -903,6 +904,7 @@ impl Aerie {
             imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
             modified_date_filter: preferences.modified_date_filter.clone().unwrap_or_default(),
             preview_open: false,
+            asset_context_menu: None,
             slideshow_active: false,
             slideshow_elapsed_ms: 0,
             preview_drag_mode: None,
@@ -2918,6 +2920,26 @@ impl Aerie {
             }
         });
         self.status = format!("Tagged {count} assets with {tag}");
+        cx.notify();
+    }
+
+    fn open_asset_context_menu(
+        &mut self,
+        id: String,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selected_assets.contains(&id) {
+            self.selected_assets.clear();
+            self.selected_asset = Some(id.clone());
+            self.sync_inspector_inputs(window, cx);
+        }
+        self.asset_context_menu = Some((
+            id,
+            position.x.as_f32().max(12.0),
+            position.y.as_f32().max(12.0),
+        ));
         cx.notify();
     }
 
@@ -6254,6 +6276,24 @@ impl Aerie {
                     cx,
                 );
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener({
+                    let id = id.clone();
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.open_asset_context_menu(id.clone(), event.position, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener({
+                    let id = id.clone();
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.open_asset_context_menu(id.clone(), event.position, window, cx);
+                    }
+                }),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();
                 this.select_asset(
@@ -7609,6 +7649,108 @@ impl Aerie {
         cx.notify();
     }
 
+    fn asset_context_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, x, y) = self.asset_context_menu.clone()?;
+        let asset = self.assets.iter().find(|asset| asset.id == id)?.clone();
+        let in_trash = asset.trashed;
+        let item = |key: &'static str,
+                    label: &'static str,
+                    action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+                    cx: &mut Context<Self>| {
+            div()
+                .id(key)
+                .w_full()
+                .h(px(30.0))
+                .px_3()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(|row| row.bg(rgb(0xf0f3f8)))
+                .text_sm()
+                .text_color(rgb(0x343943))
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.asset_context_menu = None;
+                    action(this, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let open_path = asset.managed_path.clone();
+        Some(
+            div()
+                .id("asset-context-backdrop")
+                .absolute()
+                .inset_0()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.asset_context_menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("asset-context-menu")
+                        .absolute()
+                        .left(px(x.min(760.0)))
+                        .top(px(y.min(500.0)))
+                        .w(px(214.0))
+                        .p_1()
+                        .gap(px(1.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(0xdfe2e8))
+                        .bg(rgb(0xffffff))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(item(
+                            "context-open",
+                            "Open externally",
+                            Rc::new(move |_, _, cx| cx.open_with_system(&open_path)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-duplicate",
+                            "Duplicate",
+                            Rc::new(|this, _, cx| this.duplicate_selected(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-copy-file",
+                            "Copy file",
+                            Rc::new(|this, _, cx| this.copy_selected_files(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-copy-path",
+                            "Copy path",
+                            Rc::new(|this, _, cx| this.copy_selected_paths(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-copy-image",
+                            "Copy image",
+                            Rc::new(|this, _, cx| this.copy_selected_image(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-similar",
+                            "Find similar",
+                            Rc::new(|this, window, cx| this.find_similar_selected(window, cx)),
+                            cx,
+                        ))
+                        .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
+                        .child(item(
+                            "context-trash",
+                            if in_trash { "Restore" } else { "Move to trash" },
+                            Rc::new(|this, _, cx| this.trash_or_restore(cx)),
+                            cx,
+                        ))
+                        .into_any_element(),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn quick_search_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.quick_search_open {
             return None;
@@ -8299,6 +8441,7 @@ impl Render for Aerie {
                         ),
                     ),
             )
+            .children(self.asset_context_menu_overlay(cx))
             .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(window, cx))
             .children(self.password_overlay(cx))
