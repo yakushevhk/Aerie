@@ -3594,11 +3594,7 @@ impl Library {
     pub fn snapshot_catalog_table(&self, table: &str) -> Result<CatalogTableSnapshot> {
         validate_catalog_table(table)?;
         let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
-        let columns = stmt
-            .column_names()
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let columns = stmt.column_names().map(str::to_string).collect::<Vec<_>>();
         let column_count = columns.len();
         let rows = stmt.query_map([], |row| {
             let mut values = Vec::with_capacity(column_count);
@@ -6301,7 +6297,7 @@ fn design_archive_preview_thumbnail(source: &Path, destination: &Path) -> Result
         let Ok(entry) = archive.by_index(index) else {
             continue;
         };
-        let original_name = entry.name().to_string();
+        let original_name = entry.name()?.to_string();
         let name = original_name.to_lowercase();
         let extension = name.rsplit('.').next();
         let score = if name.contains("preview") {
@@ -6354,7 +6350,7 @@ fn epub_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let mut cover_name = None;
     let mut fallback_name = None;
     for index in 0..archive.len() {
-        let original_name = archive.by_index(index)?.name().to_string();
+        let original_name = archive.by_index(index)?.name()?.to_string();
         let name = original_name.to_lowercase();
         if !matches!(
             name.rsplit('.').next(),
@@ -7116,7 +7112,7 @@ fn parse_3mf_shaded(source: &Path) -> Result<ShadedModel> {
     let mut archive = zip::ZipArchive::new(file)?;
     let mut model_name = None;
     for index in 0..archive.len() {
-        let name = archive.by_index(index)?.name().to_string();
+        let name = archive.by_index(index)?.name()?.to_string();
         if name.ends_with(".model") {
             model_name = Some(name);
             break;
@@ -8486,7 +8482,7 @@ fn parse_3mf_wireframe(source: &Path) -> Result<Wireframe> {
     let mut archive = zip::ZipArchive::new(file)?;
     let mut model_name = None;
     for index in 0..archive.len() {
-        let name = archive.by_index(index)?.name().to_string();
+        let name = archive.by_index(index)?.name()?.to_string();
         if name.ends_with(".model") {
             model_name = Some(name);
             break;
@@ -9282,9 +9278,8 @@ fn office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(file)?;
     let mut names = Vec::new();
     for index in 0..archive.len() {
-        if let Ok(file) = archive.by_index(index) {
-            names.push(file.name().to_string());
-        }
+        let file = archive.by_index(index)?;
+        names.push(file.name()?.to_string());
     }
     let mut candidates = names
         .iter()
@@ -9336,9 +9331,8 @@ fn office_package_text(source: &Path, archive: &mut zip::ZipArchive<fs::File>) -
         .to_lowercase();
     let mut names = Vec::new();
     for index in 0..archive.len() {
-        if let Ok(file) = archive.by_index(index) {
-            names.push(file.name().to_string());
-        }
+        let file = archive.by_index(index)?;
+        names.push(file.name()?.to_string());
     }
     let wanted = match extension.as_str() {
         "docx" => vec!["word/document.xml".to_string()],
