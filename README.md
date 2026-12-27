@@ -55,7 +55,7 @@ Files dropped into `~/.local/share/aerie/auto-import/default` are imported after
 
 ## Custom shortcuts
 
-Global shortcut overrides can be placed in `~/.local/share/aerie/shortcuts.json` as a JSON object keyed by action name. Example:
+Use the sidebar “Keyboard shortcuts…” editor to browse actions, edit GPUI keystroke syntax, save live shortcuts, or reset defaults. Overrides persist in `~/.local/share/aerie/shortcuts.json` as a JSON object keyed by action name. Example:
 
 ```json
 {
