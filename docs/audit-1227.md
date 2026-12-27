@@ -338,6 +338,7 @@ Real nested-Weston GPUI was used. The wide lifecycle fixture was five synthetic 
 | Progress during real batch export | 1280x800 dark | PASS — WebP batch progressed visibly to `3/5`; cancel control remained reachable in the final toolbar design. | `docs/evidence/export-progress-1280.png` |
 | User cancellation during progress | 1280x800 dark | PASS — cancel was clicked while the first/current file was active; after that file completed atomically, status showed `Экспорт отменён · 1 готово · 4 осталось`, retry appeared, exactly one final WebP existed and temporary-export files were zero. | `docs/evidence/export-cancelled-1280.png` |
 | Retry after cancellation | 1280x800 dark | PASS — explicit retry exported only the four remaining jobs; final output count was five valid WebP files. An unrelated sentinel file in the destination kept SHA-256 `1615b7d4e92ca81194889e005de2b6a2f66d7699f29d64cd6038179571df65e2`; temporary-export files were zero. | `docs/evidence/export-success-1280.png` |
+| Progress at compact width | 800x600 dark | PASS — compact cancel control remained reachable and showed `0/1` during retry of the large file. | `docs/evidence/export-progress-800.png` |
 | Error state | 800x600 dark | PASS — read-only destination produced a visible localized error status and compact retry control without clipping; no output or temporary artifacts existed. | `docs/evidence/export-error-800.png` |
 | Retry/success at compact width | 800x600 dark | PASS — after making the destination writable, retry produced one valid WebP and success status; compact cancel control was visible while the retry was running. | `docs/evidence/export-success-800.png` |
 
@@ -365,7 +366,7 @@ The five final wide WebP outputs were additionally opened with Pillow verificati
 | State cleanup and explicit retry | PASS |
 | Unrelated destination files preserved | PASS |
 | Error state and retry | PASS |
-| 800x600 compact evidence | PASS for error/retry/success and responsive control reachability |
+| 800x600 compact evidence | PASS for progress/error/retry/success and responsive control reachability |
 | Wide evidence | PASS for progress/cancelled/success |
 | Restored 74-asset regression launch | PASS at 800x600 dark and 1280x800 light — `docs/evidence/export-regression-800.png`, `docs/evidence/export-regression-1280.png` |
 | Native latency/input-to-paint | BLOCKED/UNSUPPORTED, not claimed |
