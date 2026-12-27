@@ -3264,6 +3264,17 @@ impl Aerie {
     }
 
     fn on_next_asset(&mut self, _: &NextAsset, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open
+            && self.selected().is_some_and(|asset| {
+                self.pdf_preview_source_path(asset).is_some_and(|source| {
+                    let (page, pages) = self.pdf_preview_page(asset, &source);
+                    page < pages
+                })
+            })
+        {
+            self.adjust_pdf_page(1, cx);
+            return;
+        }
         self.navigate_assets(1, window, cx);
     }
 
@@ -3273,6 +3284,17 @@ impl Aerie {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview_open
+            && self.selected().is_some_and(|asset| {
+                self.pdf_preview_source_path(asset).is_some_and(|source| {
+                    let (page, _) = self.pdf_preview_page(asset, &source);
+                    page > 1
+                })
+            })
+        {
+            self.adjust_pdf_page(-1, cx);
+            return;
+        }
         self.navigate_assets(-1, window, cx);
     }
 

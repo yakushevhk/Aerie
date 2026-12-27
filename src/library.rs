@@ -9610,6 +9610,31 @@ Geometry: {
     }
 
     #[test]
+    fn decodes_additional_raster_formats_natively() {
+        let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0];
+        tga.extend([0, 0, 255, 0, 255, 0]);
+        let root = std::env::temp_dir().join(format!("aerie-codec-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let tga_path = root.join("sample.tga");
+        fs::write(&tga_path, &tga).unwrap();
+        let decoded_tga = image::open(&tga_path).expect("TGA decode");
+        assert_eq!((decoded_tga.width(), decoded_tga.height()), (2, 1));
+
+        let mut pnm = b"P6\n2 1\n255\n".to_vec();
+        pnm.extend([255, 0, 0, 0, 255, 0]);
+        let decoded_pnm = image::load_from_memory(&pnm).expect("PNM decode");
+        assert_eq!((decoded_pnm.width(), decoded_pnm.height()), (2, 1));
+
+        let mut qoi = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2, 1, image::Rgb([9, 8, 7])))
+            .write_to(&mut std::io::Cursor::new(&mut qoi), image::ImageFormat::Qoi)
+            .expect("QOI encode");
+        let decoded_qoi = image::load_from_memory(&qoi).expect("QOI decode");
+        assert_eq!((decoded_qoi.width(), decoded_qoi.height()), (2, 1));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn renders_glb_previews_with_base_color_materials() {
         let root = std::env::temp_dir().join(format!("aerie-glb-material-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();

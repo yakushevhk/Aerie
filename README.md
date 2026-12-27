@@ -32,7 +32,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 ## Run
 
-Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews. Node.js is optional and enables Eagle-style JavaScript thumbnail hooks supplied by preview plugins.
+Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews. LibreOffice is optional and enables real multi-page layout rendering for Office documents. Node.js is optional and enables Eagle-style JavaScript thumbnail hooks supplied by preview plugins.
 
 ```bash
 cargo run
