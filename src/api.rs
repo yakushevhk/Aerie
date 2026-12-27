@@ -2070,10 +2070,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn plugins_root() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("aerie")
-        .join("plugins")
+    crate::plugins::plugins_root()
 }
 
 fn scan_plugins() -> Vec<Value> {
@@ -2349,7 +2346,7 @@ fn plugin_host_javascript() -> String {
     r##"(() => {
 const callbacks = { create: [], run: [], show: [], hide: [], exit: [], theme: [], library: [] };
 const query = new URLSearchParams(location.search);
-const selectedIds = (query.get('selected') || '').split(',').filter(Boolean);
+const selectedIds = (query.get('selected') || query.get('itemId') || '').split(',').filter(Boolean);
 const pluginKey = decodeURIComponent(location.pathname.split('/')[2] || '');
 async function request(path, options = {}) {
   const init = { method: options.method || 'GET', headers: { 'content-type': 'application/json' } };

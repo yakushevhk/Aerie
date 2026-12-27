@@ -2082,7 +2082,26 @@ impl Library {
             .find(|asset| asset.id == id)
             .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
         let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-        let generated = if is_raster_extension(&asset.extension) {
+        let generated = if crate::plugins::thumbnail_hook_for_extension(&asset.extension).is_some()
+        {
+            match crate::plugins::plugin_preview_thumbnail(
+                &asset.managed_path,
+                &thumb_path,
+                &asset.extension,
+                &asset.name,
+            ) {
+                Ok(result) => {
+                    if let Some(width) = result.width.filter(|width| *width > 0) {
+                        asset.width = Some(width);
+                    }
+                    if let Some(height) = result.height.filter(|height| *height > 0) {
+                        asset.height = Some(height);
+                    }
+                    true
+                }
+                Err(_) => false,
+            }
+        } else if is_raster_extension(&asset.extension) {
             image::open(&asset.managed_path)
                 .ok()
                 .and_then(|image| write_thumbnail_and_palette(&image, &thumb_path).ok())
@@ -2120,7 +2139,7 @@ impl Library {
         if !generated {
             bail!("could not regenerate thumbnail for this format");
         }
-        if let Ok(image) = image::open(&thumb_path) {
+        if let Ok(image) = open_image_guessed(&thumb_path) {
             let details = palette_details_from_image(&image);
             asset.palette = details.0;
             asset.palette_ratios = details.1;
@@ -2590,7 +2609,7 @@ impl Library {
         } else if is_video_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if video_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     width = width.or(image_dimensions_from_ffprobe(&managed_path).map(|(w, _)| w));
                     height =
                         height.or(image_dimensions_from_ffprobe(&managed_path).map(|(_, h)| h));
@@ -2606,7 +2625,7 @@ impl Library {
         } else if is_audio_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if audio_waveform_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2616,7 +2635,7 @@ impl Library {
         } else if is_font_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if font_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2626,7 +2645,7 @@ impl Library {
         } else if extension == "pdf" {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if pdf_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2636,7 +2655,7 @@ impl Library {
         } else if extension == "epub" {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if epub_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2672,7 +2691,7 @@ impl Library {
         ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2682,7 +2701,7 @@ impl Library {
         } else if is_model_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2692,7 +2711,7 @@ impl Library {
         } else if matches!(extension.as_str(), "doc" | "xls" | "ppt") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if legacy_office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2702,7 +2721,7 @@ impl Library {
         } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -2715,11 +2734,37 @@ impl Library {
         ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if text_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
                     thumbnail_path = Some(thumb_path);
+                }
+            }
+        }
+        if thumbnail_path.is_none() {
+            let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
+            if let Ok(result) = crate::plugins::plugin_preview_thumbnail(
+                &managed_path,
+                &thumb_path,
+                &extension,
+                &name,
+            ) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
+                    let details = palette_details_from_image(&image);
+                    palette = details.0;
+                    palette_ratios = details.1;
+                    thumbnail_path = Some(thumb_path.clone());
+                    width = result
+                        .width
+                        .filter(|width| *width > 0)
+                        .or(width)
+                        .or(Some(image.width()));
+                    height = result
+                        .height
+                        .filter(|height| *height > 0)
+                        .or(height)
+                        .or(Some(image.height()));
                 }
             }
         }
@@ -2767,7 +2812,7 @@ impl Library {
         {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = image::open(&thumb_path) {
+                if let Ok(image) = open_image_guessed(&thumb_path) {
                     let details = palette_details_from_image(&image);
                     palette = details.0;
                     palette_ratios = details.1;
@@ -3289,6 +3334,12 @@ fn is_model_extension(extension: &str) -> bool {
         extension,
         "obj" | "stl" | "glb" | "dae" | "fbx" | "ply" | "3mf" | "3ds" | "ifc"
     )
+}
+
+fn open_image_guessed(path: &Path) -> Result<image::DynamicImage> {
+    Ok(image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()?)
 }
 
 fn audio_waveform_thumbnail(source: &Path, destination: &Path) -> Result<()> {

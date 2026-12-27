@@ -855,6 +855,24 @@ fn asset_bookmark_url(asset: &Asset) -> Option<String> {
     None
 }
 
+fn url_encode_component(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+fn url_encode_path(path: &str) -> String {
+    path.split('/')
+        .map(url_encode_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn scan_video_frames(directory: &std::path::Path) -> Vec<PathBuf> {
     let mut frames = std::fs::read_dir(directory)
         .ok()
@@ -8111,6 +8129,8 @@ impl Aerie {
         };
         let open_asset = asset.clone();
         let playable = asset.is_audio() || asset.is_video();
+        let plugin_page = aerie::plugins::preview_page_for_extension(&asset.extension, "viewer")
+            .or_else(|| aerie::plugins::preview_page_for_extension(&asset.extension, "inspector"));
         let font_active = asset.is_font()
             && dirs::home_dir().is_some_and(|home| {
                 home.join(".local/share/fonts/aerie")
@@ -8550,6 +8570,24 @@ impl Aerie {
                                 open_asset_externally(&open_asset, cx);
                             })),
                     )
+                    .children(plugin_page.clone().into_iter().map(|hook| {
+                        let api_port = self.api_port;
+                        let asset_id = asset.id.clone();
+                        Button::new("plugin-preview-page")
+                            .outline()
+                            .xsmall()
+                            .label("Plugin view")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let Some(port) = api_port else {
+                                    return;
+                                };
+                                let plugin = url_encode_component(&hook.plugin_id);
+                                let path = url_encode_path(&hook.path);
+                                cx.open_url(&format!(
+                                    "http://127.0.0.1:{port}/plugins/{plugin}/{path}?itemId={asset_id}"
+                                ));
+                            }))
+                    }))
                     .children(if playable {
                         vec![
                             Button::new("play-file")

@@ -32,7 +32,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 
 ## Run
 
-Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews.
+Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews. Node.js is optional and enables Eagle-style JavaScript thumbnail hooks supplied by preview plugins.
 
 ```bash
 cargo run
@@ -92,7 +92,7 @@ Implemented route groups include app/library info/history/switch, item get/query
 
 ## Plugins
 
-Aerie can serve Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://127.0.0.1:41595/plugins/` while the app is running. HTML pages are served locally and automatically receive `/plugin-host.js`, which implements a practical subset of the browser-side `eagle` object: plugin lifecycle callbacks, library info/history, item query/get/add/save helpers, folder/tag reads, notifications, clipboard helpers and CLIP AI text search.
+Aerie can serve Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://127.0.0.1:41595/plugins/` while the app is running. HTML pages are served locally and automatically receive `/plugin-host.js`, which implements a practical subset of the browser-side `eagle` object: plugin lifecycle callbacks, library info/history, item query/get/add/save helpers, folder/tag reads, notifications, clipboard helpers and CLIP AI text search. Manifest `preview` thumbnail hooks are executed through Node.js with Eagle-style `{ src, dest, item }` arguments and can update thumbnail dimensions; matching viewer/inspector pages can be opened for the selected asset from the inspector “Plugin view” button.
 
 An independent example plugin lives in `examples/plugins/library-summary`:
 
@@ -101,7 +101,7 @@ mkdir -p ~/.local/share/aerie/plugins
 cp -r examples/plugins/library-summary ~/.local/share/aerie/plugins/
 ```
 
-The host is a compatibility layer, not Electron: Node.js filesystem access, native modules, preview/inspector rendering hooks and the full Eagle window/context-menu API are not implemented.
+The host is a compatibility layer, not Electron: general Node.js filesystem APIs inside browser pages, native modules, embedded in-app preview/inspector rendering and the full Eagle window/context-menu API are not implemented.
 
 ## Library format
 
