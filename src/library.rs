@@ -2259,10 +2259,16 @@ impl Library {
         let mut palette_ratios = Vec::new();
         if is_raster_extension(&extension) {
             if let Ok((w, h)) = image::image_dimensions(&managed_path) {
-                width = Some(w);
-                height = Some(h);
+                let orientation = exif_orientation(&managed_path);
+                if (5..=8).contains(&orientation) {
+                    width = Some(h);
+                    height = Some(w);
+                } else {
+                    width = Some(w);
+                    height = Some(h);
+                }
             }
-            if let Ok(image) = image::open(&managed_path) {
+            if let Ok(image) = open_image_oriented(&managed_path) {
                 let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
                 if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumb_path) {
                     thumbnail_path = Some(thumb_path);
@@ -4383,6 +4389,54 @@ fn is_raster_extension(extension: &str) -> bool {
     )
 }
 
+fn exif_orientation(path: &Path) -> u32 {
+    let Ok(file) = fs::File::open(path) else {
+        return 1;
+    };
+    let mut reader = std::io::BufReader::new(file);
+    exif::Reader::new()
+        .read_from_container(&mut reader)
+        .ok()
+        .and_then(|exif| {
+            exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                .and_then(|field| field.value.get_uint(0))
+        })
+        .unwrap_or(1)
+}
+
+fn apply_exif_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+    if !(2..=8).contains(&orientation) {
+        return image;
+    }
+    let source = image.to_rgba8();
+    let (width, height) = source.dimensions();
+    let transposed = (5..=8).contains(&orientation);
+    let (out_width, out_height) = if transposed {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let mut output = image::RgbaImage::new(out_width, out_height);
+    for (x, y, pixel) in source.enumerate_pixels() {
+        let (out_x, out_y) = match orientation {
+            2 => (width - 1 - x, y),
+            3 => (width - 1 - x, height - 1 - y),
+            4 => (x, height - 1 - y),
+            5 => (y, x),
+            6 => (height - 1 - y, x),
+            7 => (height - 1 - y, width - 1 - x),
+            8 => (y, width - 1 - x),
+            _ => (x, y),
+        };
+        output.put_pixel(out_x, out_y, *pixel);
+    }
+    image::DynamicImage::ImageRgba8(output)
+}
+
+fn open_image_oriented(path: &Path) -> image::ImageResult<image::DynamicImage> {
+    image::open(path).map(|image| apply_exif_orientation(image, exif_orientation(path)))
+}
+
 fn write_thumbnail_and_palette(
     image: &image::DynamicImage,
     path: &Path,
@@ -5863,6 +5917,18 @@ mod tests {
         assert!(redone.managed_path.exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn applies_exif_orientation_to_pixels() {
+        let source = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(2, 3, |x, y| {
+            image::Rgba([x as u8, y as u8, 0, 255])
+        }));
+        let rotated = apply_exif_orientation(source, 6);
+        assert_eq!((rotated.width(), rotated.height()), (3, 2));
+        let rgba = rotated.to_rgba8();
+        assert_eq!(rgba.get_pixel(2, 0).0, [0, 0, 0, 255]);
+        assert_eq!(rgba.get_pixel(0, 1).0, [1, 2, 0, 255]);
     }
 
     #[test]
