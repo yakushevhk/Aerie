@@ -5,6 +5,7 @@ mod app_import;
 mod app_keyboard_actions;
 mod app_layout;
 mod app_library_state;
+use app_library_state::library_disk_signature;
 mod app_library_tools;
 mod app_navigation;
 mod app_overlays;
@@ -398,6 +399,18 @@ fn smart_rule_builder_row(
 }
 
 type TextPreviewCache = Rc<RefCell<Option<(String, Rc<String>)>>>;
+type CountRows = Vec<(String, usize)>;
+
+#[derive(Clone)]
+pub(crate) struct SidebarStats {
+    total: usize,
+    unfiled: usize,
+    untagged: usize,
+    trash: usize,
+    smart_rows: Vec<(String, String, usize)>,
+    folders: CountRows,
+    tags: CountRows,
+}
 
 struct Aerie {
     library: Option<Library>,
@@ -407,6 +420,11 @@ struct Aerie {
     api_port: Option<u16>,
     local_api_enabled: bool,
     cache_budget_mb: u64,
+    library_disk_signature: u64,
+    assets_revision: u64,
+    active_assets_cache: RefCell<Option<(u64, Rc<Vec<Asset>>)>>,
+    sidebar_stats_cache: RefCell<Option<(u64, Rc<SidebarStats>)>>,
+    palette_counts_cache: RefCell<Option<(u64, CountRows)>>,
     assets: Vec<Asset>,
     smart_folders: Vec<SmartFolder>,
     selection: SidebarSelection,
@@ -1006,6 +1024,10 @@ impl Aerie {
             Err(error) => (None, Vec::new(), format!("Library error: {error:#}"), None),
         };
 
+        let library_disk_signature = library
+            .as_ref()
+            .map(|library| library_disk_signature(&library.root))
+            .unwrap_or_default();
         let smart_folders = library
             .as_ref()
             .and_then(|library| library.smart_folders().ok())
@@ -1053,7 +1075,7 @@ impl Aerie {
                     .update(cx, |app, cx| {
                         app.scan_auto_import(cx);
                         if !app.preview_open {
-                            app.reload_assets(cx);
+                            app.reload_assets_if_changed(cx);
                         }
                     })
                     .is_err()
@@ -1236,6 +1258,11 @@ impl Aerie {
             api_port,
             local_api_enabled,
             cache_budget_mb,
+            library_disk_signature,
+            assets_revision: 1,
+            active_assets_cache: RefCell::new(None),
+            sidebar_stats_cache: RefCell::new(None),
+            palette_counts_cache: RefCell::new(None),
             focus_handle,
             compact_navigation_focus,
             assets,
@@ -1527,7 +1554,7 @@ impl Render for Aerie {
                 });
             }
         }
-        let assets = self.active_assets();
+        let assets = self.active_assets_rc();
         let count = assets.len();
         let viewport_width = f32::from(window.viewport_size().width);
         let compact_chrome = viewport_width < 1360.0;
@@ -1539,7 +1566,7 @@ impl Render for Aerie {
             self.sidebar(cx)
         };
         let toolbar = self.toolbar(compact_chrome, cx);
-        let grid = self.grid(&assets, window, cx);
+        let grid = self.grid(assets.clone(), window, cx);
         let duplicate_bar = self.duplicate_resolution_bar(cx);
         let import_error_bar = self.import_error_bar(cx);
         let inspector = self.inspector(compact_chrome, cx);

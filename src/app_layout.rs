@@ -9,7 +9,7 @@ const ICON_TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18"
 
 const ICON_MENU: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h12M3 9h12M3 13h12"/></svg>"#;
 
-type WaterfallRows = Vec<Vec<(usize, Asset, usize, f32, f32)>>;
+type WaterfallRows = Vec<Vec<(usize, usize, f32)>>;
 
 fn compact_nav_icon(selection: &SidebarSelection) -> &'static [u8] {
     match selection {
@@ -330,29 +330,66 @@ impl Aerie {
             .into_any_element()
     }
 
-    pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.sidebar_impl(false, cx)
+    fn sidebar_stats_key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.assets_revision.hash(&mut hasher);
+        format!("{:?}", self.smart_folders).hash(&mut hasher);
+        self.library
+            .as_ref()
+            .map(|library| library_disk_signature(&library.root))
+            .hash(&mut hasher);
+        hasher.finish()
     }
 
-    pub(crate) fn overlay_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.sidebar_impl(true, cx)
-    }
+    fn sidebar_stats(&self) -> Rc<SidebarStats> {
+        let key = self.sidebar_stats_key();
+        if let Some((cached_key, stats)) = &*self.sidebar_stats_cache.borrow()
+            && *cached_key == key
+        {
+            return stats.clone();
+        }
 
-    fn sidebar_impl(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
-        let total = self.assets.iter().filter(|asset| !asset.trashed).count();
-        let unfiled = self
-            .assets
-            .iter()
-            .filter(|asset| !asset.trashed && asset.folders.is_empty())
-            .count();
-        let untagged = self
-            .assets
-            .iter()
-            .filter(|asset| !asset.trashed && asset.tags.is_empty())
-            .count();
-        let trash = self.assets.iter().filter(|asset| asset.trashed).count();
-        let duplicate_hashes = self.duplicate_hashes();
-        let smart_rows: Vec<_> = self
+        let mut total = 0;
+        let mut unfiled = 0;
+        let mut untagged = 0;
+        let mut trash = 0;
+        let mut hash_counts = HashMap::new();
+        let mut folder_counts = BTreeMap::new();
+        let mut tag_counts = BTreeMap::new();
+        if let Some(library) = &self.library {
+            for entry in library.folder_entries().unwrap_or_default() {
+                folder_counts.entry(entry.name).or_insert(0_usize);
+            }
+            for entry in library.tag_entries().unwrap_or_default() {
+                tag_counts.entry(entry.name).or_insert(0_usize);
+            }
+        }
+        for asset in &self.assets {
+            if asset.trashed {
+                trash += 1;
+                continue;
+            }
+            total += 1;
+            if asset.folders.is_empty() {
+                unfiled += 1;
+            }
+            if asset.tags.is_empty() {
+                untagged += 1;
+            }
+            *hash_counts.entry(asset.sha256.as_str()).or_insert(0_usize) += 1;
+            for folder in &asset.folders {
+                *folder_counts.entry(folder.clone()).or_insert(0) += 1;
+            }
+            for tag in &asset.tags {
+                *tag_counts.entry(tag.clone()).or_insert(0) += 1;
+            }
+        }
+        let duplicate_hashes = hash_counts
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(hash, _)| hash.to_string())
+            .collect::<HashSet<_>>();
+        let smart_rows = self
             .smart_folders
             .iter()
             .map(|folder| {
@@ -375,8 +412,37 @@ impl Aerie {
                 )
             })
             .collect();
-        let folders = self.folder_counts();
-        let tags = self.tag_counts();
+        let stats = SidebarStats {
+            total,
+            unfiled,
+            untagged,
+            trash,
+            smart_rows,
+            folders: folder_counts.into_iter().collect(),
+            tags: tag_counts.into_iter().collect(),
+        };
+        let stats = Rc::new(stats);
+        *self.sidebar_stats_cache.borrow_mut() = Some((key, stats.clone()));
+        stats
+    }
+
+    pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.sidebar_impl(false, cx)
+    }
+
+    pub(crate) fn overlay_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.sidebar_impl(true, cx)
+    }
+
+    fn sidebar_impl(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
+        let stats = self.sidebar_stats();
+        let total = stats.total;
+        let unfiled = stats.unfiled;
+        let untagged = stats.untagged;
+        let trash = stats.trash;
+        let smart_rows = stats.smart_rows.clone();
+        let folders = stats.folders.clone();
+        let tags = stats.tags.clone();
         let starred_tags: HashSet<String> = self
             .library
             .as_ref()
@@ -442,7 +508,6 @@ impl Aerie {
             .as_ref()
             .map(|library| library.root.join("icon.png"))
             .filter(|path| path.exists());
-
         v_flex()
             .w(px(240.0))
             .when(!overlay, |this| this.h_full())
@@ -2622,7 +2687,7 @@ impl Aerie {
 
     pub(crate) fn grid(
         &self,
-        assets: &[Asset],
+        assets: Rc<Vec<Asset>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2715,7 +2780,7 @@ impl Aerie {
                     .floor()
                     .max(1.0) as usize;
                 let row_height = self.card_width * 0.727 + self.card_details_height();
-                let grid_assets = assets.to_vec();
+                let grid_assets = assets.clone();
                 let row_count = grid_assets.len().div_ceil(column_count);
                 div()
                     .size_full()
@@ -2756,7 +2821,7 @@ impl Aerie {
                 let gap = 12.0_f32;
                 let mut column_heights = vec![0.0_f32; column_count];
                 let mut positioned = Vec::with_capacity(assets.len());
-                for (index, asset) in assets.iter().cloned().enumerate() {
+                for (index, asset) in assets.iter().enumerate() {
                     let ratio = match (asset.width, asset.height) {
                         (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
                         _ => 0.727,
@@ -2771,13 +2836,13 @@ impl Aerie {
                         .unwrap_or(0);
                     let top = column_heights[column];
                     column_heights[column] += estimated + gap;
-                    positioned.push((index, asset, column, top, estimated));
+                    positioned.push((index, column, top));
                 }
                 let content_height = column_heights.iter().copied().fold(0.0, f32::max);
                 let row_count = ((content_height / band_height).ceil() as usize).max(1);
                 let mut rows: WaterfallRows = vec![Vec::new(); row_count];
                 for item in positioned {
-                    let band = ((item.3 / band_height).floor() as usize).min(row_count - 1);
+                    let band = ((item.2 / band_height).floor() as usize).min(row_count - 1);
                     rows[band].push(item);
                 }
                 let mut hasher = DefaultHasher::new();
@@ -2795,6 +2860,7 @@ impl Aerie {
                     self.waterfall_layout_signature.set(signature);
                 }
                 let state = self.waterfall_list_state.clone();
+                let waterfall_assets = assets.clone();
                 div()
                     .size_full()
                     .p_4()
@@ -2803,23 +2869,30 @@ impl Aerie {
                             state,
                             cx.processor(move |this, row_index, _, cx| {
                                 rows.get(row_index)
-                                    .map(|row: &Vec<(usize, Asset, usize, f32, f32)>| {
+                                    .map(|row: &Vec<(usize, usize, f32)>| {
                                         div()
                                             .relative()
                                             .w_full()
                                             .h(px(band_height))
-                                            .children(row.iter().cloned().map(
-                                                |(index, asset, column, top, _)| {
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(
-                                                            column as f32 * (this.card_width + gap)
-                                                        ))
-                                                        .top(px(
-                                                            top - row_index as f32 * band_height
-                                                        ))
-                                                        .child(this.asset_card(asset, index, cx))
-                                                        .into_any_element()
+                                            .children(row.iter().filter_map(
+                                                |&(index, column, top)| {
+                                                    waterfall_assets.get(index).cloned().map(
+                                                        |asset| {
+                                                            div()
+                                                                .absolute()
+                                                                .left(px(column as f32
+                                                                    * (this.card_width + gap)))
+                                                                .top(px(top
+                                                                    - row_index as f32
+                                                                        * band_height))
+                                                                .child(
+                                                                    this.asset_card(
+                                                                        asset, index, cx,
+                                                                    ),
+                                                                )
+                                                                .into_any_element()
+                                                        },
+                                                    )
                                                 },
                                             ))
                                             .into_any_element()
@@ -2833,9 +2906,9 @@ impl Aerie {
             }
             LayoutMode::Justified => {
                 let target_art_height = (self.card_width * 0.68).clamp(96.0, 176.0);
-                let mut rows: Vec<Vec<(usize, Asset, f32)>> = vec![Vec::new()];
+                let mut rows: Vec<Vec<(usize, f32)>> = vec![Vec::new()];
                 let mut row_ratio = 0.0_f32;
-                for (index, asset) in assets.iter().cloned().enumerate() {
+                for (index, asset) in assets.iter().enumerate() {
                     let ratio = match (asset.width, asset.height) {
                         (Some(width), Some(height)) if width > 0 && height > 0 => {
                             (width as f32 / height as f32).clamp(0.45, 3.2)
@@ -2849,11 +2922,12 @@ impl Aerie {
                         row_ratio = 0.0;
                     }
                     row_ratio += ratio;
-                    rows.last_mut().unwrap().push((index, asset, ratio));
+                    rows.last_mut().unwrap().push((index, ratio));
                 }
                 rows.retain(|row| !row.is_empty());
                 let row_height = target_art_height + self.card_details_height();
                 let row_count = rows.len();
+                let justified_assets = assets.clone();
                 div()
                     .size_full()
                     .p_5()
@@ -2866,7 +2940,7 @@ impl Aerie {
                                     .filter_map(|row_index| {
                                         rows.get(row_index).map(|row| {
                                             let total_ratio: f32 =
-                                                row.iter().map(|(_, _, ratio)| ratio).sum();
+                                                row.iter().map(|(_, ratio)| ratio).sum();
                                             let row_width = (available_width - 32.0).max(240.0);
                                             let gap_width =
                                                 16.0 * row.len().saturating_sub(1) as f32;
@@ -2875,17 +2949,22 @@ impl Aerie {
                                                 .h(px(row_height))
                                                 .w_full()
                                                 .gap_3()
-                                                .children(row.iter().cloned().map(
-                                                    |(index, asset, ratio)| {
-                                                        this.asset_card_layout(
-                                                            asset,
-                                                            index,
-                                                            px(((row_width - gap_width) * ratio
-                                                                / total_ratio)
-                                                                .max(32.0)),
-                                                            px(target_art_height),
-                                                            None,
-                                                            cx,
+                                                .children(row.iter().filter_map(
+                                                    |&(index, ratio)| {
+                                                        justified_assets.get(index).cloned().map(
+                                                            |asset| {
+                                                                this.asset_card_layout(
+                                                                    asset,
+                                                                    index,
+                                                                    px(((row_width - gap_width)
+                                                                        * ratio
+                                                                        / total_ratio)
+                                                                        .max(32.0)),
+                                                                    px(target_art_height),
+                                                                    None,
+                                                                    cx,
+                                                                )
+                                                            },
                                                         )
                                                     },
                                                 ))
@@ -2900,7 +2979,7 @@ impl Aerie {
                     .into_any_element()
             }
             LayoutMode::List => {
-                let list_assets = assets.to_vec();
+                let list_assets = assets.clone();
                 div()
                     .size_full()
                     .p_2()

@@ -3693,12 +3693,17 @@ impl Library {
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        let known: std::collections::HashSet<String> =
+        let mut known: std::collections::HashSet<String> =
             entries.iter().map(|entry| entry.name.clone()).collect();
+        let mut asset_statement = self
+            .conn
+            .prepare("SELECT folders_json FROM assets WHERE trashed=0")?;
+        let asset_rows = asset_statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut derived = Vec::new();
-        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
-            for folder in asset.folders {
-                if !known.contains(&folder) && !derived.contains(&folder) {
+        for folders_json in asset_rows {
+            let folders: Vec<String> = serde_json::from_str(&folders_json?).unwrap_or_default();
+            for folder in folders {
+                if known.insert(folder.clone()) {
                     derived.push(folder);
                 }
             }
@@ -3981,12 +3986,17 @@ impl Library {
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        let known: std::collections::HashSet<String> =
+        let mut known: std::collections::HashSet<String> =
             entries.iter().map(|entry| entry.name.clone()).collect();
+        let mut asset_statement = self
+            .conn
+            .prepare("SELECT tags_json FROM assets WHERE trashed=0")?;
+        let asset_rows = asset_statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut derived = Vec::new();
-        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
-            for tag in asset.tags {
-                if !known.contains(&tag) && !derived.contains(&tag) {
+        for tags_json in asset_rows {
+            let tags: Vec<String> = serde_json::from_str(&tags_json?).unwrap_or_default();
+            for tag in tags {
+                if known.insert(tag.clone()) {
                     derived.push(tag);
                 }
             }

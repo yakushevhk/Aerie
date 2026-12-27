@@ -1,5 +1,28 @@
 use crate::*;
 
+pub(crate) fn library_disk_signature(root: &std::path::Path) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for path in [
+        root.join("library.db"),
+        root.join("library.db-wal"),
+        root.join("smartfolders.json"),
+    ] {
+        path.hash(&mut hasher);
+        match std::fs::metadata(&path) {
+            Ok(metadata) => {
+                metadata.len().hash(&mut hasher);
+                if let Ok(modified) = metadata.modified()
+                    && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+                {
+                    duration.as_nanos().hash(&mut hasher);
+                }
+            }
+            Err(_) => 0_u8.hash(&mut hasher),
+        }
+    }
+    hasher.finish()
+}
+
 impl Aerie {
     pub(crate) fn toggle_quick_access_selection(&mut self, cx: &mut Context<Self>) {
         let Some((kind, id)) = (match self.selection.clone() {
@@ -219,14 +242,97 @@ impl Aerie {
     }
 
     pub(crate) fn active_assets(&self) -> Vec<Asset> {
-        let duplicate_hashes = self.duplicate_hashes();
-        let similar_duplicate_ids = self.similar_duplicate_ids();
-        let scan_duplicate_hashes =
-            if self.selection == SidebarSelection::Duplicates && !self.duplicate_scan_similar {
-                self.scan_duplicate_hashes()
-            } else {
-                HashSet::new()
-            };
+        self.active_assets_rc().as_ref().clone()
+    }
+
+    pub(crate) fn active_assets_rc(&self) -> Rc<Vec<Asset>> {
+        let cacheable = self.font_filter == FontFilter::Any
+            && self.selection != SidebarSelection::Recent
+            && self.imported_date_filter.is_empty()
+            && self.modified_date_filter.is_empty();
+        if !cacheable {
+            return Rc::new(self.compute_active_assets());
+        }
+        let key = self.active_assets_cache_key();
+        if let Some((cached_key, assets)) = &*self.active_assets_cache.borrow()
+            && *cached_key == key
+        {
+            return assets.clone();
+        }
+        let assets = Rc::new(self.compute_active_assets());
+        *self.active_assets_cache.borrow_mut() = Some((key, assets.clone()));
+        assets
+    }
+
+    fn active_assets_cache_key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.assets_revision.hash(&mut hasher);
+        self.library
+            .as_ref()
+            .map(|library| library_disk_signature(&library.root))
+            .hash(&mut hasher);
+        format!("{:?}", self.selection).hash(&mut hasher);
+        format!("{:?}", self.sort_mode).hash(&mut hasher);
+        format!("{:?}", self.kind_filter).hash(&mut hasher);
+        format!("{:?}", self.shape_filter).hash(&mut hasher);
+        format!("{:?}", self.annotation_filter).hash(&mut hasher);
+        format!("{:?}", self.font_filter).hash(&mut hasher);
+        format!("{:?}", self.duplicate_scan_scope).hash(&mut hasher);
+        format!("{:?}", self.smart_folders).hash(&mut hasher);
+        self.duplicate_scan_similar.hash(&mut hasher);
+        let mut duplicate_scope_ids = self.duplicate_scope_ids.iter().collect::<Vec<_>>();
+        duplicate_scope_ids.sort();
+        duplicate_scope_ids.hash(&mut hasher);
+        self.include_subfolders.hash(&mut hasher);
+        self.search_all.hash(&mut hasher);
+        self.query.hash(&mut hasher);
+        self.minimum_rating.hash(&mut hasher);
+        self.exact_rating.hash(&mut hasher);
+        self.selected_color.hash(&mut hasher);
+        self.color_accuracy.to_bits().hash(&mut hasher);
+        self.shape_filter_exclude.hash(&mut hasher);
+        self.annotation_filter_exclude.hash(&mut hasher);
+        self.advanced_filter_exclude.hash(&mut hasher);
+        self.duration_filter.hash(&mut hasher);
+        self.size_filter.hash(&mut hasher);
+        self.bpm_filter.hash(&mut hasher);
+        self.camera_filter.hash(&mut hasher);
+        self.selected_cameras.hash(&mut hasher);
+        self.note_filter.hash(&mut hasher);
+        self.url_filter.hash(&mut hasher);
+        self.width_filter.hash(&mut hasher);
+        self.height_filter.hash(&mut hasher);
+        self.random_seed.hash(&mut hasher);
+        let mut unlocked_folders = self.unlocked_folders.iter().collect::<Vec<_>>();
+        unlocked_folders.sort();
+        unlocked_folders.hash(&mut hasher);
+        for (key, scores) in &self.ai_search_results {
+            key.hash(&mut hasher);
+            for (asset_id, score) in scores {
+                asset_id.hash(&mut hasher);
+                score.to_bits().hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    fn compute_active_assets(&self) -> Vec<Asset> {
+        let duplicates_selected = self.selection == SidebarSelection::Duplicates;
+        let duplicate_hashes = if duplicates_selected {
+            self.duplicate_hashes()
+        } else {
+            HashSet::new()
+        };
+        let similar_duplicate_ids = if duplicates_selected {
+            self.similar_duplicate_ids()
+        } else {
+            HashSet::new()
+        };
+        let scan_duplicate_hashes = if duplicates_selected && !self.duplicate_scan_similar {
+            self.scan_duplicate_hashes()
+        } else {
+            HashSet::new()
+        };
         let locked_folders = self.locked_folder_names();
         let annotations = self
             .library
@@ -1258,6 +1364,11 @@ impl Aerie {
     }
 
     pub(crate) fn palette_counts(&self) -> Vec<(String, usize)> {
+        if let Some((revision, colors)) = &*self.palette_counts_cache.borrow()
+            && *revision == self.assets_revision
+        {
+            return colors.clone();
+        }
         let mut counts = BTreeMap::new();
         for asset in &self.assets {
             if !asset.trashed
@@ -1269,10 +1380,19 @@ impl Aerie {
         let mut colors: Vec<_> = counts.into_iter().collect();
         colors.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         colors.truncate(14);
+        *self.palette_counts_cache.borrow_mut() = Some((self.assets_revision, colors.clone()));
         colors
     }
 
     pub(crate) fn reload_assets(&mut self, cx: &mut Context<Self>) {
+        self.reload_assets_impl(cx, true);
+    }
+
+    pub(crate) fn reload_assets_if_changed(&mut self, cx: &mut Context<Self>) {
+        self.reload_assets_impl(cx, false);
+    }
+
+    fn reload_assets_impl(&mut self, cx: &mut Context<Self>, force: bool) {
         let shared_root = self.library_root.read().ok().map(|root| root.clone());
         if let Some(shared_root) = shared_root {
             let needs_switch = self
@@ -1324,10 +1444,18 @@ impl Aerie {
             }
         }
         if let Some(library) = &self.library {
+            let disk_signature = library_disk_signature(&library.root);
+            if !force && disk_signature == self.library_disk_signature {
+                return;
+            }
             match library.assets() {
                 Ok(assets) => {
                     let count_changed = assets.len() != self.assets.len();
                     self.assets = assets;
+                    self.assets_revision = self.assets_revision.wrapping_add(1);
+                    self.active_assets_cache.borrow_mut().take();
+                    self.sidebar_stats_cache.borrow_mut().take();
+                    self.palette_counts_cache.borrow_mut().take();
                     self.smart_folders = library.smart_folders().unwrap_or_default();
                     let existing: HashSet<String> =
                         self.assets.iter().map(|asset| asset.id.clone()).collect();
@@ -1350,6 +1478,7 @@ impl Aerie {
                 }
                 Err(error) => self.status = format!("Could not reload library: {error:#}"),
             }
+            self.library_disk_signature = disk_signature;
         }
         cx.notify();
     }
