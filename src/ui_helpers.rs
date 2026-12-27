@@ -64,7 +64,7 @@ pub(crate) fn artwork(
             .w(width)
             .h(height)
             .bg(background)
-            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+            .child(img(path).object_fit(ObjectFit::Contain).size_full())
             .into_any_element();
     }
     let accent = match asset.kind() {

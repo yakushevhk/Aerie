@@ -6,6 +6,7 @@ enum SelectedExportMode {
     FilesOnly,
     EaglepackOnly,
     CsvOnly,
+    CsvSafeOnly,
 }
 
 impl Aerie {
@@ -142,6 +143,8 @@ impl Aerie {
                         if let Some(parent) = paths.first().cloned() {
                             app.status = "Backing up library…".into();
                             cx.notify();
+                            let control = Arc::new(aerie::library::ImportControl::default());
+                            app.backup_control = Some(control.clone());
                             let task = cx.background_spawn(async move {
                                 let name = root
                                     .file_name()
@@ -153,12 +156,13 @@ impl Aerie {
                                     name.trim_end_matches(".aerielib")
                                 ));
                                 let library = Library::open(root.clone())?;
-                                library.backup_to(&target)?;
+                                library.backup_to_with_control(&target, Some(control))?;
                                 anyhow::Ok(target)
                             });
                             cx.spawn(async move |this, cx| {
                                 let result = task.await;
                                 this.update(cx, |app, cx| {
+                                    app.backup_control = None;
                                     app.status = match result {
                                         Ok(target) => {
                                             format!("Library backup created · {}", target.display())
@@ -181,6 +185,14 @@ impl Aerie {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn cancel_backup(&mut self, cx: &mut Context<Self>) {
+        if let Some(control) = &self.backup_control {
+            control.cancel();
+            self.status = "Cancelling backup…".into();
+            cx.notify();
+        }
     }
 
     pub(crate) fn restore_library(&mut self, cx: &mut Context<Self>) {
@@ -263,6 +275,10 @@ impl Aerie {
         self.export_selected_with_mode(cx, SelectedExportMode::CsvOnly);
     }
 
+    pub(crate) fn export_selected_csv_spreadsheet_safe(&mut self, cx: &mut Context<Self>) {
+        self.export_selected_with_mode(cx, SelectedExportMode::CsvSafeOnly);
+    }
+
     fn export_selected_with_mode(&mut self, cx: &mut Context<Self>, mode: SelectedExportMode) {
         let assets: Vec<Asset> = self
             .selected_ids()
@@ -282,6 +298,7 @@ impl Aerie {
                     SelectedExportMode::FilesOnly => "Choose file export folder",
                     SelectedExportMode::EaglepackOnly => "Choose Eaglepack export folder",
                     SelectedExportMode::CsvOnly => "Choose CSV export folder",
+                    SelectedExportMode::CsvSafeOnly => "Choose spreadsheet-safe CSV export folder",
                 }
                 .into(),
             ),
@@ -293,28 +310,41 @@ impl Aerie {
                     Ok(Ok(Some(paths))) => {
                         if let Some(destination) = paths.first() {
                             let csv_path = match mode {
-                                SelectedExportMode::Bundle => destination.join("metadata.csv"),
-                                SelectedExportMode::CsvOnly => unique_export_path(
-                                    destination,
-                                    &format!(
-                                        "aerie-export-{}.csv",
-                                        Utc::now().format("%Y%m%d-%H%M%S")
-                                    ),
-                                ),
+                                SelectedExportMode::Bundle => {
+                                    unique_export_path(destination, "metadata.csv")
+                                }
+                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly => {
+                                    unique_export_path(
+                                        destination,
+                                        &format!(
+                                            "aerie-export-{}.csv",
+                                            Utc::now().format("%Y%m%d-%H%M%S")
+                                        ),
+                                    )
+                                }
                                 SelectedExportMode::FilesOnly
                                 | SelectedExportMode::EaglepackOnly => {
-                                    destination.join("metadata.csv")
+                                    unique_export_path(destination, "metadata.csv")
                                 }
                             };
                             let metadata_written = matches!(
                                 mode,
-                                SelectedExportMode::Bundle | SelectedExportMode::CsvOnly
+                                SelectedExportMode::Bundle
+                                    | SelectedExportMode::CsvOnly
+                                    | SelectedExportMode::CsvSafeOnly
                             ) && std::fs::write(
                                 &csv_path,
-                                aerie::library::asset_metadata_csv(&assets),
+                                if mode == SelectedExportMode::CsvSafeOnly {
+                                    aerie::library::asset_metadata_csv_spreadsheet_safe(&assets)
+                                } else {
+                                    aerie::library::asset_metadata_csv(&assets)
+                                },
                             )
                             .is_ok();
-                            if mode == SelectedExportMode::CsvOnly {
+                            if matches!(
+                                mode,
+                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly
+                            ) {
                                 app.status = if metadata_written {
                                     format!(
                                         "Exported {} assets to CSV · {}",
@@ -339,7 +369,10 @@ impl Aerie {
                             ) {
                                 for asset in &assets {
                                     let target = unique_export_path(destination, &asset.name);
-                                    match std::fs::copy(&asset.managed_path, target) {
+                                    match aerie::library::copy_file_no_overwrite(
+                                        &asset.managed_path,
+                                        &target,
+                                    ) {
                                         Ok(_) => exported += 1,
                                         Err(_) => failed += 1,
                                     }
@@ -401,7 +434,9 @@ impl Aerie {
                                         format!("Exported {exported} assets · {failed} failed")
                                     }
                                 }
-                                SelectedExportMode::CsvOnly => unreachable!(),
+                                SelectedExportMode::CsvOnly | SelectedExportMode::CsvSafeOnly => {
+                                    unreachable!()
+                                }
                             };
                         }
                     }

@@ -17,24 +17,45 @@ fn parse_timestamp(input: &str) -> Option<f64> {
         return None;
     }
     let time_parts = parts[0].split(':').collect::<Vec<_>>();
+    if time_parts
+        .iter()
+        .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
     let (hours, minutes, seconds) = match time_parts.as_slice() {
-        [minutes, seconds] => (
-            0.0,
-            minutes.parse::<f64>().ok()?,
-            seconds.parse::<f64>().ok()?,
+        [minutes, seconds] if minutes.len() == 2 && seconds.len() == 2 => (
+            0_u64,
+            minutes.parse::<u64>().ok()?,
+            seconds.parse::<u64>().ok()?,
         ),
-        [hours, minutes, seconds] => (
-            hours.parse::<f64>().ok()?,
-            minutes.parse::<f64>().ok()?,
-            seconds.parse::<f64>().ok()?,
-        ),
+        [hours, minutes, seconds]
+            if !hours.is_empty() && minutes.len() == 2 && seconds.len() == 2 =>
+        {
+            (
+                hours.parse::<u64>().ok()?,
+                minutes.parse::<u64>().ok()?,
+                seconds.parse::<u64>().ok()?,
+            )
+        }
         _ => return None,
     };
-    let fraction = parts
-        .get(1)
-        .and_then(|fraction| format!("0.{fraction}").parse::<f64>().ok())
-        .unwrap_or(0.0);
-    Some(hours * 3600.0 + minutes * 60.0 + seconds + fraction)
+    if minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+    let fraction = match parts.get(1) {
+        Some(fraction)
+            if !fraction.is_empty()
+                && fraction.len() <= 6
+                && fraction.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            format!("0.{fraction}").parse::<f64>().ok()?
+        }
+        Some(_) => return None,
+        None => 0.0,
+    };
+    let seconds = hours as f64 * 3600.0 + minutes as f64 * 60.0 + seconds as f64 + fraction;
+    seconds.is_finite().then_some(seconds)
 }
 
 fn strip_subtitle_markup(input: &str) -> String {
@@ -58,6 +79,7 @@ fn strip_subtitle_markup(input: &str) -> String {
 }
 
 pub fn parse_subtitles(input: &str) -> Vec<SubtitleCue> {
+    let input = input.trim_start_matches('\u{feff}');
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
     let mut cues = Vec::new();
     for block in normalized.split("\n\n") {
@@ -123,8 +145,22 @@ pub fn read_subtitle_file(path: &Path) -> Result<Vec<SubtitleCue>> {
             MAX_SUBTITLE_BYTES / 1024 / 1024
         );
     }
-    let bytes = std::fs::read(path)
-        .with_context(|| format!("failed to read subtitle file {}", path.display()))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(
+            &mut std::fs::File::open(path)
+                .with_context(|| format!("failed to open subtitle file {}", path.display()))?,
+            MAX_SUBTITLE_BYTES.saturating_add(1),
+        ),
+        &mut bytes,
+    )
+    .with_context(|| format!("failed to read subtitle file {}", path.display()))?;
+    if bytes.len() as u64 > MAX_SUBTITLE_BYTES {
+        bail!(
+            "subtitle file exceeds the {} MiB safety limit",
+            MAX_SUBTITLE_BYTES / 1024 / 1024
+        );
+    }
     let text = String::from_utf8_lossy(&bytes);
     Ok(parse_subtitles(&text))
 }
@@ -173,5 +209,19 @@ mod tests {
     fn rejects_invalid_or_reversed_cues() {
         assert!(parse_subtitles("1\n00:00:02,000 --> 00:00:01,000\nBad\n").is_empty());
         assert!(parse_subtitles("not subtitles").is_empty());
+        assert!(parse_subtitles("1\n00:61:00,000 --> 00:62:01,000\nBad\n").is_empty());
+        assert!(parse_subtitles("1\n00:00:NaN,000 --> 00:00:01,000\nBad\n").is_empty());
+    }
+
+    #[test]
+    fn parses_bom_and_chooses_latest_overlapping_cue() {
+        let cues = parse_subtitles(
+            "\u{feff}1\n00:00:01,000 --> 00:00:04,000\nOuter\n\n2\n00:00:02,000 --> 00:00:03,000\nInner\n",
+        );
+        assert_eq!(cues.len(), 2);
+        assert_eq!(active_subtitle_text(&cues, 1.5), Some("Outer"));
+        assert_eq!(active_subtitle_text(&cues, 2.5), Some("Inner"));
+        assert_eq!(active_subtitle_text(&cues, 3.5), Some("Outer"));
+        assert_eq!(active_subtitle_text(&cues, 4.0), None);
     }
 }

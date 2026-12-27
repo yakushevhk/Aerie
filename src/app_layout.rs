@@ -1182,6 +1182,18 @@ impl Aerie {
                     } else {
                         Vec::new()
                     })
+                    .children(if self.backup_control.is_some() {
+                        vec![
+                            Button::new("cancel-backup")
+                                .danger()
+                                .small()
+                                .label(tr("Cancel backup"))
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_backup(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .children(
                         if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
                             vec![
@@ -1863,6 +1875,7 @@ impl Aerie {
                     .p_3()
                     .children(self.show_card_names.then(|| {
                         div()
+                            .h(px(20.0))
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(th(0x252830, 0xe8ebef)))
@@ -1872,13 +1885,16 @@ impl Aerie {
                     }))
                     .children(self.show_card_metadata.then(|| {
                         div()
+                            .h(px(16.0))
                             .text_xs()
                             .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .text_ellipsis()
                             .child(meta)
                             .into_any_element()
                     }))
                     .children(self.show_card_metadata.then(|| {
                         h_flex()
+                            .h(px(12.0))
                             .gap_1()
                             .children(asset.palette.iter().take(4).filter_map(|color| {
                                 parse_hex(color).map(|parsed| {
@@ -1926,12 +1942,12 @@ impl Aerie {
         let compact_chrome = window.viewport_size().width.as_f32() < 1360.0;
         let panel_width = 42.0
             + if self.show_sidebar { 252.0 } else { 0.0 }
-            + if self.show_inspector && !compact_chrome {
-                322.0
+            + if self.show_inspector {
+                if compact_chrome { 280.0 } else { 322.0 }
             } else {
                 0.0
             };
-        let available_width = (window.viewport_size().width.as_f32() - panel_width).max(420.0);
+        let available_width = (window.viewport_size().width.as_f32() - panel_width).max(220.0);
         match self.layout_mode {
             LayoutMode::Grid => {
                 let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
@@ -2248,10 +2264,12 @@ impl Aerie {
             .into_any_element()
     }
 
-    pub(crate) fn inspector(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn inspector(&self, compact_chrome: bool, cx: &mut Context<Self>) -> AnyElement {
+        let panel_width = if compact_chrome { 280.0 } else { 322.0 };
+        let content_width = panel_width - 34.0;
         let panel = v_flex()
             .id("inspector-panel")
-            .w(px(322.0))
+            .w(px(panel_width))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(th(0xfbfbfc, 0x24262d)))
@@ -2279,7 +2297,7 @@ impl Aerie {
 
         let preview = artwork(
             &asset,
-            px(288.0),
+            px(content_width),
             px(190.0),
             true,
             self.thumbnail_background,

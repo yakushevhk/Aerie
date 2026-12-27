@@ -456,6 +456,7 @@ struct Aerie {
     dependencies_open: bool,
     pending_restore: Option<PathBuf>,
     import_control: Option<Arc<ImportControl>>,
+    backup_control: Option<Arc<ImportControl>>,
     pending_import_resume: Vec<PathBuf>,
     import_errors: Vec<String>,
     status: String,
@@ -1268,6 +1269,7 @@ impl Aerie {
             dependencies_open: false,
             pending_restore: None,
             import_control: None,
+            backup_control: None,
             pending_import_resume: Vec::new(),
             import_errors: Vec::new(),
             status,
@@ -1439,7 +1441,7 @@ impl Render for Aerie {
         let grid = self.grid(&assets, window, cx);
         let duplicate_bar = self.duplicate_resolution_bar(cx);
         let import_error_bar = self.import_error_bar(cx);
-        let inspector = self.inspector(cx);
+        let inspector = self.inspector(compact_chrome, cx);
 
         div()
             .id("aerie-root")
@@ -1577,7 +1579,7 @@ impl Render for Aerie {
                                         .children(import_error_bar)
                                         .child(div().flex_1().min_h(px(0.0)).child(grid)),
                                 )
-                                .children(if self.show_inspector && !compact_chrome {
+                                .children(if self.show_inspector {
                                     vec![inspector]
                                 } else {
                                     Vec::new()

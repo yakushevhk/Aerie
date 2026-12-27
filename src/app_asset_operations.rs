@@ -900,10 +900,34 @@ impl Aerie {
         let temporary = objects_directory.join(format!("{}.subtitles.tmp", asset.id));
         let target = objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
         std::fs::copy(source, &temporary)?;
-        aerie::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+        let rollback_id = uuid::Uuid::new_v4().simple().to_string();
+        let mut rollback_paths = Vec::new();
+        for extension in ["vtt", "srt"] {
+            let existing = objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
+            if existing.is_file() {
+                let rollback = objects_directory.join(format!(
+                    ".{}.{rollback_id}.subtitles-rollback.{extension}",
+                    asset.id
+                ));
+                if let Err(error) = std::fs::rename(&existing, &rollback) {
+                    for (restored, rollback) in rollback_paths.iter().rev() {
+                        let _ = std::fs::rename(rollback, restored);
+                    }
+                    let _ = std::fs::remove_file(&temporary);
+                    return Err(error.into());
+                }
+                rollback_paths.push((existing, rollback));
+            }
+        }
         if let Err(error) = std::fs::rename(&temporary, &target) {
+            for (restored, rollback) in rollback_paths.iter().rev() {
+                let _ = std::fs::rename(rollback, restored);
+            }
             let _ = std::fs::remove_file(&temporary);
             return Err(error.into());
+        }
+        for (_, rollback) in rollback_paths {
+            let _ = std::fs::remove_file(rollback);
         }
         *self.video_subtitle_cache.borrow_mut() = (None, Rc::new(Vec::new()));
         Ok(cues.len())

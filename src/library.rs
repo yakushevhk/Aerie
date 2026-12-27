@@ -22,12 +22,131 @@ use uuid::Uuid;
 use wait_timeout::ChildExt;
 use walkdir::WalkDir;
 
+fn portable_component_path(path: &Path) -> Result<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            bail!("library path contains a non-portable component");
+        };
+        let part = part
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("library path is not valid UTF-8"))?;
+        if part.is_empty() || part == "." || part == ".." || part.contains(['/', '\\']) {
+            bail!("library path contains an unsafe component");
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        bail!("library path is empty");
+    }
+    Ok(parts.join("/"))
+}
+
+fn legacy_library_relative(path: &Path) -> Option<PathBuf> {
+    let mut components = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(part) => components.push(part.to_str()?.to_string()),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
+            std::path::Component::CurDir | std::path::Component::ParentDir => return None,
+        }
+    }
+    for (index, component) in components.iter().enumerate().rev() {
+        if matches!(component.as_str(), "objects" | "thumbnails" | "history")
+            && index + 1 < components.len()
+        {
+            return Some(components[index..].iter().collect::<PathBuf>());
+        }
+    }
+    None
+}
+
+fn library_storage_path(root: &Path, path: &Path) -> Result<String> {
+    let relative = if path.is_absolute() {
+        if let Ok(relative) = path.strip_prefix(root) {
+            relative.to_path_buf()
+        } else {
+            legacy_library_relative(path).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "managed library path is outside the library root: {}",
+                    path.display()
+                )
+            })?
+        }
+    } else {
+        path.to_path_buf()
+    };
+    let portable = portable_component_path(&relative)?;
+    if !matches!(
+        portable.split('/').next(),
+        Some("objects" | "thumbnails" | "history")
+    ) {
+        bail!("managed library path is outside objects/thumbnails/history");
+    }
+    Ok(portable)
+}
+
+fn validated_library_join(root: &Path, portable: &str) -> Result<PathBuf> {
+    let relative = Path::new(portable);
+    portable_component_path(relative)?;
+    let mut cursor = root.to_path_buf();
+    for component in relative.components() {
+        cursor.push(component.as_os_str());
+        if let Ok(metadata) = fs::symlink_metadata(&cursor)
+            && metadata.file_type().is_symlink()
+        {
+            bail!(
+                "managed library path crosses a symlink: {}",
+                cursor.display()
+            );
+        }
+    }
+    let candidate = root.join(relative);
+    if candidate.exists() {
+        let canonical_root = fs::canonicalize(root)?;
+        let canonical = fs::canonicalize(&candidate)?;
+        if !canonical.starts_with(canonical_root) {
+            bail!("managed library path escapes the library root");
+        }
+    }
+    Ok(candidate)
+}
+
+fn rebase_library_path(root: &Path, stored: &str) -> Result<PathBuf> {
+    let portable = library_storage_path(root, Path::new(stored))?;
+    validated_library_join(root, &portable)
+}
+
+fn portable_asset(asset: &Asset, root: &Path) -> Result<Asset> {
+    let mut portable = asset.clone();
+    portable.managed_path = PathBuf::from(library_storage_path(root, &asset.managed_path)?);
+    portable.thumbnail_path = asset
+        .thumbnail_path
+        .as_ref()
+        .map(|path| library_storage_path(root, path).map(PathBuf::from))
+        .transpose()?;
+    Ok(portable)
+}
+
 fn csv_field(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.to_string()
     }
+}
+
+fn spreadsheet_safe_csv_field(value: &str) -> String {
+    let protected = if value
+        .chars()
+        .next()
+        .is_some_and(|character| matches!(character, '=' | '+' | '-' | '@' | '\t' | '\r' | ' '))
+    {
+        format!("'{value}")
+    } else {
+        value.to_string()
+    };
+    csv_field(&protected)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +174,95 @@ impl ExportImageFormat {
     }
 }
 
+pub fn sanitize_portable_file_name(input: &str, fallback: &str) -> String {
+    let sanitized = input
+        .chars()
+        .map(|character| {
+            if matches!(character, '/' | '\\' | '\0') || character.is_control() {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect::<String>()
+        .trim_matches(['.', ' '])
+        .chars()
+        .take(180)
+        .collect::<String>();
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        fallback.to_string()
+    } else {
+        sanitized
+    }
+}
+
+pub fn validate_portable_file_name(input: &str) -> Result<()> {
+    if input.is_empty()
+        || input == "."
+        || input == ".."
+        || input.contains(['/', '\\', '\0'])
+        || input.chars().any(char::is_control)
+        || input.len() > 255
+    {
+        bail!("unsafe portable file name: {input:?}");
+    }
+    Ok(())
+}
+
+fn safe_archive_file_name(asset: &Asset) -> String {
+    let extension = sanitize_portable_file_name(&asset.extension, "bin");
+    let stem = asset
+        .name
+        .strip_suffix(&format!(".{}", asset.extension))
+        .unwrap_or(&asset.name);
+    format!("{}.{extension}", sanitize_portable_file_name(stem, "asset"))
+}
+
+fn publish_temporary_file_no_overwrite(temporary: &Path, target: &Path) -> Result<()> {
+    match fs::hard_link(temporary, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(temporary);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = fs::remove_file(temporary);
+            if target.exists() {
+                bail!("export destination already exists: {}", target.display());
+            }
+            Err(error).with_context(|| {
+                format!("could not publish export atomically: {}", target.display())
+            })
+        }
+    }
+}
+
+pub fn copy_file_no_overwrite(source: &Path, target: &Path) -> Result<()> {
+    if target.exists() {
+        bail!("export destination already exists: {}", target.display());
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("export destination has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(
+        ".aerie-copying-{}-{}",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    ));
+    let mut cleanup = TemporaryFileCleanup::new(temporary.clone());
+    atomic_copy_file_with_sha256(source, &temporary, &|| false)?;
+    publish_temporary_file_no_overwrite(&temporary, target)?;
+    cleanup.commit();
+    Ok(())
+}
+
 pub fn unique_export_path(directory: &Path, name: &str) -> PathBuf {
-    let candidate = directory.join(name);
+    let name = sanitize_portable_file_name(name, "asset");
+    let candidate = directory.join(&name);
     if !candidate.exists() {
         return candidate;
     }
-    let path = Path::new(name);
+    let path = Path::new(&name);
     let stem = path
         .file_stem()
         .and_then(|value| value.to_str())
@@ -120,9 +322,10 @@ pub fn export_raster_image_with_options(
             bail!("export dimensions must be between 1 and 32768 pixels");
         }
     }
-    let decoded = open_image_guessed(source)?;
-    let source_width = decoded.width().max(1);
-    let source_height = decoded.height().max(1);
+    let (source_width, source_height) = image::image_dimensions(source)
+        .with_context(|| format!("could not read image dimensions: {}", source.display()))?;
+    let source_width = source_width.max(1);
+    let source_height = source_height.max(1);
     let scale = match (max_width, max_height) {
         (None, None) => 1.0,
         (width, height) => {
@@ -132,7 +335,7 @@ pub fn export_raster_image_with_options(
             let height_scale = height
                 .map(|value| value as f64 / source_height as f64)
                 .unwrap_or(f64::INFINITY);
-            width_scale.min(height_scale)
+            width_scale.min(height_scale).min(1.0)
         }
     };
     if !scale.is_finite() || scale <= 0.0 {
@@ -143,6 +346,7 @@ pub fn export_raster_image_with_options(
     if u64::from(target_width) * u64::from(target_height) > 100_000_000 {
         bail!("export dimensions exceed the 100 megapixel safety limit");
     }
+    let decoded = open_image_guessed(source)?;
     let decoded = if target_width == source_width && target_height == source_height {
         decoded
     } else {
@@ -179,11 +383,13 @@ pub fn export_raster_image_with_options(
         decoded
     };
     fs::create_dir_all(destination_directory)?;
-    let stem = Path::new(file_stem)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or("image");
+    let stem = sanitize_portable_file_name(
+        Path::new(file_stem)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("image"),
+        "image",
+    );
     let dimension_suffix = if max_width.is_some() || max_height.is_some() {
         format!("-{target_width}x{target_height}")
     } else {
@@ -193,13 +399,27 @@ pub fn export_raster_image_with_options(
         destination_directory,
         &format!("{stem}{dimension_suffix}.{}", format.extension()),
     );
-    let temporary = target.with_extension("aerie-exporting");
+    let temporary = destination_directory.join(format!(
+        ".aerie-exporting-{}-{}",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    ));
+    let mut cleanup = TemporaryFileCleanup::new(temporary.clone());
     output.save_with_format(&temporary, format.image_format())?;
-    fs::rename(&temporary, &target)?;
+    publish_temporary_file_no_overwrite(&temporary, &target)?;
+    cleanup.commit();
     Ok(target)
 }
 
 pub fn asset_metadata_csv(assets: &[Asset]) -> String {
+    asset_metadata_csv_with_mode(assets, false)
+}
+
+pub fn asset_metadata_csv_spreadsheet_safe(assets: &[Asset]) -> String {
+    asset_metadata_csv_with_mode(assets, true)
+}
+
+fn asset_metadata_csv_with_mode(assets: &[Asset], spreadsheet_safe: bool) -> String {
     let mut csv = String::from(
         "id,name,extension,mime,size_bytes,width,height,duration_seconds,rating,tags,folders,notes,url,attribution,license,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,imported_at,modified_at,trashed\n",
     );
@@ -258,7 +478,13 @@ pub fn asset_metadata_csv(assets: &[Asset]) -> String {
                 asset.trashed.to_string(),
             ]
             .iter()
-            .map(|value| csv_field(value))
+            .map(|value| {
+                if spreadsheet_safe {
+                    spreadsheet_safe_csv_field(value)
+                } else {
+                    csv_field(value)
+                }
+            })
             .collect::<Vec<_>>()
             .join(",")
         ));
@@ -986,6 +1212,32 @@ fn reconcile_interrupted_file_replacements(root: &Path) {
     }
 }
 
+struct TemporaryFileCleanup {
+    path: PathBuf,
+    committed: bool,
+}
+
+impl TemporaryFileCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            committed: false,
+        }
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for TemporaryFileCleanup {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 struct BackupStagingCleanup {
     path: PathBuf,
     committed: bool,
@@ -1012,9 +1264,12 @@ impl Drop for BackupStagingCleanup {
     }
 }
 
-fn copy_backup_files(source: &Path, target: &Path) -> Result<()> {
+fn copy_backup_files(source: &Path, target: &Path, should_cancel: &dyn Fn() -> bool) -> Result<()> {
     fs::create_dir_all(target)?;
     for entry in fs::read_dir(source)? {
+        if should_cancel() {
+            bail!("library backup cancelled");
+        }
         let entry = entry?;
         let name = entry.file_name();
         if matches!(
@@ -1030,9 +1285,9 @@ fn copy_backup_files(source: &Path, target: &Path) -> Result<()> {
             bail!("library backup refuses symlink {}", source_path.display());
         }
         if file_type.is_dir() {
-            copy_backup_files(&source_path, &target_path)?;
+            copy_backup_files(&source_path, &target_path, should_cancel)?;
         } else if file_type.is_file() {
-            atomic_copy_file(&source_path, &target_path)?;
+            atomic_copy_file_with_sha256(&source_path, &target_path, should_cancel)?;
         }
     }
     Ok(())
@@ -1062,6 +1317,169 @@ fn copy_restore_files(source: &Path, target: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn sha256_file(path: &Path) -> Result<(u64, String)> {
+    let mut input = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    let mut size = 0_u64;
+    loop {
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        size += read as u64;
+    }
+    Ok((size, hex::encode(hasher.finalize())))
+}
+
+fn backup_file_entries(root: &Path) -> Result<Vec<Value>> {
+    let mut entries = Vec::new();
+    for entry in WalkDir::new(root).follow_links(false) {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| anyhow::anyhow!("backup file escaped the staging root"))?;
+        let portable = portable_component_path(relative)?;
+        if matches!(
+            portable.as_str(),
+            "library.db" | "library.db-wal" | "library.db-shm" | "backup-manifest.json"
+        ) || portable.starts_with("cache/")
+            || portable.starts_with("incoming/")
+        {
+            continue;
+        }
+        let (size, sha256) = sha256_file(path)?;
+        entries.push(json!({
+            "path": portable,
+            "size": size,
+            "sha256": sha256,
+        }));
+    }
+    entries.sort_by(|left, right| {
+        left["path"]
+            .as_str()
+            .unwrap_or_default()
+            .cmp(right["path"].as_str().unwrap_or_default())
+    });
+    Ok(entries)
+}
+
+fn write_backup_manifest(root: &Path) -> Result<()> {
+    let files = backup_file_entries(root)?;
+    atomic_write_file(
+        &root.join("backup-manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "format": "aerielib-backup-v2",
+            "createdAt": Utc::now().to_rfc3339(),
+            "sqliteBackup": "online",
+            "integrityCheck": "ok",
+            "files": files,
+        }))?
+        .as_slice(),
+    )
+}
+
+fn verify_backup_manifest(root: &Path) -> Result<()> {
+    let manifest: Value = serde_json::from_slice(&fs::read(root.join("backup-manifest.json"))?)?;
+    if manifest.get("format").and_then(Value::as_str) != Some("aerielib-backup-v2") {
+        bail!("backup manifest is missing the v2 file verification manifest");
+    }
+    let files = manifest
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("backup manifest file list is missing"))?;
+    for entry in files {
+        let portable = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("backup manifest file path is invalid"))?;
+        portable_component_path(Path::new(portable))?;
+        let expected_size = entry
+            .get("size")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow::anyhow!("backup manifest file size is invalid"))?;
+        let expected_sha = entry
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("backup manifest file hash is invalid"))?;
+        let path = validated_library_join(root, portable)?;
+        let (size, sha256) = sha256_file(&path)
+            .with_context(|| format!("backup file is missing or unreadable: {portable}"))?;
+        if size != expected_size || sha256 != expected_sha {
+            bail!("backup file verification failed: {portable}");
+        }
+    }
+    Ok(())
+}
+
+fn verify_backup_asset_objects(database: &Connection, root: &Path) -> Result<()> {
+    let mut stmt = database.prepare("SELECT managed_path,sha256 FROM assets")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (managed_path, expected_sha) in rows {
+        let path = validated_library_join(root, &managed_path)?;
+        let (_, sha256) = sha256_file(&path).with_context(|| {
+            format!("database references a missing or unreadable object in backup: {managed_path}")
+        })?;
+        if sha256 != expected_sha {
+            bail!("backup object content does not match the database hash: {managed_path}");
+        }
+    }
+    Ok(())
+}
+
+fn copy_stream_with_cancellation<R: std::io::Read, W: std::io::Write>(
+    input: &mut R,
+    output: &mut W,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<u64> {
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    let mut copied = 0_u64;
+    loop {
+        if should_cancel() {
+            bail!("export cancelled");
+        }
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        output.write_all(&buffer[..read])?;
+        copied += read as u64;
+    }
+    Ok(copied)
+}
+
+fn backup_payload_bytes(root: &Path) -> Result<u64> {
+    let mut total = 0_u64;
+    for entry in WalkDir::new(root).follow_links(false) {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|_| anyhow::anyhow!("backup payload escaped the library root"))?;
+        let portable = portable_component_path(relative)?;
+        if matches!(portable.as_str(), "library.db-wal" | "library.db-shm")
+            || portable.starts_with("cache/")
+            || portable.starts_with("incoming/")
+        {
+            continue;
+        }
+        total = total.saturating_add(entry.metadata()?.len());
+    }
+    Ok(total)
 }
 
 fn integrity_check_database(path: &Path) -> Result<()> {
@@ -1377,6 +1795,52 @@ impl Drop for RestoreTargetGuard {
     }
 }
 
+fn migrate_portable_library_paths(conn: &Connection, root: &Path) -> Result<()> {
+    let mut stmt = conn.prepare("SELECT id,managed_path,thumbnail_path FROM assets")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (id, managed_path, thumbnail_path) in rows {
+        let portable_managed = library_storage_path(root, Path::new(&managed_path))?;
+        let portable_thumbnail = thumbnail_path
+            .as_deref()
+            .map(|path| library_storage_path(root, Path::new(path)))
+            .transpose()?;
+        conn.execute(
+            "UPDATE assets SET managed_path=?2,thumbnail_path=?3 WHERE id=?1",
+            params![id, portable_managed, portable_thumbnail],
+        )?;
+    }
+
+    let mut stmt = conn.prepare("SELECT seq,asset_json,backup_path FROM image_edit_history")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (seq, asset_json, backup_path) in rows {
+        let asset: Asset = serde_json::from_str(&asset_json)
+            .context("portable migration found malformed image edit history metadata")?;
+        let portable_asset_json = serde_json::to_string(&portable_asset(&asset, root)?)?;
+        let portable_backup = library_storage_path(root, Path::new(&backup_path))?;
+        conn.execute(
+            "UPDATE image_edit_history SET asset_json=?2,backup_path=?3 WHERE seq=?1",
+            params![seq, portable_asset_json, portable_backup],
+        )?;
+    }
+    Ok(())
+}
+
 impl Library {
     pub fn default_root() -> PathBuf {
         dirs::data_local_dir()
@@ -1400,6 +1864,7 @@ impl Library {
         fs::create_dir_all(root.join("thumbnails"))?;
         fs::create_dir_all(root.join("metadata"))?;
         fs::create_dir_all(root.join("history"))?;
+        let root = fs::canonicalize(&root).unwrap_or(root);
         let conn = Connection::open(root.join("library.db"))?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -1609,6 +2074,7 @@ impl Library {
             conn.execute("ALTER TABLE tag_groups ADD COLUMN position INTEGER", [])?;
         }
         reconcile_interrupted_imports(&conn, &root)?;
+        migrate_portable_library_paths(&conn, &root)?;
         Ok(Self { root, conn })
     }
 
@@ -1618,8 +2084,8 @@ impl Library {
             &fs::read(&manifest_path)
                 .context("backup manifest is missing; refusing unverified restore")?,
         )?;
-        if manifest.get("format").and_then(Value::as_str) != Some("aerielib-backup-v1") {
-            bail!("unsupported backup format");
+        if manifest.get("format").and_then(Value::as_str) != Some("aerielib-backup-v2") {
+            bail!("unsupported or unverified backup format");
         }
         integrity_check_database(&backup.join("library.db"))?;
         let _restore_guard = RestoreTargetGuard::begin(target)?;
@@ -1645,6 +2111,7 @@ impl Library {
         };
         let result = (|| -> Result<()> {
             copy_restore_files(backup, &staging)?;
+            verify_backup_manifest(&staging)?;
             integrity_check_database(&staging.join("library.db"))?;
             marker_state("staged")?;
             if target.exists() {
@@ -1668,6 +2135,14 @@ impl Library {
     }
 
     pub fn backup_to(&self, target: &Path) -> Result<()> {
+        self.backup_to_with_control(target, None)
+    }
+
+    pub fn backup_to_with_control(
+        &self,
+        target: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<()> {
         if target.exists() {
             bail!("backup destination already exists");
         }
@@ -1675,13 +2150,33 @@ impl Library {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("backup destination has no parent"))?;
         fs::create_dir_all(parent)?;
+        let canonical_source = fs::canonicalize(&self.root)?;
+        let canonical_parent = fs::canonicalize(parent)?;
+        let destination_name = target
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("backup destination has no directory name"))?;
+        let canonical_destination = canonical_parent.join(destination_name);
+        if canonical_destination == canonical_source
+            || canonical_destination.starts_with(&canonical_source)
+        {
+            bail!("backup destination must not be the library or inside it");
+        }
+        if control
+            .as_ref()
+            .is_some_and(|control| control.is_cancelled())
+        {
+            bail!("library backup cancelled");
+        }
+        ensure_copy_disk_budget(parent, backup_payload_bytes(&self.root)?)?;
         let staging = parent.join(format!(
             ".aerie-backup-incomplete-{}",
             Uuid::new_v4().simple()
         ));
         let mut cleanup = BackupStagingCleanup::new(staging.clone());
-        copy_backup_files(&self.root, &staging)?;
         let database = staging.join("library.db");
+        if let Some(parent) = database.parent() {
+            fs::create_dir_all(parent)?;
+        }
         let mut destination = Connection::open(&database)?;
         {
             let backup = rusqlite::backup::Backup::new(&self.conn, &mut destination)?;
@@ -1692,17 +2187,20 @@ impl Library {
         if integrity != "ok" {
             bail!("backup database integrity check failed: {integrity}");
         }
+        if control
+            .as_ref()
+            .is_some_and(|control| control.is_cancelled())
+        {
+            bail!("library backup cancelled");
+        }
+        copy_backup_files(&self.root, &staging, &|| {
+            control
+                .as_ref()
+                .is_some_and(|control| control.is_cancelled())
+        })?;
+        verify_backup_asset_objects(&destination, &staging)?;
         drop(destination);
-        atomic_write_file(
-            &staging.join("backup-manifest.json"),
-            serde_json::to_vec_pretty(&json!({
-                "format": "aerielib-backup-v1",
-                "createdAt": Utc::now().to_rfc3339(),
-                "sqliteBackup": "online",
-                "integrityCheck": "ok"
-            }))?
-            .as_slice(),
-        )?;
+        write_backup_manifest(&staging)?;
         fs::rename(&staging, target)?;
         cleanup.commit();
         Ok(())
@@ -1967,6 +2465,20 @@ impl Library {
     }
 
     pub fn export_eagle_library(&self, assets: &[Asset], destination: &Path) -> Result<()> {
+        if destination.exists() {
+            bail!("Eagle library export destination already exists");
+        }
+        let parent = destination
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Eagle library export destination has no parent"))?;
+        fs::create_dir_all(parent)?;
+        let staging_directory = parent.join(format!(
+            ".aerie-library-export-incomplete-{}",
+            Uuid::new_v4().simple()
+        ));
+        let mut cleanup = BackupStagingCleanup::new(staging_directory.clone());
+        let publish_target = destination.to_path_buf();
+        let destination = staging_directory.as_path();
         fs::create_dir_all(destination.join("images"))?;
         let temporary_pack = destination.join(format!(
             ".aerie-export-{}.eaglepack",
@@ -2035,14 +2547,58 @@ impl Library {
             Ok(())
         })();
         let _ = fs::remove_file(&temporary_pack);
-        result
+        result?;
+        fs::rename(&staging_directory, &publish_target)?;
+        cleanup.commit();
+        Ok(())
     }
 
     pub fn export_eaglepack(&self, assets: &[Asset], destination: &Path) -> Result<()> {
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+        self.export_eaglepack_with_control(assets, destination, None)
+    }
+
+    pub fn export_eaglepack_with_control(
+        &self,
+        assets: &[Asset],
+        destination: &Path,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<()> {
+        if destination.exists() {
+            bail!("eaglepack destination already exists");
         }
-        let output = fs::File::create(destination)?;
+        let parent = destination
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("eaglepack destination has no parent"))?;
+        fs::create_dir_all(parent)?;
+        let total_bytes = assets
+            .iter()
+            .map(|asset| {
+                let original = fs::metadata(&asset.managed_path)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0);
+                let thumbnail = asset
+                    .thumbnail_path
+                    .as_ref()
+                    .and_then(|path| fs::metadata(path).ok())
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0);
+                original.saturating_add(thumbnail)
+            })
+            .fold(0_u64, u64::saturating_add);
+        ensure_copy_disk_budget(parent, total_bytes.saturating_add(1024 * 1024))?;
+        if control
+            .as_ref()
+            .is_some_and(|control| control.is_cancelled())
+        {
+            bail!("export cancelled");
+        }
+        let temporary = parent.join(format!(
+            ".aerie-writing-{}-{}.eaglepack",
+            std::process::id(),
+            Uuid::new_v4().simple()
+        ));
+        let mut cleanup = TemporaryFileCleanup::new(temporary.clone());
+        let output = fs::File::create(&temporary)?;
         let mut zip = zip::ZipWriter::new(output);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
@@ -2188,8 +2744,14 @@ impl Library {
             let prefix = format!("{}.info", asset.id);
             zip.start_file(format!("{prefix}/metadata.json"), options)?;
             zip.write_all(serde_json::to_string_pretty(&metadata)?.as_bytes())?;
-            zip.start_file(format!("{prefix}/{}", asset.name), options)?;
-            zip.write_all(&fs::read(&asset.managed_path)?)?;
+            let archive_name = safe_archive_file_name(asset);
+            zip.start_file(format!("{prefix}/{archive_name}"), options)?;
+            let mut original = fs::File::open(&asset.managed_path)?;
+            copy_stream_with_cancellation(&mut original, &mut zip, &|| {
+                control
+                    .as_ref()
+                    .is_some_and(|control| control.is_cancelled())
+            })?;
             if let Some(objects_directory) = asset.managed_path.parent()
                 && let Some(subtitle_path) =
                     crate::subtitles::subtitle_sidecar_path(objects_directory, &asset.id)
@@ -2199,13 +2761,24 @@ impl Library {
                     .name
                     .strip_suffix(&format!(".{}", asset.extension))
                     .unwrap_or(&asset.name);
+                let stem = sanitize_portable_file_name(stem, "asset");
                 zip.start_file(format!("{prefix}/{stem}.{extension}"), options)?;
-                zip.write_all(&fs::read(&subtitle_path)?)?;
+                let mut subtitle = fs::File::open(&subtitle_path)?;
+                copy_stream_with_cancellation(&mut subtitle, &mut zip, &|| {
+                    control
+                        .as_ref()
+                        .is_some_and(|control| control.is_cancelled())
+                })?;
             }
             if let Some(thumbnail) = &asset.thumbnail_path {
                 if thumbnail.is_file() {
                     zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
-                    zip.write_all(&fs::read(thumbnail)?)?;
+                    let mut thumbnail_file = fs::File::open(thumbnail)?;
+                    copy_stream_with_cancellation(&mut thumbnail_file, &mut zip, &|| {
+                        control
+                            .as_ref()
+                            .is_some_and(|control| control.is_cancelled())
+                    })?;
                 }
             }
         }
@@ -2239,7 +2812,9 @@ impl Library {
         });
         zip.start_file("pack.json", options)?;
         zip.write_all(serde_json::to_string_pretty(&pack)?.as_bytes())?;
-        zip.finish()?;
+        drop(zip.finish()?);
+        publish_temporary_file_no_overwrite(&temporary, destination)?;
+        cleanup.commit();
         Ok(())
     }
 
@@ -2387,8 +2962,17 @@ impl Library {
         } else {
             format!("{name}.{ext}")
         };
+        validate_portable_file_name(&original_name)?;
         let original = info_dir.join(&original_name);
-        if !original.is_file() {
+        let original_metadata = fs::symlink_metadata(&original)
+            .with_context(|| format!("original file missing: {}", original.display()))?;
+        if original_metadata.file_type().is_symlink() {
+            bail!(
+                "original file must not be a symlink: {}",
+                original.display()
+            );
+        }
+        if !original_metadata.file_type().is_file() {
             bail!("original file missing: {}", original.display());
         }
         let requested_id = metadata.get("id").and_then(Value::as_str);
@@ -2546,18 +3130,49 @@ impl Library {
         }
         self.update_asset(&asset)?;
         if let Some(objects_directory) = asset.managed_path.parent() {
-            crate::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
-            for extension in ["srt", "vtt"] {
-                let source = info_dir.join(format!("{name}.{extension}"));
-                if source.is_file()
+            let incoming = ["srt", "vtt"].into_iter().find_map(|extension| {
+                let source_name = format!("{name}.{extension}");
+                if validate_portable_file_name(&source_name).is_err() {
+                    return None;
+                }
+                let source = info_dir.join(source_name);
+                (source.is_file()
                     && crate::subtitles::read_subtitle_file(&source)
                         .map(|cues| !cues.is_empty())
-                        .unwrap_or(false)
-                {
-                    let target =
-                        objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
-                    let _ = fs::copy(&source, target);
-                    break;
+                        .unwrap_or(false))
+                .then_some((source, extension))
+            });
+            if let Some((source, extension)) = incoming {
+                let temporary = objects_directory.join(format!(
+                    ".{}.subtitles-importing-{}",
+                    asset.id,
+                    Uuid::new_v4().simple()
+                ));
+                fs::copy(&source, &temporary)?;
+                let rollback_id = Uuid::new_v4().simple().to_string();
+                let mut rollback_paths = Vec::new();
+                for old_extension in ["vtt", "srt"] {
+                    let existing =
+                        objects_directory.join(format!("{}.subtitles.{old_extension}", asset.id));
+                    if existing.is_file() {
+                        let rollback = objects_directory.join(format!(
+                            ".{}.{rollback_id}.subtitles-rollback.{old_extension}",
+                            asset.id
+                        ));
+                        fs::rename(&existing, &rollback)?;
+                        rollback_paths.push((existing, rollback));
+                    }
+                }
+                let target = objects_directory.join(format!("{}.subtitles.{extension}", asset.id));
+                if let Err(error) = fs::rename(&temporary, &target) {
+                    for (restored, rollback) in rollback_paths.iter().rev() {
+                        let _ = fs::rename(rollback, restored);
+                    }
+                    let _ = fs::remove_file(&temporary);
+                    return Err(error.into());
+                }
+                for (_, rollback) in rollback_paths {
+                    let _ = fs::remove_file(rollback);
                 }
             }
         }
@@ -2604,7 +3219,7 @@ impl Library {
         let rows = stmt.query_map([], AssetRow::from_row)?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
             .into_iter()
-            .map(AssetRow::into_asset)
+            .map(|row| row.into_asset(&self.root))
             .collect()
     }
 
@@ -3249,6 +3864,17 @@ impl Library {
         if let Some(metadata) = self.source_metadata(&source.id).map(Value::Object) {
             self.save_source_metadata(&duplicate.id, &metadata);
         }
+        if let Some(objects_directory) = source.managed_path.parent()
+            && let Some(subtitle_path) =
+                crate::subtitles::subtitle_sidecar_path(objects_directory, &source.id)
+            && let Some(extension) = subtitle_path.extension().and_then(|value| value.to_str())
+        {
+            let target = self
+                .root
+                .join("objects")
+                .join(format!("{}.subtitles.{extension}", duplicate.id));
+            let _ = fs::copy(&subtitle_path, target);
+        }
         Ok(duplicate)
     }
 
@@ -3301,7 +3927,9 @@ impl Library {
         )?;
         let rows = stmt.query_map(params![asset_id, direction], |row| row.get::<_, String>(0))?;
         for path in rows.collect::<std::result::Result<Vec<_>, _>>()? {
-            let _ = fs::remove_file(path);
+            if let Ok(path) = rebase_library_path(&self.root, &path) {
+                let _ = fs::remove_file(path);
+            }
         }
         self.conn.execute(
             "DELETE FROM image_edit_history WHERE asset_id=?1 AND direction=?2",
@@ -3341,8 +3969,8 @@ impl Library {
                 asset.id,
                 direction,
                 operation,
-                serde_json::to_string(asset)?,
-                backup_path.to_string_lossy().to_string(),
+                serde_json::to_string(&portable_asset(asset, &self.root)?)?,
+                library_storage_path(&self.root, &backup_path)?,
                 Utc::now().to_rfc3339(),
             ],
         )?;
@@ -3375,13 +4003,20 @@ impl Library {
         let Some((seq, operation, asset_json, backup_path)) = row else {
             return Ok(None);
         };
-        let asset = serde_json::from_str(&asset_json)
+        let mut asset: Asset = serde_json::from_str(&asset_json)
             .context("could not decode image edit history asset metadata")?;
+        asset.managed_path =
+            rebase_library_path(&self.root, &asset.managed_path.display().to_string())?;
+        asset.thumbnail_path = asset
+            .thumbnail_path
+            .as_ref()
+            .map(|path| rebase_library_path(&self.root, &path.display().to_string()))
+            .transpose()?;
         Ok(Some(ImageEditSnapshot {
             seq,
             operation,
             asset,
-            backup_path: PathBuf::from(backup_path),
+            backup_path: rebase_library_path(&self.root, &backup_path)?,
         }))
     }
 
@@ -3394,6 +4029,7 @@ impl Library {
                 |row| row.get::<_, String>(0),
             )
             .optional()?
+            && let Ok(path) = rebase_library_path(&self.root, &path)
         {
             let _ = fs::remove_file(path);
         }
@@ -4349,7 +4985,7 @@ impl Library {
         let mut stmt = self.conn.prepare(&format!("{ASSET_SELECT} WHERE id=?1"))?;
         stmt.query_row(params![id], AssetRow::from_row)
             .optional()?
-            .map(AssetRow::into_asset)
+            .map(|row| row.into_asset(&self.root))
             .transpose()
     }
 
@@ -5038,13 +5674,19 @@ impl Library {
     }
 
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
+        let managed_path = library_storage_path(&self.root, &asset.managed_path)?;
+        let thumbnail_path = asset
+            .thumbnail_path
+            .as_ref()
+            .map(|path| library_storage_path(&self.root, path))
+            .transpose()?;
         self.conn.execute(
             "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,attribution,license,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,palette_ratios_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33)",
             params![
                 asset.id,
                 asset.name,
-                asset.managed_path.display().to_string(),
-                asset.thumbnail_path.as_ref().map(|p| p.display().to_string()),
+                managed_path,
+                thumbnail_path,
                 asset.original_path,
                 asset.url,
                 asset.attribution,
@@ -5093,6 +5735,12 @@ impl Library {
     }
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
+        let managed_path = library_storage_path(&self.root, &asset.managed_path)?;
+        let thumbnail_path = asset
+            .thumbnail_path
+            .as_ref()
+            .map(|path| library_storage_path(&self.root, path))
+            .transpose()?;
         self.conn.execute(
             "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,pinned_json=?29,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,palette_ratios_json=?30,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27,attribution=?31,license=?32 WHERE id=?1",
             params![
@@ -5104,7 +5752,7 @@ impl Library {
                 serde_json::to_string(&asset.folders)?,
                 asset.trashed as i64,
                 asset.url,
-                asset.thumbnail_path.as_ref().map(|path| path.display().to_string()),
+                thumbnail_path,
                 serde_json::to_string(&asset.palette)?,
                 asset.width.map(|value| value as i64),
                 asset.height.map(|value| value as i64),
@@ -5118,7 +5766,7 @@ impl Library {
                 asset.bpm,
                 asset.modified_at.map(|value| value.to_rfc3339()),
                 asset.original_path,
-                asset.managed_path.display().to_string(),
+                managed_path,
                 asset.extension,
                 asset.mime,
                 asset.size_bytes as i64,
@@ -5177,6 +5825,9 @@ impl Library {
                 .join("metadata")
                 .join(format!("{}.json", asset.id)),
         );
+        if let Some(objects_directory) = asset.managed_path.parent() {
+            crate::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+        }
         Ok(())
     }
 
@@ -5197,7 +5848,7 @@ impl Library {
             .root
             .join("metadata")
             .join(format!("{}.json", asset.id));
-        let json = serde_json::to_vec_pretty(asset)?;
+        let json = serde_json::to_vec_pretty(&portable_asset(asset, &self.root)?)?;
         atomic_write_file(&path, &json)?;
         Ok(())
     }
@@ -9855,12 +10506,15 @@ impl AssetRow {
         })
     }
 
-    fn into_asset(self) -> Result<Asset> {
+    fn into_asset(self, root: &Path) -> Result<Asset> {
         Ok(Asset {
             id: self.id,
             name: self.name,
-            managed_path: PathBuf::from(self.managed_path),
-            thumbnail_path: self.thumbnail_path.map(PathBuf::from),
+            managed_path: rebase_library_path(root, &self.managed_path)?,
+            thumbnail_path: self
+                .thumbnail_path
+                .map(|path| rebase_library_path(root, &path))
+                .transpose()?,
             original_path: self.original_path,
             url: self.url,
             attribution: self.attribution,
@@ -9954,7 +10608,7 @@ mod tests {
             &root,
             "transparent.png",
             ExportImageFormat::Jpeg,
-            Some(20),
+            Some(5),
             None,
         )
         .unwrap();
@@ -9966,10 +10620,10 @@ mod tests {
             output
                 .file_name()
                 .and_then(|value| value.to_str())
-                .is_some_and(|name| name.ends_with("-20x10.jpg"))
+                .is_some_and(|name| name.ends_with("-5x3.jpg"))
         );
         let decoded = image::open(&output).unwrap().to_rgb8();
-        assert_eq!((decoded.width(), decoded.height()), (20, 10));
+        assert_eq!((decoded.width(), decoded.height()), (5, 3));
         let pixel = decoded.get_pixel(0, 0).0;
         assert!(pixel[0] > 240 && pixel[1] > 100 && pixel[2] > 100);
         let second = export_raster_image_with_options(
@@ -10646,6 +11300,325 @@ mod tests {
         );
         drop(library);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_backup_restore_rebases_paths_and_preserves_source_sentinel() {
+        let root_a = std::env::temp_dir().join(format!("aerie-portable-a-{}", Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("aerie-portable-b-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-portable-seed-{}", Uuid::new_v4()));
+        let backup = std::env::temp_dir().join(format!("aerie-portable-backup-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("portable.png");
+        image::RgbImage::from_fn(20, 10, |x, _y| {
+            if x < 10 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        })
+        .save(&seed)
+        .unwrap();
+        let mut library_a = Library::open(root_a.clone()).unwrap();
+        let asset = library_a.import_paths(&[seed]).unwrap().assets[0].clone();
+        let stored_managed: String = library_a
+            .conn
+            .query_row(
+                "SELECT managed_path FROM assets WHERE id=?1",
+                params![asset.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_managed, format!("objects/{}.png", asset.id));
+        library_a.transform_image(&asset.id, "rotate90").unwrap();
+        library_a.backup_to(&backup).unwrap();
+        let source_sentinel = fs::read(&asset.managed_path).unwrap();
+        drop(library_a);
+
+        Library::restore_backup(&backup, &root_b).unwrap();
+        let mut library_b = Library::open(root_b.clone()).unwrap();
+        let restored = library_b
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert!(restored.managed_path.starts_with(&root_b));
+        assert!(!restored.managed_path.starts_with(&root_a));
+        let undone = library_b.undo_image_edit(&asset.id).unwrap();
+        assert!(undone.managed_path.starts_with(&root_b));
+        assert_eq!(fs::read(&asset.managed_path).unwrap(), source_sentinel);
+        let stored_b: String = library_b
+            .conn
+            .query_row(
+                "SELECT managed_path FROM assets WHERE id=?1",
+                params![asset.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(stored_b.starts_with("objects/"), "{stored_b}");
+        let sidecar: Value = serde_json::from_slice(
+            &fs::read(root_b.join("metadata").join(format!("{}.json", asset.id))).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            sidecar["managed_path"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("objects/"),
+            "{sidecar}"
+        );
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(backup.join("backup-manifest.json")).unwrap())
+                .unwrap();
+        assert!(manifest["files"].as_array().unwrap().iter().any(|entry| {
+            entry["path"].as_str() == Some(&format!("objects/{}.png", asset.id))
+                && entry["sha256"]
+                    .as_str()
+                    .is_some_and(|hash| hash.len() == 64)
+        }));
+        drop(library_b);
+        fs::remove_dir_all(&root_a).unwrap();
+        let library_b = Library::open(root_b.clone()).unwrap();
+        let restored = library_b
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert!(fs::read(&restored.managed_path).unwrap().len() > 100);
+        let _ = fs::remove_dir_all(root_b);
+        let _ = fs::remove_dir_all(seed_dir);
+        let _ = fs::remove_dir_all(backup);
+    }
+
+    #[test]
+    fn legacy_absolute_paths_migrate_portably_and_unsafe_paths_fail_closed() {
+        let root = std::env::temp_dir().join(format!("aerie-legacy-paths-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-legacy-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("legacy.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([8, 8, 8]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let absolute = asset.managed_path.display().to_string();
+        library
+            .conn
+            .execute(
+                "UPDATE assets SET managed_path=?2 WHERE id=?1",
+                params![asset.id, absolute],
+            )
+            .unwrap();
+        drop(library);
+        let library = Library::open(root.clone()).unwrap();
+        let stored: String = library
+            .conn
+            .query_row(
+                "SELECT managed_path FROM assets WHERE id=?1",
+                params![asset.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, format!("objects/{}.png", asset.id));
+        drop(library);
+
+        let bad_root =
+            std::env::temp_dir().join(format!("aerie-bad-legacy-paths-{}", Uuid::new_v4()));
+        let mut bad = Library::open(bad_root.clone()).unwrap();
+        let bad_asset = bad
+            .import_paths(&[seed_dir.join("legacy.png")])
+            .unwrap()
+            .assets[0]
+            .clone();
+        bad.conn
+            .execute(
+                "UPDATE assets SET managed_path='/etc/passwd' WHERE id=?1",
+                params![bad_asset.id],
+            )
+            .unwrap();
+        drop(bad);
+        assert!(Library::open(bad_root.clone()).is_err());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+        let _ = fs::remove_dir_all(bad_root);
+    }
+
+    #[test]
+    fn backup_rejects_nested_destination_and_restore_rejects_tampered_manifest_bytes() {
+        let root = std::env::temp_dir().join(format!("aerie-backup-guard-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-backup-guard-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("guard.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([1, 2, 3]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let nested = root.join("nested-backup");
+        assert!(library.backup_to(&nested).is_err());
+        assert!(!nested.exists());
+        let cancelled_target =
+            std::env::temp_dir().join(format!("aerie-backup-cancelled-{}", Uuid::new_v4()));
+        let control = Arc::new(ImportControl::default());
+        control.cancel();
+        assert!(
+            library
+                .backup_to_with_control(&cancelled_target, Some(control))
+                .is_err()
+        );
+        assert!(!cancelled_target.exists());
+        let backup = std::env::temp_dir().join(format!("aerie-backup-tamper-{}", Uuid::new_v4()));
+        library.backup_to(&backup).unwrap();
+        let object = backup.join("objects").join(format!("{}.png", asset.id));
+        let mut bytes = fs::read(&object).unwrap();
+        bytes[0] ^= 0xff;
+        fs::write(&object, bytes).unwrap();
+        let restore_target =
+            std::env::temp_dir().join(format!("aerie-restore-tamper-{}", Uuid::new_v4()));
+        assert!(Library::restore_backup(&backup, &restore_target).is_err());
+        assert!(!restore_target.exists());
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+        let _ = fs::remove_dir_all(backup);
+    }
+
+    #[test]
+    fn eagle_import_rejects_traversal_original_names() {
+        let root = std::env::temp_dir().join(format!("aerie-traversal-root-{}", Uuid::new_v4()));
+        let eagle = std::env::temp_dir().join(format!("EagleTraversal-{}.library", Uuid::new_v4()));
+        let info = eagle.join("images").join("ITEM001.info");
+        fs::create_dir_all(&info).unwrap();
+        fs::write(eagle.join("metadata.json"), r#"{"folders":[]}"#).unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+            .save(eagle.join("images").join("evil.png"))
+            .unwrap();
+        fs::write(
+            info.join("metadata.json"),
+            r#"{"id":"ITEM001","name":"../evil","ext":"png"}"#,
+        )
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_eagle_library(&eagle).unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.failed, 1);
+        assert!(library.assets().unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(eagle);
+    }
+
+    #[test]
+    fn csv_export_has_raw_and_spreadsheet_safe_modes() {
+        let root = std::env::temp_dir().join(format!("aerie-csv-safe-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-csv-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("formula.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([4, 4, 4]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let mut asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        asset.name = "=HYPERLINK(\"https://example.invalid\")".into();
+        let raw = asset_metadata_csv(&[asset.clone()]);
+        let safe = asset_metadata_csv_spreadsheet_safe(&[asset]);
+        assert!(raw.contains(",\"=HYPERLINK("));
+        assert!(safe.contains(",\"'=HYPERLINK("));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn eaglepack_export_refuses_overwrite_and_precancelled_export_leaves_no_file() {
+        let root = std::env::temp_dir().join(format!("aerie-pack-nooverwrite-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-pack-nooverwrite-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("pack.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([3, 4, 5]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let pack = seed_dir.join("selection.eaglepack");
+        library.export_eaglepack(&[asset.clone()], &pack).unwrap();
+        let original = fs::read(&pack).unwrap();
+        assert!(library.export_eaglepack(&[asset.clone()], &pack).is_err());
+        assert_eq!(fs::read(&pack).unwrap(), original);
+        let cancelled = seed_dir.join("cancelled.eaglepack");
+        let control = Arc::new(ImportControl::default());
+        control.cancel();
+        assert!(
+            library
+                .export_eaglepack_with_control(&[asset], &cancelled, Some(control))
+                .is_err()
+        );
+        assert!(!cancelled.exists());
+        assert_eq!(
+            fs::read_dir(&seed_dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".aerie-writing-"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn invalid_or_absent_imported_subtitles_preserve_existing_sidecar() {
+        let root = std::env::temp_dir().join(format!("aerie-subtitle-reimport-{}", Uuid::new_v4()));
+        let eagle = std::env::temp_dir().join(format!("EagleSubtitle-{}.library", Uuid::new_v4()));
+        let info = eagle.join("images").join("ITEMSUB.info");
+        fs::create_dir_all(&info).unwrap();
+        fs::write(eagle.join("metadata.json"), r#"{"folders":[]}"#).unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([6, 7, 8]))
+            .save(info.join("video.png"))
+            .unwrap();
+        let valid = "1\n00:00:00,200 --> 00:00:01,500\nPreserved subtitle\n";
+        fs::write(info.join("video.srt"), valid).unwrap();
+        fs::write(
+            info.join("metadata.json"),
+            r#"{"id":"ITEMSUB","name":"video","ext":"png"}"#,
+        )
+        .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_eagle_library(&eagle).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        let asset = report.assets[0].clone();
+        let sidecar = asset
+            .managed_path
+            .parent()
+            .unwrap()
+            .join(format!("{}.subtitles.srt", asset.id));
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), valid);
+
+        fs::write(info.join("video.srt"), "not a subtitle file").unwrap();
+        let report = library.import_eagle_library(&eagle).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), valid);
+
+        fs::remove_file(info.join("video.srt")).unwrap();
+        let report = library.import_eagle_library(&eagle).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), valid);
+
+        let duplicate = library.duplicate_asset(&asset.id).unwrap();
+        let duplicate_sidecar = root
+            .join("objects")
+            .join(format!("{}.subtitles.srt", duplicate.id));
+        assert_eq!(fs::read_to_string(&duplicate_sidecar).unwrap(), valid);
+        library.remove_forever(&asset).unwrap();
+        assert!(!sidecar.exists());
+        assert!(duplicate_sidecar.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(eagle);
     }
 
     #[test]
