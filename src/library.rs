@@ -4,6 +4,7 @@ use crate::model::{
 };
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
+use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2520,6 +2521,37 @@ impl Library {
         self.insert_asset(&asset)?;
         self.write_sidecar(&asset)?;
         Ok(asset)
+    }
+
+    pub fn ensure_perceptual_hashes(&mut self, assets: &[Asset]) {
+        let missing = assets
+            .iter()
+            .filter(|asset| supports_perceptual_hash_extension(&asset.extension))
+            .filter(|asset| {
+                self.conn
+                    .query_row(
+                        "SELECT 1 FROM perceptual_hashes WHERE asset_id=?1",
+                        params![asset.id],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_none()
+            })
+            .collect::<Vec<_>>();
+        let computed = missing
+            .par_iter()
+            .filter_map(|asset| {
+                calculate_perceptual_hash(asset).map(|hash| (asset.id.clone(), hash))
+            })
+            .collect::<Vec<_>>();
+        for (asset_id, fingerprint) in computed {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO perceptual_hashes (asset_id,fingerprint) VALUES (?1,?2)",
+                params![asset_id, fingerprint],
+            );
+        }
     }
 
     pub fn perceptual_hash_for_asset(&self, asset: &Asset) -> Option<String> {

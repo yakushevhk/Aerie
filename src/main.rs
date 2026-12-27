@@ -9,6 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1588,49 +1589,68 @@ impl Aerie {
                     .map(|fingerprint| (asset, fingerprint))
             })
             .collect::<Vec<_>>();
-        let mut added = HashSet::new();
-        let mut groups = Vec::new();
-        for (index, (asset, fingerprint)) in assets.iter().enumerate() {
-            if added.contains(&asset.id) {
-                continue;
-            }
-            let Some((width, height)) = asset.width.zip(asset.height) else {
-                continue;
-            };
-            if height == 0 {
-                continue;
-            }
-            let ratio = width as f64 / height as f64;
-            let mut similar = vec![asset.id.clone()];
-            for (other, other_fingerprint) in assets.iter().skip(index + 1) {
-                if added.contains(&other.id) {
-                    continue;
-                }
-                let Some((other_width, other_height)) = other.width.zip(other.height) else {
-                    continue;
+        let edges = (0..assets.len())
+            .into_par_iter()
+            .flat_map_iter(|index| {
+                let (asset, fingerprint) = &assets[index];
+                let mut matches = Vec::new();
+                let Some((width, height)) = asset.width.zip(asset.height) else {
+                    return matches;
                 };
-                if other_height == 0 {
-                    continue;
+                if height == 0 {
+                    return matches;
                 }
-                let other_ratio = other_width as f64 / other_height as f64;
-                if (ratio - other_ratio).abs() > 0.1 {
-                    continue;
+                let ratio = width as f64 / height as f64;
+                for other_index in index + 1..assets.len() {
+                    let (other, other_fingerprint) = &assets[other_index];
+                    let Some((other_width, other_height)) = other.width.zip(other.height) else {
+                        continue;
+                    };
+                    if other_height == 0 {
+                        continue;
+                    }
+                    let other_ratio = other_width as f64 / other_height as f64;
+                    if (ratio - other_ratio).abs() > 0.1 {
+                        continue;
+                    }
+                    let Some(distance) =
+                        aerie::library::perceptual_hamming_distance(fingerprint, other_fingerprint)
+                    else {
+                        continue;
+                    };
+                    if 1.0 - distance as f64 / fingerprint.len() as f64 >= 0.8 {
+                        matches.push((index, other_index));
+                    }
                 }
-                let Some(distance) =
-                    aerie::library::perceptual_hamming_distance(fingerprint, other_fingerprint)
-                else {
-                    continue;
-                };
-                let similarity = 1.0 - distance as f64 / fingerprint.len() as f64;
-                if similarity >= 0.8 {
-                    similar.push(other.id.clone());
-                    added.insert(other.id.clone());
-                }
+                matches
+            })
+            .collect::<Vec<_>>();
+        let mut parents = (0..assets.len()).collect::<Vec<_>>();
+        fn find(parents: &mut [usize], index: usize) -> usize {
+            if parents[index] != index {
+                parents[index] = find(parents, parents[index]);
             }
-            if similar.len() > 1 {
-                groups.push(similar);
+            parents[index]
+        }
+        for (left, right) in edges {
+            let left_root = find(&mut parents, left);
+            let right_root = find(&mut parents, right);
+            if left_root != right_root {
+                parents[right_root] = left_root;
             }
         }
+        let mut grouped = BTreeMap::<usize, Vec<String>>::new();
+        for index in 0..assets.len() {
+            let root = find(&mut parents, index);
+            grouped
+                .entry(root)
+                .or_default()
+                .push(assets[index].0.id.clone());
+        }
+        let groups = grouped
+            .into_values()
+            .filter(|group| group.len() > 1)
+            .collect::<Vec<_>>();
         *self.similar_duplicate_cache.borrow_mut() = Some((signature, groups.clone()));
         groups
     }
@@ -3723,6 +3743,11 @@ impl Aerie {
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.duplicate_scan_similar = !this.duplicate_scan_similar;
+                                    if this.duplicate_scan_similar {
+                                        if let Some(library) = this.library.as_mut() {
+                                            library.ensure_perceptual_hashes(&this.assets);
+                                        }
+                                    }
                                     this.status = if this.duplicate_scan_similar {
                                         "Perceptual similar-image duplicate scan".into()
                                     } else {

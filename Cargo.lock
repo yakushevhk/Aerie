@@ -191,6 +191,7 @@ dependencies = [
  "image",
  "kamadak-exif",
  "mime_guess",
+ "rayon",
  "regex",
  "rodio",
  "rusqlite",
