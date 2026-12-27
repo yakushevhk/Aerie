@@ -2900,6 +2900,11 @@ fn collect_eagle_smart_folders(values: &[Value], parent: Option<&str>) -> Vec<Sm
             match_any,
             rules,
             conditions,
+            order_by: value
+                .get("orderBy")
+                .and_then(Value::as_str)
+                .filter(|order| !order.is_empty())
+                .map(str::to_string),
         });
         if let Some(children) = value.get("children").and_then(Value::as_array) {
             result.extend(collect_eagle_smart_folders(children, Some(&id)));
@@ -3424,7 +3429,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
@@ -3482,6 +3487,7 @@ mod tests {
             .expect("parent smart folder");
         assert_eq!(parent.conditions.len(), 1);
         assert_eq!(parent.conditions[0].match_mode, "AND");
+        assert_eq!(parent.order_by.as_deref(), Some("RATING"));
         let child = smart_folders
             .iter()
             .find(|folder| folder.name == "Child print")

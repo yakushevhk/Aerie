@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -299,6 +301,8 @@ pub struct SmartFolder {
     pub rules: Vec<SmartRule>,
     #[serde(default)]
     pub conditions: Vec<SmartCondition>,
+    #[serde(default)]
+    pub order_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -736,6 +740,62 @@ fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
     }
 }
 
+pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u64) {
+    let descending_input = order_by.starts_with('-');
+    let order = order_by.trim_start_matches('-').to_uppercase();
+    let naturally_descending = matches!(
+        order.as_str(),
+        "FILESIZE"
+            | "RESOLUTION"
+            | "RATING"
+            | "DURATION"
+            | "IMPORT"
+            | "CREATEDATE"
+            | "MTIME"
+            | "MANUAL"
+    );
+    let reverse = naturally_descending ^ descending_input;
+    match order.as_str() {
+        "NAME" | "TITLE" => {
+            assets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        }
+        "TAGS" => assets.sort_by(|a, b| {
+            a.tags
+                .join(",")
+                .to_lowercase()
+                .cmp(&b.tags.join(",").to_lowercase())
+        }),
+        "EXT" | "EXTENSION" => assets.sort_by(|a, b| a.extension.cmp(&b.extension)),
+        "FILESIZE" | "SIZE" => assets.sort_by(|a, b| a.size_bytes.cmp(&b.size_bytes)),
+        "RESOLUTION" => assets.sort_by(|a, b| {
+            let area = |asset: &Asset| {
+                u64::from(asset.width.unwrap_or(0)) * u64::from(asset.height.unwrap_or(0))
+            };
+            area(a).cmp(&area(b))
+        }),
+        "RATING" => assets.sort_by(|a, b| a.rating.cmp(&b.rating)),
+        "DURATION" => assets.sort_by(|a, b| {
+            a.duration_seconds
+                .unwrap_or(0.0)
+                .partial_cmp(&b.duration_seconds.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
+        "RANDOM" => assets.sort_by_key(|asset| {
+            let mut hasher = DefaultHasher::new();
+            random_seed.hash(&mut hasher);
+            asset.id.hash(&mut hasher);
+            hasher.finish()
+        }),
+        "IMPORT" | "CREATEDATE" | "MTIME" | "MANUAL" => {
+            assets.sort_by(|a, b| a.imported_at.cmp(&b.imported_at))
+        }
+        _ => {}
+    }
+    if reverse && order != "RANDOM" {
+        assets.reverse();
+    }
+}
+
 pub fn default_smart_folders() -> Vec<SmartFolder> {
     vec![
         SmartFolder {
@@ -749,6 +809,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
                 value: "7".into(),
             }],
             conditions: Vec::new(),
+            order_by: None,
         },
         SmartFolder {
             id: "five-stars".into(),
@@ -761,6 +822,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
                 value: "5".into(),
             }],
             conditions: Vec::new(),
+            order_by: None,
         },
         SmartFolder {
             id: "duplicates".into(),
@@ -773,6 +835,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
                 value: "true".into(),
             }],
             conditions: Vec::new(),
+            order_by: None,
         },
     ]
 }
@@ -837,7 +900,53 @@ mod tests {
                 },
             ],
             conditions: Vec::new(),
+            order_by: None,
         };
         assert!(folder.matches(&asset, &duplicates));
+    }
+
+    #[test]
+    fn eagle_order_values_sort_assets() {
+        let base = Asset {
+            id: "base".into(),
+            name: "base.jpg".into(),
+            managed_path: Default::default(),
+            thumbnail_path: None,
+            original_path: None,
+            url: String::new(),
+            extension: "jpg".into(),
+            mime: "image/jpeg".into(),
+            size_bytes: 10,
+            duration_seconds: None,
+            camera: None,
+            iso: None,
+            aperture: None,
+            focal_length: None,
+            shutter_speed: None,
+            captured_at: None,
+            bpm: None,
+            width: None,
+            height: None,
+            rating: 0,
+            notes: String::new(),
+            tags: Vec::new(),
+            folders: Vec::new(),
+            palette: Vec::new(),
+            sha256: String::new(),
+            imported_at: Utc::now(),
+            modified_at: None,
+            trashed: false,
+        };
+        let mut small = base.clone();
+        small.id = "small".into();
+        small.size_bytes = 10;
+        let mut large = base;
+        large.id = "large".into();
+        large.size_bytes = 100;
+        let mut assets = vec![small.clone(), large.clone()];
+        sort_assets_by_order(&mut assets, "FILESIZE", 0);
+        assert_eq!(assets[0].id, "large");
+        sort_assets_by_order(&mut assets, "-FILESIZE", 0);
+        assert_eq!(assets[0].id, "small");
     }
 }

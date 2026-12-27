@@ -1,5 +1,5 @@
 use crate::library::Library;
-use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule};
+use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -130,7 +130,9 @@ fn handle(
         | (Method::Post, "/api/v2/item/get")
         | (Method::Get, "/api/item/list")
         | (Method::Get, "/api/item/info") => with_library(root, |library| {
-            paginate(library.assets()?, &query, &body_json)
+            let mut assets = library.assets()?;
+            sort_assets_by_request(&mut assets, &query, &body_json, None);
+            paginate(assets, &query, &body_json)
         }),
         (Method::Post, "/api/v2/item/query") => with_library(root, |library| {
             let needle = string_arg(&query, &body_json, "query").to_lowercase();
@@ -150,6 +152,7 @@ fn handle(
                             .any(|folder| folder.to_lowercase().contains(&needle))
                 });
             }
+            sort_assets_by_request(&mut assets, &query, &body_json, None);
             paginate(assets, &query, &body_json)
         }),
         (Method::Post, "/api/v2/item/add")
@@ -894,7 +897,7 @@ fn handle(
                 anyhow::bail!("smart folder requires at least one rule");
             }
             let folder = SmartFolder {
-                id,
+                id: id.clone(),
                 name,
                 match_any: body_json
                     .get("matchAny")
@@ -907,6 +910,19 @@ fn handle(
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 conditions,
+                order_by: body_json
+                    .get("orderBy")
+                    .and_then(Value::as_str)
+                    .filter(|order| !order.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        library
+                            .smart_folders()
+                            .ok()?
+                            .into_iter()
+                            .find(|existing| existing.id == id)
+                            .and_then(|existing| existing.order_by)
+                    }),
             };
             library.save_smart_folder(&folder)?;
             Ok(json!(folder))
@@ -929,12 +945,18 @@ fn handle(
                 .ok_or_else(|| anyhow::anyhow!("smart folder not found"))?;
             let assets = library.assets()?;
             let duplicates = duplicate_hashes(&assets);
-            let matching = assets
+            let mut matching = assets
                 .into_iter()
                 .filter(|asset| {
                     !asset.trashed && folder.matches_in_catalog(asset, &duplicates, &smart_folders)
                 })
                 .collect::<Vec<_>>();
+            sort_assets_by_request(
+                &mut matching,
+                &query,
+                &body_json,
+                folder.order_by.as_deref(),
+            );
             paginate(matching, &query, &body_json)
         }),
         (Method::Get, "/api/v2/smartFolder/getRules") => Ok(json!({
@@ -1296,6 +1318,23 @@ fn with_library_mut<T>(
 ) -> anyhow::Result<T> {
     let mut library = Library::open(root.clone())?;
     f(&mut library)
+}
+
+fn sort_assets_by_request(
+    assets: &mut [Asset],
+    query: &BTreeMap<String, String>,
+    body: &Value,
+    fallback: Option<&str>,
+) {
+    let order_by = string_arg(query, body, "orderBy");
+    let order_by = if order_by.is_empty() {
+        fallback.unwrap_or_default().to_string()
+    } else {
+        order_by
+    };
+    if !order_by.is_empty() {
+        sort_assets_by_order(assets, &order_by, 0);
+    }
 }
 
 fn paginate<T: serde::Serialize>(

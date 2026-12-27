@@ -1,5 +1,6 @@
 use aerie::model::{
-    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode, TagGroup,
+    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
+    TagGroup, sort_assets_by_order,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -644,6 +645,98 @@ impl Aerie {
         }
     }
 
+    fn cycle_selection_order(&mut self, cx: &mut Context<Self>) {
+        const ORDERS: [&str; 7] = [
+            "IMPORT",
+            "NAME",
+            "FILESIZE",
+            "RESOLUTION",
+            "RATING",
+            "RANDOM",
+            "MANUAL",
+        ];
+        let current = self.selected_order_by();
+        let next = match current.as_deref() {
+            None => Some(ORDERS[0].to_string()),
+            Some("MANUAL") => None,
+            Some(current) => ORDERS
+                .iter()
+                .position(|order| *order == current)
+                .map(|index| ORDERS[(index + 1) % ORDERS.len()].to_string())
+                .or(Some(ORDERS[0].to_string())),
+        };
+        match self.selection.clone() {
+            SidebarSelection::Folder(name) => {
+                let Some(library) = self.library.as_mut() else {
+                    return;
+                };
+                let mut entry = library
+                    .folder_entries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|entry| entry.name == name)
+                    .unwrap_or(aerie::model::FolderEntry {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        name: name.clone(),
+                        parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                        tags: Vec::new(),
+                        password: None,
+                        password_tips: None,
+                        cover_id: None,
+                        order_by: None,
+                    });
+                entry.order_by = next.clone();
+                if let Err(error) = library.save_folder_entry(&entry) {
+                    self.status = format!("Folder order failed: {error:#}");
+                }
+            }
+            SidebarSelection::SmartFolder(id) => {
+                let Some(folder) = self.smart_folders.iter_mut().find(|folder| folder.id == id)
+                else {
+                    return;
+                };
+                folder.order_by = next.clone();
+                let folder = folder.clone();
+                if let Some(library) = self.library.as_mut() {
+                    if let Err(error) = library.save_smart_folder(&folder) {
+                        self.status = format!("Smart folder order failed: {error:#}");
+                    }
+                }
+            }
+            _ => return,
+        }
+        if next.as_deref() == Some("RANDOM") {
+            self.random_seed = self
+                .random_seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1);
+        }
+        self.status = format!(
+            "View order · {}",
+            next.as_deref().unwrap_or("library default")
+        );
+        cx.notify();
+    }
+
+    fn selected_order_by(&self) -> Option<String> {
+        match &self.selection {
+            SidebarSelection::Folder(name) => self
+                .library
+                .as_ref()?
+                .folder_entries()
+                .ok()?
+                .into_iter()
+                .find(|entry| entry.name == *name)
+                .and_then(|entry| entry.order_by),
+            SidebarSelection::SmartFolder(id) => self
+                .smart_folders
+                .iter()
+                .find(|folder| folder.id == *id)
+                .and_then(|folder| folder.order_by.clone()),
+            _ => None,
+        }
+    }
+
     fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
         let locked_folders = self.locked_folder_names();
@@ -703,6 +796,9 @@ impl Aerie {
                     .partial_cmp(&a.duration_seconds.unwrap_or(0.0))
                     .unwrap_or(std::cmp::Ordering::Equal)
             }),
+        }
+        if let Some(order_by) = self.selected_order_by() {
+            sort_assets_by_order(&mut assets, &order_by, self.random_seed);
         }
         if self.selection == SidebarSelection::Random {
             let seed = self.random_seed;
@@ -2787,6 +2883,12 @@ impl Aerie {
                 .is_some_and(|condition| condition.match_mode == "OR"),
             rules,
             conditions,
+            order_by: self.editing_smart_folder.as_ref().and_then(|id| {
+                self.smart_folders
+                    .iter()
+                    .find(|existing| existing.id == *id)
+                    .and_then(|existing| existing.order_by.clone())
+            }),
         };
         if let Some(library) = self.library.as_mut() {
             match library.save_smart_folder(&folder) {
@@ -3782,6 +3884,11 @@ impl Aerie {
             SortMode::Rating => "Rating",
             SortMode::Duration => "Duration",
         };
+        let selection_order = self.selected_order_by();
+        let has_custom_order_target = matches!(
+            self.selection,
+            SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
+        );
         let color_label = self
             .selected_color
             .clone()
@@ -3846,6 +3953,23 @@ impl Aerie {
                                 cx.notify();
                             })),
                     )
+                    .children(if has_custom_order_target {
+                        vec![
+                            Button::new("cycle-selection-order")
+                                .outline()
+                                .small()
+                                .label(format!(
+                                    "Order · {}",
+                                    selection_order.as_deref().unwrap_or("Default")
+                                ))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.cycle_selection_order(cx)),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .child(
                         Button::new("cycle-layout")
                             .outline()
