@@ -4088,14 +4088,114 @@ fn office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
             .cloned()
             .collect();
     }
-    let Some(name) = candidates.first().cloned() else {
-        bail!("office package has no embedded preview image")
+    if let Some(name) = candidates.first().cloned() {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
+        if let Ok(image) = image::load_from_memory(&bytes) {
+            image.thumbnail(560, 560).save(destination)?;
+            return Ok(());
+        }
+    }
+    let text = office_package_text(source, &mut archive)?;
+    let temp = std::env::temp_dir().join(format!("aerie-office-text-{}.txt", Uuid::new_v4()));
+    fs::write(&temp, text)?;
+    let result = text_preview_thumbnail(&temp, destination);
+    let _ = fs::remove_file(temp);
+    result
+}
+
+fn office_package_text(source: &Path, archive: &mut zip::ZipArchive<fs::File>) -> Result<String> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let mut names = Vec::new();
+    for index in 0..archive.len() {
+        if let Ok(file) = archive.by_index(index) {
+            names.push(file.name().to_string());
+        }
+    }
+    let wanted = match extension.as_str() {
+        "docx" => vec!["word/document.xml".to_string()],
+        "xlsx" => {
+            let mut sheets = names
+                .iter()
+                .filter(|name| name.starts_with("xl/worksheets/") && name.ends_with(".xml"))
+                .cloned()
+                .collect::<Vec<_>>();
+            sheets.sort();
+            let mut result = vec!["xl/sharedStrings.xml".to_string()];
+            result.extend(sheets.into_iter().take(3));
+            result
+        }
+        "pptx" => {
+            let mut slides = names
+                .iter()
+                .filter(|name| name.starts_with("ppt/slides/slide") && name.ends_with(".xml"))
+                .cloned()
+                .collect::<Vec<_>>();
+            slides.sort();
+            slides.into_iter().take(4).collect()
+        }
+        _ => Vec::new(),
     };
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut archive.by_name(&name)?, &mut bytes)?;
-    let image = image::load_from_memory(&bytes)?;
-    image.thumbnail(560, 560).save(destination)?;
-    Ok(())
+    let mut text = String::new();
+    for name in wanted {
+        if !names.contains(&name) {
+            continue;
+        }
+        let mut xml = String::new();
+        if std::io::Read::read_to_string(&mut archive.by_name(&name)?, &mut xml).is_ok() {
+            let extracted = xml_document_text(&xml, extension.as_str());
+            if !extracted.trim().is_empty() {
+                text.push_str(&extracted);
+                text.push('\n');
+            }
+        }
+    }
+    let text = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(80)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.is_empty() {
+        bail!("office package has no embedded preview image or extractable text")
+    }
+    Ok(text)
+}
+
+fn xml_document_text(xml: &str, extension: &str) -> String {
+    let mut xml = xml.to_string();
+    match extension {
+        "docx" => {
+            xml = xml.replace("</w:p>", "\n");
+        }
+        "xlsx" => {
+            xml = xml.replace("</si>", "\n").replace("</row>", "\n");
+        }
+        "pptx" => {
+            xml = xml.replace("</a:p>", "\n");
+        }
+        _ => {}
+    }
+    let without_tags = regex::Regex::new(r"<[^>]+>")
+        .map(|pattern| pattern.replace_all(&xml, "").to_string())
+        .unwrap_or(xml);
+    without_tags
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(" \n ", "\n")
+        .replace(" \n", "\n")
+        .replace("\n ", "\n")
 }
 
 fn legacy_office_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
@@ -6387,6 +6487,39 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         std::io::Write::write_all(&mut archive, &png).unwrap();
+        archive.finish().unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert!(
+            report.assets[0]
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn extracts_modern_docx_text_preview_without_media() {
+        let root = std::env::temp_dir().join(format!("aerie-docx-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-docx-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("plain.docx");
+        let file = fs::File::create(&source).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        std::io::Write::write_all(
+            &mut archive,
+            br#"<w:document><w:body><w:p><w:r><w:t>Quarterly reference board</w:t></w:r></w:p><w:p><w:r><w:t>Second paragraph</w:t></w:r></w:p></w:body></w:document>"#,
+        )
+        .unwrap();
         archive.finish().unwrap();
         let mut library = Library::open(root.clone()).unwrap();
         let report = library.import_paths(&[source]).unwrap();
