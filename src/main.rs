@@ -1,6 +1,6 @@
 use aerie::model::{
     Asset, KindFilter, QuickAccessItem, SidebarSelection, SmartCondition, SmartFolder, SmartRule,
-    SortMode, TagGroup, date_query_match, palette_color_similarity_match,
+    SortMode, TagGroup, date_query_match, palette_color_similarity_match_with_accuracy,
     sort_assets_by_order_direction, sort_assets_manual_order_direction, sort_assets_pinned,
 };
 use aerie::{api, library::Library};
@@ -347,6 +347,8 @@ struct Preferences {
     playback_volume: Option<f32>,
     playback_speed: Option<f32>,
     video_loop: Option<bool>,
+    selected_color: Option<String>,
+    color_accuracy: Option<f32>,
 }
 
 impl LayoutMode {
@@ -716,6 +718,7 @@ struct Aerie {
     search_all: bool,
     quick_search_input: Entity<InputState>,
     selected_color: Option<String>,
+    color_accuracy: f32,
     filter_panel_open: bool,
     shape_filter: ShapeFilter,
     shape_filter_exclude: bool,
@@ -778,6 +781,7 @@ struct Aerie {
     url_import_open: bool,
     status: String,
     search_input: Entity<InputState>,
+    color_filter_input: Entity<InputState>,
     tag_input: Entity<InputState>,
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
@@ -938,6 +942,7 @@ impl Aerie {
         });
         let quick_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Quick search all assets…"));
+        let color_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
         let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add folder"));
         let notes_input =
@@ -1025,6 +1030,20 @@ impl Aerie {
                 }
                 _ => {}
             });
+        let color_filter_events = cx.subscribe(&color_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().trim().to_string();
+                if value.is_empty() {
+                    this.selected_color = None;
+                    this.save_preferences();
+                    cx.notify();
+                } else if let Some(parsed) = parse_hex(&value) {
+                    this.selected_color = Some(format!("#{parsed:06x}"));
+                    this.save_preferences();
+                    cx.notify();
+                }
+            }
+        });
         let duration_filter_events =
             cx.subscribe(&duration_filter_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1256,6 +1275,7 @@ impl Aerie {
         .detach();
 
         for (input, value) in [
+            (&color_filter_input, &preferences.selected_color),
             (&duration_filter_input, &preferences.duration_filter),
             (&size_filter_input, &preferences.size_filter),
             (&bpm_filter_input, &preferences.bpm_filter),
@@ -1305,7 +1325,8 @@ impl Aerie {
             quick_history,
             search_all: preferences.search_all.unwrap_or(false),
             quick_search_input,
-            selected_color: None,
+            selected_color: preferences.selected_color.clone(),
+            color_accuracy: preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0),
             filter_panel_open: preferences.filter_panel_open.unwrap_or(false),
             shape_filter: preferences.shape_filter.unwrap_or(ShapeFilter::Any),
             shape_filter_exclude: preferences.shape_filter_exclude.unwrap_or(false),
@@ -1370,6 +1391,7 @@ impl Aerie {
             url_import_open: false,
             status,
             search_input,
+            color_filter_input,
             tag_input,
             folder_input,
             notes_input,
@@ -1406,6 +1428,7 @@ impl Aerie {
             _subscriptions: vec![
                 search_events,
                 quick_search_events,
+                color_filter_events,
                 duration_filter_events,
                 size_filter_events,
                 bpm_filter_events,
@@ -1929,9 +1952,13 @@ impl Aerie {
             .filter(|asset| asset.rating >= self.minimum_rating)
             .filter(|asset| self.matches_query(asset))
             .filter(|asset| {
-                self.selected_color
-                    .as_ref()
-                    .is_none_or(|color| palette_color_similarity_match(asset, color))
+                self.selected_color.as_ref().is_none_or(|color| {
+                    palette_color_similarity_match_with_accuracy(
+                        asset,
+                        color,
+                        f64::from(self.color_accuracy),
+                    )
+                })
             })
             .filter(|asset| !advanced_filter_active || matches_advanced_filters(asset))
             .cloned()
@@ -2780,6 +2807,9 @@ impl Aerie {
                         self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
                         self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                         self.show_inspector = preferences.show_inspector.unwrap_or(true);
+                        self.selected_color = preferences.selected_color.clone();
+                        self.color_accuracy =
+                            preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
                         self.selection = preferences
                             .selection
                             .clone()
@@ -3017,6 +3047,8 @@ impl Aerie {
                 playback_volume: Some(self.playback_volume),
                 playback_speed: Some(self.playback_speed),
                 video_loop: Some(self.video_loop),
+                selected_color: self.selected_color.clone(),
+                color_accuracy: Some(self.color_accuracy),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -4435,6 +4467,9 @@ impl Aerie {
                                         preferences.layout_mode.unwrap_or(LayoutMode::Grid);
                                     app.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                                     app.show_inspector = preferences.show_inspector.unwrap_or(true);
+                                    app.selected_color = preferences.selected_color.clone();
+                                    app.color_accuracy =
+                                        preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
                                     app.selection = preferences
                                         .selection
                                         .clone()
@@ -7583,16 +7618,43 @@ impl Aerie {
                                     rgb(0xffffff)
                                 })
                                 .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.selected_color.as_ref() == Some(&color) {
-                                        this.selected_color = None;
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let next = if this.selected_color.as_ref() == Some(&color) {
+                                        None
                                     } else {
-                                        this.selected_color = Some(color.clone());
-                                    }
+                                        Some(color.clone())
+                                    };
+                                    this.selected_color = next.clone();
+                                    this.color_filter_input.update(cx, |input, cx| {
+                                        input.set_value(next.unwrap_or_default(), window, cx)
+                                    });
+                                    this.save_preferences();
                                     cx.notify();
                                 }))
                         },
                     ))
+                    .child(
+                        div()
+                            .w(px(92.0))
+                            .child(Input::new(&self.color_filter_input).small()),
+                    )
+                    .child(
+                        Button::new("cycle-color-accuracy")
+                            .outline()
+                            .xsmall()
+                            .label(format!("±{}", self.color_accuracy.round() as u32))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.color_accuracy = match this.color_accuracy.round() as u32 {
+                                    5 => 10.0,
+                                    10 => 20.0,
+                                    20 => 30.0,
+                                    30 => 40.0,
+                                    _ => 5.0,
+                                };
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         Button::new("cycle-kind")
                             .outline()
@@ -7658,8 +7720,11 @@ impl Aerie {
                             .ghost()
                             .xsmall()
                             .label(color_label)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.selected_color = None;
+                                this.color_filter_input
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     ),
@@ -11603,6 +11668,7 @@ impl Render for Aerie {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(preferences) = self.pending_preferences_sync.take() {
             for (input, value) in [
+                (&self.color_filter_input, preferences.selected_color),
                 (&self.duration_filter_input, preferences.duration_filter),
                 (&self.size_filter_input, preferences.size_filter),
                 (&self.bpm_filter_input, preferences.bpm_filter),

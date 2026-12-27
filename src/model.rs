@@ -977,9 +977,19 @@ fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
 }
 
 pub fn palette_color_similarity_match(asset: &Asset, target_hex: &str) -> bool {
+    palette_color_similarity_match_with_accuracy(asset, target_hex, 20.0)
+}
+
+pub fn palette_color_similarity_match_with_accuracy(
+    asset: &Asset,
+    target_hex: &str,
+    accuracy: f64,
+) -> bool {
     let Some(target) = parse_hex_rgb(target_hex) else {
         return false;
     };
+    let target_lab = srgb_to_lab(target);
+    let accuracy = accuracy.clamp(5.0, 40.0);
     asset
         .palette
         .iter()
@@ -992,12 +1002,101 @@ pub fn palette_color_similarity_match(asset: &Asset, target_hex: &str) -> bool {
                 .is_none_or(|ratio| *ratio >= 5.0)
         })
         .any(|(index, rgb)| {
-            let dr = rgb[0] as f64 - target[0] as f64;
-            let dg = rgb[1] as f64 - target[1] as f64;
-            let db = rgb[2] as f64 - target[2] as f64;
-            let distance = (dr * dr + dg * dg + db * db).sqrt();
-            distance <= if index == 0 { 72.0 } else { 46.0 }
+            let distance = ciede2000(srgb_to_lab(rgb), target_lab);
+            distance <= if index == 0 { accuracy + 4.0 } else { accuracy }
         })
+}
+
+fn srgb_to_lab(rgb: [u8; 3]) -> [f64; 3] {
+    fn linear(channel: u8) -> f64 {
+        let value = channel as f64 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let red = linear(rgb[0]) * 100.0;
+    let green = linear(rgb[1]) * 100.0;
+    let blue = linear(rgb[2]) * 100.0;
+    let x = red * 0.4124 + green * 0.3576 + blue * 0.1805;
+    let y = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    let z = red * 0.0193 + green * 0.1192 + blue * 0.9505;
+    fn pivot(value: f64) -> f64 {
+        if value > 0.008856 {
+            value.powf(1.0 / 3.0)
+        } else {
+            7.787 * value + 16.0 / 116.0
+        }
+    }
+    let fx = pivot(x / 95.047);
+    let fy = pivot(y / 100.0);
+    let fz = pivot(z / 108.883);
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+fn ciede2000(left: [f64; 3], right: [f64; 3]) -> f64 {
+    let [l1, a1, b1] = left;
+    let [l2, a2, b2] = right;
+    let c1 = (a1 * a1 + b1 * b1).sqrt();
+    let c2 = (a2 * a2 + b2 * b2).sqrt();
+    let average_c = (c1 + c2) / 2.0;
+    let c7 = average_c.powi(7);
+    let g = 0.5 * (1.0 - (c7 / (c7 + 25_f64.powi(7))).sqrt());
+    let a1p = (1.0 + g) * a1;
+    let a2p = (1.0 + g) * a2;
+    let c1p = (a1p * a1p + b1 * b1).sqrt();
+    let c2p = (a2p * a2p + b2 * b2).sqrt();
+    let hue = |a: f64, b: f64| {
+        if a == 0.0 && b == 0.0 {
+            0.0
+        } else {
+            b.atan2(a).to_degrees().rem_euclid(360.0)
+        }
+    };
+    let h1p = hue(a1p, b1);
+    let h2p = hue(a2p, b2);
+    let delta_lp = l1 - l2;
+    let delta_cp = c1p - c2p;
+    let delta_hp = if c1p * c2p == 0.0 {
+        0.0
+    } else if (h2p - h1p).abs() <= 180.0 {
+        h2p - h1p
+    } else if h2p <= h1p {
+        h2p - h1p + 360.0
+    } else {
+        h2p - h1p - 360.0
+    };
+    let delta_hue = (2.0 * (c1p * c2p).sqrt() * (delta_hp / 2.0).to_radians().sin()).abs();
+    let average_lp = (l1 + l2) / 2.0;
+    let average_cp = (c1p + c2p) / 2.0;
+    let average_hp = if c1p * c2p == 0.0 {
+        h1p + h2p
+    } else if (h1p - h2p).abs() <= 180.0 {
+        (h1p + h2p) / 2.0
+    } else if h1p + h2p < 360.0 {
+        (h1p + h2p + 360.0) / 2.0
+    } else {
+        (h1p + h2p - 360.0) / 2.0
+    };
+    let t = 1.0 - 0.17 * (average_hp - 30.0).to_radians().cos()
+        + 0.24 * (2.0 * average_hp).to_radians().cos()
+        + 0.32 * (3.0 * average_hp + 6.0).to_radians().cos()
+        - 0.20 * (4.0 * average_hp - 63.0).to_radians().cos();
+    let delta_theta = 30.0 * (-(((average_hp - 275.0) / 25.0).powi(2))).exp();
+    let cp7 = average_cp.powi(7);
+    let rc = 2.0 * (cp7 / (cp7 + 25_f64.powi(7))).sqrt();
+    let sl =
+        1.0 + (0.015 * (average_lp - 50.0).powi(2)) / (20.0 + (average_lp - 50.0).powi(2)).sqrt();
+    let sc = 1.0 + 0.045 * average_cp;
+    let sh = 1.0 + 0.015 * average_cp * t;
+    let rt = -(2.0 * delta_theta).to_radians().sin() * rc;
+    let lightness = delta_lp / sl;
+    let chroma = delta_cp / sc;
+    let hue_delta = delta_hue / sh;
+    (lightness * lightness + chroma * chroma + hue_delta * hue_delta + rt * chroma * hue_delta)
+        .max(0.0)
+        .sqrt()
 }
 
 fn parse_hex_rgb(color: &str) -> Option<[u8; 3]> {
@@ -1294,6 +1393,12 @@ mod tests {
             sort_increase: None,
         };
         assert!(folder.matches(&asset, &duplicates));
+    }
+
+    #[test]
+    fn ciede2000_matches_reference_pair() {
+        let distance = ciede2000([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485]);
+        assert!((distance - 2.0425).abs() < 0.001, "{distance}");
     }
 
     #[test]
