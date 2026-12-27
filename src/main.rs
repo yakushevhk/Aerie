@@ -3613,11 +3613,20 @@ impl Aerie {
                                     )
                                     .is_ok()
                             });
+                            let eagle_library_written = app.library.as_ref().is_some_and(|library| {
+                                library
+                                    .export_eagle_library(
+                                        &assets,
+                                        &destination.join("eagle-library"),
+                                    )
+                                    .is_ok()
+                            });
                             app.status = if failed == 0 {
                                 format!(
                                     "Exported {exported} assets{}{}",
                                     if metadata_written { " + metadata.csv" } else { "" },
-                                    if pack_written { " + selection.eaglepack" } else { "" }
+                                    if pack_written { " + selection.eaglepack" } else { "" },
+                                    if eagle_library_written { " + eagle-library" } else { "" }
                                 )
                             } else {
                                 format!("Exported {exported} assets · {failed} failed")

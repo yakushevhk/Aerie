@@ -317,6 +317,75 @@ impl Library {
         result
     }
 
+    pub fn export_eagle_library(&self, assets: &[Asset], destination: &Path) -> Result<()> {
+        fs::create_dir_all(destination.join("images"))?;
+        let temporary_pack = destination.join(format!(
+            ".aerie-export-{}.eaglepack",
+            Uuid::new_v4().simple()
+        ));
+        self.export_eaglepack(assets, &temporary_pack)?;
+        let result = (|| -> Result<()> {
+            let file = fs::File::open(&temporary_pack)?;
+            let mut archive = zip::ZipArchive::new(file)?;
+            let mut pack_json = None;
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index)?;
+                let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+                    continue;
+                };
+                if name == Path::new("pack.json") {
+                    let mut bytes = Vec::new();
+                    std::io::copy(&mut entry, &mut bytes)?;
+                    pack_json = Some(bytes);
+                    continue;
+                }
+                let first = name
+                    .components()
+                    .next()
+                    .and_then(|component| component.as_os_str().to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if !first.ends_with(".info") || entry.is_dir() {
+                    continue;
+                }
+                let target = destination.join("images").join(&name);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let mut output = fs::File::create(target)?;
+                std::io::copy(&mut entry, &mut output)?;
+            }
+            let pack: Value = serde_json::from_slice(
+                &pack_json.ok_or_else(|| anyhow::anyhow!("temporary eaglepack is invalid"))?,
+            )?;
+            let mut library_metadata = json_object_with_folder(pack.get("folder").cloned());
+            if let Some(folders) = pack.get("folders").cloned() {
+                library_metadata["folders"] = folders;
+            }
+            if let Some(tag_groups) = pack.get("tagsGroups").cloned() {
+                library_metadata["tagsGroups"] = tag_groups;
+            }
+            if let Some(quick_access) = pack.get("quickAccess").cloned() {
+                library_metadata["quickAccess"] = quick_access;
+            }
+            fs::write(
+                destination.join("metadata.json"),
+                serde_json::to_vec_pretty(&library_metadata)?,
+            )?;
+            let tags = self.tag_entries().unwrap_or_default();
+            fs::write(
+                destination.join("tags.json"),
+                serde_json::to_vec_pretty(&json!({
+                    "historyTags": tags.iter().map(|entry| entry.name.clone()).collect::<Vec<_>>(),
+                    "starredTags": tags.iter().filter(|entry| entry.starred).map(|entry| entry.name.clone()).collect::<Vec<_>>(),
+                }))?,
+            )?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&temporary_pack);
+        result
+    }
+
     pub fn export_eaglepack(&self, assets: &[Asset], destination: &Path) -> Result<()> {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
@@ -4653,6 +4722,28 @@ mod tests {
                 id: "FOLDERPRINT".into()
             }]
         );
+        let eagle_export = seed_dir.join("exported.library");
+        source
+            .export_eagle_library(&[asset.clone()], &eagle_export)
+            .unwrap();
+        assert!(eagle_export.join("metadata.json").exists());
+        assert!(eagle_export.join("tags.json").exists());
+        assert!(
+            eagle_export
+                .join("images")
+                .join(format!("{}.info", asset.id))
+                .join("metadata.json")
+                .exists()
+        );
+        let reexported_root =
+            std::env::temp_dir().join(format!("aerie-library-roundtrip-{}", Uuid::new_v4()));
+        let mut reexported = Library::open(reexported_root.clone()).unwrap();
+        let report = reexported.import_eagle_library(&eagle_export).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.assets[0].folders, vec!["Inspiration/Print"]);
+        assert_eq!(report.assets[0].tags, vec!["pack", "print-ready"]);
+        let _ = fs::remove_dir_all(reexported_root);
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);
