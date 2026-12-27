@@ -30,7 +30,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
 | Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume, seek, volume and clickable live progress through `rodio`; video still uses external `ffplay` and rich video timeline transport remains missing |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus catdoc/xls2csv/catppt legacy Office text extraction and ImageMagick RAW/design fallbacks |
-| 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
+| 3D model previews | Partial | Pure-Rust OBJ, STL, COLLADA and indexed GLB wireframe thumbnails; FBX and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
 | Image conversion | Implemented | Raster assets can be converted in place to WebP/PNG/JPEG through UI and API |
 | Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip preserving item IDs, comments, folder IDs, covers, ordering metadata and folder locks |

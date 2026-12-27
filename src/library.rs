@@ -1532,7 +1532,7 @@ impl Library {
             font_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if asset.extension == "pdf" {
             pdf_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(asset.extension.as_str(), "obj" | "stl" | "glb") {
+        } else if matches!(asset.extension.as_str(), "obj" | "stl" | "glb" | "dae") {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -1978,7 +1978,7 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "obj" | "stl" | "glb") {
+        } else if matches!(extension.as_str(), "obj" | "stl" | "glb" | "dae") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2319,6 +2319,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     let (vertices, edges) = match extension.as_str() {
         "obj" => parse_obj_wireframe(source)?,
         "glb" => parse_glb_wireframe(source)?,
+        "dae" => parse_dae_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2452,6 +2453,78 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                     }
                 }
             }
+        }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_dae_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let text = fs::read_to_string(source)?;
+    let source_block = regex::Regex::new(
+        r##"(?s)<source[^>]+id=["'][^"']*(?:position|positions)[^"']*["'][^>]*>.*?</source>"##,
+    )?
+    .find(&text)
+    .map(|capture| capture.as_str())
+    .unwrap_or(&text);
+    let float_array = regex::Regex::new(r"(?s)<float_array[^>]*>(.*?)</float_array>")?
+        .captures(source_block)
+        .and_then(|captures| captures.get(1))
+        .ok_or_else(|| anyhow::anyhow!("COLLADA positions not found"))?
+        .as_str();
+    let numbers = float_array
+        .split_whitespace()
+        .filter_map(|value| value.parse::<f32>().ok())
+        .collect::<Vec<_>>();
+    if numbers.len() < 6 {
+        bail!("COLLADA positions are incomplete");
+    }
+    let vertices = numbers
+        .chunks_exact(3)
+        .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+        .collect::<Vec<_>>();
+    let primitive = regex::Regex::new(
+        r"(?s)<(?:triangles|polylist|polygons)[^>]*>(.*?)</(?:triangles|polylist|polygons)>",
+    )?
+    .captures(&text)
+    .and_then(|captures| captures.get(1))
+    .map(|capture| capture.as_str())
+    .unwrap_or_default();
+    let stride = regex::Regex::new(r#"offset=["'](\d+)["']"#)?
+        .captures_iter(primitive)
+        .filter_map(|captures| captures.get(1)?.as_str().parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let indices_text = regex::Regex::new(r"(?s)<p[^>]*>(.*?)</p>")?
+        .captures(primitive)
+        .and_then(|captures| captures.get(1))
+        .map(|capture| capture.as_str())
+        .unwrap_or_default();
+    let indices = indices_text
+        .split_whitespace()
+        .filter_map(|value| value.parse::<usize>().ok())
+        .collect::<Vec<_>>();
+    let vertex_indices = if indices.is_empty() {
+        (0..vertices.len()).collect::<Vec<_>>()
+    } else {
+        indices
+            .chunks_exact(stride)
+            .filter_map(|chunk| chunk.first().copied())
+            .collect::<Vec<_>>()
+    };
+    let mut edges = Vec::new();
+    for triangle in vertex_indices.chunks(3) {
+        if triangle.len() == 3 {
+            edges.extend([
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ]);
+        }
+    }
+    if edges.is_empty() && vertex_indices.len() > 1 {
+        for window in vertex_indices.windows(2) {
+            edges.push((window[0], window[1]));
         }
     }
     Ok((vertices, edges))
@@ -4089,6 +4162,30 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_collada_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-dae-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.dae");
+        fs::write(
+            &source,
+            r##"<?xml version="1.0"?>
+<COLLADA><library_geometries><geometry id="quad" name="quad"><mesh>
+<source id="quad-positions"><float_array id="quad-positions-array" count="12">-1 -1 0 1 -1 0 1 1 0 -1 1 0</float_array><technique_common/></source>
+<vertices id="quad-vertices"><input semantic="POSITION" source="#quad-positions"/></vertices>
+<triangles count="2"><input semantic="VERTEX" source="#quad-vertices" offset="0"/><p>0 1 2 2 3 0</p></triangles>
+</mesh></geometry></library_geometries></COLLADA>"##,
+        )
+        .unwrap();
+        let (vertices, edges) = parse_dae_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
