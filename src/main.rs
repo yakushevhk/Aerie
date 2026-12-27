@@ -1,7 +1,7 @@
 use aerie::model::{
-    Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
-    TagGroup, date_query_match, sort_assets_by_order_direction, sort_assets_manual_order_direction,
-    sort_assets_pinned,
+    Asset, KindFilter, QuickAccessItem, SidebarSelection, SmartCondition, SmartFolder, SmartRule,
+    SortMode, TagGroup, date_query_match, sort_assets_by_order_direction,
+    sort_assets_manual_order_direction, sort_assets_pinned,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -977,6 +977,38 @@ impl Aerie {
                 self.reload_assets(cx);
             }
             Err(error) => self.status = format!("Manual ordering failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn toggle_quick_access_selection(&mut self, cx: &mut Context<Self>) {
+        let Some((kind, id)) = (match self.selection.clone() {
+            SidebarSelection::Folder(_) => self
+                .selected_folder_entry()
+                .map(|entry| ("folder".to_string(), entry.id)),
+            SidebarSelection::SmartFolder(id) => Some(("smartFolder".to_string(), id)),
+            _ => None,
+        }) else {
+            self.status = "Select a folder or smart folder first".into();
+            cx.notify();
+            return;
+        };
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        let mut items = library.quick_access().unwrap_or_default();
+        if let Some(index) = items
+            .iter()
+            .position(|item| item.kind == kind && item.id == id)
+        {
+            items.remove(index);
+            self.status = "Removed from quick access".into();
+        } else {
+            items.push(QuickAccessItem { kind, id });
+            self.status = "Added to quick access".into();
+        }
+        if let Err(error) = library.save_quick_access(&items) {
+            self.status = format!("Quick access failed: {error:#}");
         }
         cx.notify();
     }
@@ -4116,6 +4148,52 @@ impl Aerie {
             .as_ref()
             .and_then(|library| library.tag_groups().ok())
             .unwrap_or_default();
+        let folder_entries = self
+            .library
+            .as_ref()
+            .and_then(|library| library.folder_entries().ok())
+            .unwrap_or_default();
+        let quick_rows: Vec<(String, usize, SidebarSelection, Option<PathBuf>)> = self
+            .library
+            .as_ref()
+            .and_then(|library| library.quick_access().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| {
+                match item.kind.as_str() {
+                    "folder" => {
+                        folder_entries
+                            .iter()
+                            .find(|entry| entry.id == item.id)
+                            .map(|entry| {
+                                let count = folders
+                                    .iter()
+                                    .find(|(folder, _)| folder == &entry.name)
+                                    .map(|(_, count)| *count)
+                                    .unwrap_or(0);
+                                (
+                                    entry.name.clone(),
+                                    count,
+                                    SidebarSelection::Folder(entry.name.clone()),
+                                    self.folder_cover_path(&entry.name),
+                                )
+                            })
+                    }
+                    "smartFolder" => smart_rows.iter().find(|(id, _, _)| id == &item.id).map(
+                        |(_, name, count)| {
+                            (
+                                name.clone(),
+                                *count,
+                                SidebarSelection::SmartFolder(item.id.clone()),
+                                None,
+                            )
+                        },
+                    ),
+                    _ => None,
+                }
+                .map(|row| (row.0, row.1, row.2, row.3))
+            })
+            .collect();
 
         v_flex()
             .w(px(252.0))
@@ -4184,8 +4262,51 @@ impl Aerie {
                             .xsmall()
                             .label("Backup library…")
                             .on_click(cx.listener(|this, _, _, cx| this.backup_library(cx))),
+                    )
+                    .children(
+                        if matches!(
+                            self.selection,
+                            SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
+                        ) {
+                            vec![
+                                Button::new("toggle-quick-access")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Toggle quick access")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_quick_access_selection(cx)
+                                    }))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
                     ),
             )
+            .children(if quick_rows.is_empty() {
+                Vec::new()
+            } else {
+                vec![
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(section_label("Quick access"))
+                        .children(quick_rows.into_iter().enumerate().map(
+                            |(index, (label, count, selection, cover))| {
+                                self.nav_row_dynamic(
+                                    SharedString::from(format!("quick-row-{index}")),
+                                    &label,
+                                    count,
+                                    selection,
+                                    0,
+                                    cover,
+                                    None,
+                                    cx,
+                                )
+                            },
+                        ))
+                        .into_any_element(),
+                ]
+            })
             .child(
                 v_flex()
                     .gap(px(2.0))

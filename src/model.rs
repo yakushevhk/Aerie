@@ -271,6 +271,13 @@ pub struct TagEntry {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct QuickAccessItem {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TagGroup {
     pub id: String,
     pub name: String,

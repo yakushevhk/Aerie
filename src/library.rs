@@ -1,6 +1,6 @@
 use crate::model::{
-    Asset, Comment, FolderEntry, SmartCondition, SmartFolder, SmartRule, TagEntry, TagGroup,
-    default_smart_folders,
+    Asset, Comment, FolderEntry, QuickAccessItem, SmartCondition, SmartFolder, SmartRule, TagEntry,
+    TagGroup, default_smart_folders,
 };
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
@@ -120,6 +120,12 @@ impl Library {
             CREATE TABLE IF NOT EXISTS tag_entries (
                 name TEXT PRIMARY KEY,
                 starred INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS quick_access (
+                kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                PRIMARY KEY(kind,target_id)
             );
             CREATE TABLE IF NOT EXISTS tag_groups (
                 id TEXT PRIMARY KEY,
@@ -290,6 +296,9 @@ impl Library {
         if let Some(tag_groups) = pack.get("tagsGroups").cloned() {
             library_metadata["tagsGroups"] = tag_groups;
         }
+        if let Some(quick_access) = pack.get("quickAccess").cloned() {
+            library_metadata["quickAccess"] = quick_access;
+        }
         if library_metadata
             .get("folders")
             .and_then(Value::as_array)
@@ -443,10 +452,17 @@ impl Library {
                 })
             })
             .collect::<Vec<_>>();
+        let quick_access = self
+            .quick_access()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| json!({ "type": item.kind, "id": item.id }))
+            .collect::<Vec<_>>();
         let pack = json!({
             "images": images,
             "folders": folders,
             "tagsGroups": tag_groups,
+            "quickAccess": quick_access,
         });
         zip.start_file("pack.json", options)?;
         zip.write_all(serde_json::to_string_pretty(&pack)?.as_bytes())?;
@@ -482,6 +498,21 @@ impl Library {
             for group in tag_groups.iter().filter_map(parse_eagle_tag_group) {
                 let _ = self.save_tag_group(&group);
             }
+        }
+        if let Some(quick_access) = library_metadata
+            .get("quickAccess")
+            .and_then(Value::as_array)
+        {
+            let items = quick_access
+                .iter()
+                .filter_map(|item| {
+                    Some(QuickAccessItem {
+                        kind: item.get("type").and_then(Value::as_str)?.to_string(),
+                        id: item.get("id").and_then(Value::as_str)?.to_string(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            let _ = self.save_quick_access(&items);
         }
         let tags_json_path = root.join("tags.json");
         if tags_json_path.is_file() {
@@ -951,6 +982,30 @@ impl Library {
                 asset.folders.dedup();
                 self.update_asset(asset)?;
             }
+        }
+        Ok(())
+    }
+
+    pub fn quick_access(&self) -> Result<Vec<QuickAccessItem>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT kind,target_id FROM quick_access ORDER BY position")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(QuickAccessItem {
+                kind: row.get(0)?,
+                id: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_quick_access(&mut self, items: &[QuickAccessItem]) -> Result<()> {
+        self.conn.execute("DELETE FROM quick_access", [])?;
+        for (position, item) in items.iter().enumerate() {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO quick_access (kind,target_id,position) VALUES (?1,?2,?3)",
+                params![item.kind, item.id, position as i64],
+            )?;
         }
         Ok(())
     }
@@ -3678,7 +3733,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","sortIncrease":false,"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","sortIncrease":false,"conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}],"tagsGroups":[{"id":"TG1","name":"Print groups","tags":["print","print-ready"],"color":"purple"}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","sortIncrease":false,"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","sortIncrease":false,"conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}],"tagsGroups":[{"id":"TG1","name":"Print groups","tags":["print","print-ready"],"color":"purple"}],"quickAccess":[{"type":"folder","id":"FOLDER1"}]}"#,
         )
         .unwrap();
         fs::write(eagle.join("tags.json"), r#"{"starredTags":["print"]}"#).unwrap();
@@ -3816,6 +3871,12 @@ mod tests {
                 color: Some("purple".into()),
             })
             .unwrap();
+        source
+            .save_quick_access(&[QuickAccessItem {
+                kind: "folder".into(),
+                id: "FOLDERPRINT".into(),
+            }])
+            .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
         source.export_eaglepack(&[asset.clone()], &pack).unwrap();
         let archive_file = fs::File::open(&pack).unwrap();
@@ -3856,6 +3917,13 @@ mod tests {
             .find(|group| group.id == "TGPRINT")
             .expect("roundtripped tag group");
         assert_eq!(print_group.color.as_deref(), Some("purple"));
+        assert_eq!(
+            target.quick_access().unwrap(),
+            vec![QuickAccessItem {
+                kind: "folder".into(),
+                id: "FOLDERPRINT".into()
+            }]
+        );
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);
