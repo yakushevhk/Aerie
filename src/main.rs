@@ -9,11 +9,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -487,6 +489,7 @@ struct Aerie {
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
     playback_asset: Option<String>,
+    audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
@@ -778,6 +781,7 @@ impl Aerie {
             audio_stream: None,
             audio_sink: None,
             playback_asset: None,
+            audio_progress_bounds: Rc::new(RefCell::new(None)),
             operation_undo: Vec::new(),
             operation_redo: Vec::new(),
             smart_builder_open: false,
@@ -3312,6 +3316,23 @@ impl Aerie {
         } else {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(target));
         }
+        cx.notify();
+    }
+
+    fn seek_audio_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
+        let Some(sink) = &self.audio_sink else {
+            return;
+        };
+        let Some(duration) = self
+            .selected()
+            .and_then(|asset| asset.duration_seconds)
+            .filter(|_| self.playback_asset.as_deref() == self.selected_asset.as_deref())
+        else {
+            return;
+        };
+        let _ = sink.try_seek(std::time::Duration::from_secs_f64(
+            duration * fraction.clamp(0.0, 1.0),
+        ));
         cx.notify();
     }
 
@@ -6183,19 +6204,55 @@ impl Aerie {
                                 .map(|duration| (position / duration).clamp(0.0, 1.0))
                                 .unwrap_or(0.0);
                             vec![
-                                div()
-                                    .w(px(140.0))
-                                    .h(px(7.0))
-                                    .rounded_full()
-                                    .bg(rgb(0xe2e5eb))
-                                    .child(
-                                        div()
-                                            .w(px((140.0 * progress as f32).max(2.0)))
-                                            .h_full()
-                                            .rounded_full()
-                                            .bg(rgb(0x3975f5)),
-                                    )
-                                    .into_any_element(),
+                                {
+                                    let bounds_cell = self.audio_progress_bounds.clone();
+                                    let click_bounds = self.audio_progress_bounds.clone();
+                                    div()
+                                        .relative()
+                                        .w(px(140.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(rgb(0xe2e5eb))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(
+                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                    let fraction = click_bounds
+                                                        .borrow()
+                                                        .map(|bounds| {
+                                                            (event.position.x.as_f32()
+                                                                - bounds.origin.x.as_f32())
+                                                                / bounds
+                                                                    .size
+                                                                    .width
+                                                                    .as_f32()
+                                                                    .max(1.0)
+                                                        })
+                                                        .unwrap_or(0.0);
+                                                    this.seek_audio_fraction(fraction as f64, cx);
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px((140.0 * progress as f32).max(2.0)))
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(rgb(0x3975f5)),
+                                        )
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    *bounds_cell.borrow_mut() = Some(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .into_any_element()
+                                },
                                 Button::new("seek-back")
                                     .ghost()
                                     .xsmall()
