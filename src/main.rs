@@ -1941,6 +1941,32 @@ impl Aerie {
         cx.notify();
     }
 
+    fn seek_audio(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        let Some(sink) = &self.audio_sink else {
+            return;
+        };
+        let current = sink.get_pos().as_secs_f64();
+        let target = (current + seconds).max(0.0);
+        if let Some(duration) = self
+            .selected()
+            .and_then(|asset| asset.duration_seconds)
+            .filter(|_| self.playback_asset.as_deref() == self.selected_asset.as_deref())
+        {
+            let _ = sink.try_seek(std::time::Duration::from_secs_f64(target.min(duration)));
+        } else {
+            let _ = sink.try_seek(std::time::Duration::from_secs_f64(target));
+        }
+        cx.notify();
+    }
+
+    fn adjust_audio_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let Some(sink) = &self.audio_sink else {
+            return;
+        };
+        sink.set_volume((sink.volume() + delta).clamp(0.0, 1.5));
+        cx.notify();
+    }
+
     fn stop_playback(&mut self) {
         if let Some(mut child) = self.playback_process.take() {
             let _ = child.kill();
@@ -4147,6 +4173,67 @@ impl Aerie {
                     } else {
                         Vec::new()
                     })
+                    .children(
+                        if asset.is_audio()
+                            && self.playback_asset.as_deref() == Some(asset.id.as_str())
+                        {
+                            let position = self
+                                .audio_sink
+                                .as_ref()
+                                .map(|sink| sink.get_pos().as_secs_f64())
+                                .unwrap_or(0.0);
+                            let volume = self
+                                .audio_sink
+                                .as_ref()
+                                .map(|sink| sink.volume())
+                                .unwrap_or(1.0);
+                            vec![
+                                Button::new("seek-back")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("-10s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_audio(-10.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("seek-forward")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("+10s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_audio(10.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("volume-down")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Vol-")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.adjust_audio_volume(-0.1, cx)
+                                    }))
+                                    .into_any_element(),
+                                Button::new("volume-up")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Vol+")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.adjust_audio_volume(0.1, cx)
+                                    }))
+                                    .into_any_element(),
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x777d89))
+                                    .child(format!(
+                                        "{} · vol {:.0}%",
+                                        format_duration(position),
+                                        volume * 100.0
+                                    ))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
                     .children(if asset.is_image() {
                         vec![
                             Button::new("convert-webp")
