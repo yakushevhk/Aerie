@@ -333,6 +333,7 @@ struct Preferences {
     shape_filter: Option<ShapeFilter>,
     shape_filter_exclude: Option<bool>,
     annotation_filter: Option<AnnotationFilter>,
+    font_filter: Option<FontFilter>,
     annotation_filter_exclude: Option<bool>,
     advanced_filter_exclude: Option<bool>,
     duration_filter: Option<String>,
@@ -434,6 +435,52 @@ impl ShapeFilter {
             Self::ThreeFour => aerie::model::aspect_ratio_query_match(width, height, "3:4"),
             Self::SixteenNine => aerie::model::aspect_ratio_query_match(width, height, "16:9"),
             Self::NineSixteen => aerie::model::aspect_ratio_query_match(width, height, "9:16"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum FontFilter {
+    Any,
+    Activated,
+    Deactivated,
+}
+
+impl FontFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Fonts",
+            Self::Activated => "Fonts: active",
+            Self::Deactivated => "Fonts: inactive",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Any => Self::Activated,
+            Self::Activated => Self::Deactivated,
+            Self::Deactivated => Self::Any,
+        }
+    }
+
+    fn matches(self, asset: &Asset) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Activated | Self::Deactivated => {
+                if !asset.is_font() {
+                    return false;
+                }
+                let activated = dirs::home_dir().is_some_and(|home| {
+                    home.join(".local/share/fonts/aerie")
+                        .join(format!("{}.{}", asset.id, asset.extension))
+                        .exists()
+                });
+                if self == Self::Activated {
+                    activated
+                } else {
+                    !activated
+                }
+            }
         }
     }
 }
@@ -725,6 +772,7 @@ struct Aerie {
     shape_filter: ShapeFilter,
     shape_filter_exclude: bool,
     annotation_filter: AnnotationFilter,
+    font_filter: FontFilter,
     annotation_filter_exclude: bool,
     advanced_filter_exclude: bool,
     duration_filter: String,
@@ -1366,6 +1414,7 @@ impl Aerie {
             annotation_filter: preferences
                 .annotation_filter
                 .unwrap_or(AnnotationFilter::Any),
+            font_filter: preferences.font_filter.unwrap_or(FontFilter::Any),
             annotation_filter_exclude: preferences.annotation_filter_exclude.unwrap_or(false),
             advanced_filter_exclude: preferences.advanced_filter_exclude.unwrap_or(false),
             duration_filter: preferences.duration_filter.clone().unwrap_or_default(),
@@ -1899,6 +1948,7 @@ impl Aerie {
         };
         let advanced_filter_active = self.shape_filter != ShapeFilter::Any
             || self.annotation_filter != AnnotationFilter::Any
+            || self.font_filter != FontFilter::Any
             || [
                 &self.duration_filter,
                 &self.bpm_filter,
@@ -1926,6 +1976,7 @@ impl Aerie {
                         AnnotationFilter::None => count == 0,
                         AnnotationFilter::Rectangles => rectangles > 0,
                     } != self.annotation_filter_exclude)
+                && (self.font_filter == FontFilter::Any || self.font_filter.matches(asset))
                 && matches_filter(
                     !self.duration_filter.is_empty(),
                     numeric_query_match(asset.duration_seconds, &self.duration_filter),
@@ -3088,6 +3139,7 @@ impl Aerie {
                 shape_filter: Some(self.shape_filter),
                 shape_filter_exclude: Some(self.shape_filter_exclude),
                 annotation_filter: Some(self.annotation_filter),
+                font_filter: Some(self.font_filter),
                 annotation_filter_exclude: Some(self.annotation_filter_exclude),
                 advanced_filter_exclude: Some(self.advanced_filter_exclude),
                 duration_filter: Some(self.duration_filter.clone()),
@@ -4540,6 +4592,8 @@ impl Aerie {
                                     app.annotation_filter = preferences
                                         .annotation_filter
                                         .unwrap_or(AnnotationFilter::Any);
+                                    app.font_filter =
+                                        preferences.font_filter.unwrap_or(FontFilter::Any);
                                     app.annotation_filter_exclude =
                                         preferences.annotation_filter_exclude.unwrap_or(false);
                                     app.advanced_filter_exclude =
@@ -7845,6 +7899,17 @@ impl Aerie {
                                 })),
                         )
                         .child(
+                            Button::new("cycle-font-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.font_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.font_filter = this.font_filter.next();
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             Button::new("toggle-shape-filter-mode")
                                 .outline()
                                 .xsmall()
@@ -7949,6 +8014,7 @@ impl Aerie {
                                     this.shape_filter = ShapeFilter::Any;
                                     this.shape_filter_exclude = false;
                                     this.annotation_filter_exclude = false;
+                                    this.font_filter = FontFilter::Any;
                                     this.advanced_filter_exclude = false;
                                     this.save_preferences();
                                     this.duration_filter.clear();
