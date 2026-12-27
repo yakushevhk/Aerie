@@ -726,6 +726,7 @@ struct Aerie {
     pending_preferences_sync: Option<Preferences>,
     preview_open: bool,
     asset_context_menu: Option<(String, f32, f32)>,
+    asset_context_menu_section: Option<&'static str>,
     catalog_context_menu: Option<(SidebarSelection, f32, f32)>,
     slideshow_active: bool,
     slideshow_elapsed_ms: u64,
@@ -1191,6 +1192,7 @@ impl Aerie {
             pending_preferences_sync: None,
             preview_open: false,
             asset_context_menu: None,
+            asset_context_menu_section: None,
             catalog_context_menu: None,
             slideshow_active: false,
             slideshow_elapsed_ms: 0,
@@ -3561,6 +3563,7 @@ impl Aerie {
             self.selected_asset = Some(id.clone());
             self.sync_inspector_inputs(window, cx);
         }
+        self.asset_context_menu_section = None;
         self.asset_context_menu = Some((
             id,
             position.x.as_f32().max(12.0),
@@ -9207,11 +9210,189 @@ impl Aerie {
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.asset_context_menu = None;
+                    this.asset_context_menu_section = None;
                     action(this, window, cx);
                     cx.notify();
                 }))
                 .into_any_element()
         };
+        let section =
+            |key: &'static str, label: &'static str, active: bool, cx: &mut Context<Self>| {
+                div()
+                    .id(key)
+                    .w_full()
+                    .h(px(30.0))
+                    .px_3()
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgb(0xf0f3f8)))
+                    .text_sm()
+                    .text_color(rgb(0x343943))
+                    .child(div().flex_1().child(label))
+                    .child(div().text_xs().text_color(rgb(0x858b96)).child(if active {
+                        "v"
+                    } else {
+                        ">"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.asset_context_menu_section = if active { None } else { Some(key) };
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
+        let selected_section = self.asset_context_menu_section;
+        let copy_items = (selected_section == Some("context-section-copy")).then(|| {
+            vec![
+                item(
+                    "context-copy-file",
+                    "· Copy file",
+                    Rc::new(|this, _, cx| this.copy_selected_files(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-path",
+                    "· Copy path",
+                    Rc::new(|this, _, cx| this.copy_selected_paths(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-image",
+                    "· Copy image",
+                    Rc::new(|this, _, cx| this.copy_selected_image(cx)),
+                    cx,
+                ),
+            ]
+        });
+        let tag_items = (selected_section == Some("context-section-tags")).then(|| {
+            vec![
+                item(
+                    "context-copy-tags",
+                    "· Copy tags",
+                    Rc::new(|this, _, cx| this.copy_tags(cx)),
+                    cx,
+                ),
+                item(
+                    "context-paste-tags",
+                    "· Paste tags",
+                    Rc::new(|this, _, cx| this.paste_tags(cx)),
+                    cx,
+                ),
+                item(
+                    "context-clear-tags",
+                    "· Clear tags",
+                    Rc::new(|this, _, cx| this.clear_tags(cx)),
+                    cx,
+                ),
+            ]
+        });
+        let folder_items = (selected_section == Some("context-section-folders")).then(|| {
+            vec![
+                item(
+                    "context-copy-folders",
+                    "· Copy folders",
+                    Rc::new(|this, _, cx| this.copy_folders(cx)),
+                    cx,
+                ),
+                item(
+                    "context-paste-folders",
+                    "· Paste folders",
+                    Rc::new(|this, _, cx| this.paste_folders(cx)),
+                    cx,
+                ),
+                item(
+                    "context-clear-folders",
+                    "· Clear folders",
+                    Rc::new(|this, _, cx| this.clear_folders(cx)),
+                    cx,
+                ),
+            ]
+        });
+        let rating_items = (selected_section == Some("context-section-rating")).then(|| {
+            vec![
+                item(
+                    "context-no-rating",
+                    "· No rating",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 0)),
+                    cx,
+                ),
+                item(
+                    "context-rating-1",
+                    "· Rating 1",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 1)),
+                    cx,
+                ),
+                item(
+                    "context-rating-2",
+                    "· Rating 2",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 2)),
+                    cx,
+                ),
+                item(
+                    "context-rating-3",
+                    "· Rating 3",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 3)),
+                    cx,
+                ),
+                item(
+                    "context-rating-4",
+                    "· Rating 4",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 4)),
+                    cx,
+                ),
+                item(
+                    "context-rating-5",
+                    "· Rating 5",
+                    Rc::new(|this, _, cx| this.mutate_selected(cx, |asset| asset.rating = 5)),
+                    cx,
+                ),
+            ]
+        });
+        let thumbnail_items = (selected_section == Some("context-section-thumbnail")).then(|| {
+            vec![
+                item(
+                    "context-refresh-thumbnail",
+                    "· Refresh thumbnail",
+                    Rc::new(|this, _, cx| this.refresh_selected_thumbnail(cx)),
+                    cx,
+                ),
+                item(
+                    "context-custom-thumbnail",
+                    "· Use clipboard as thumbnail",
+                    Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),
+                    cx,
+                ),
+            ]
+        });
+        let edit_items = (selected_section == Some("context-section-edit")).then(|| {
+            vec![
+                item(
+                    "context-rotate-left",
+                    "· Rotate left",
+                    Rc::new(|this, _, cx| this.transform_selected_images("rotate270", cx)),
+                    cx,
+                ),
+                item(
+                    "context-rotate-right",
+                    "· Rotate right",
+                    Rc::new(|this, _, cx| this.transform_selected_images("rotate90", cx)),
+                    cx,
+                ),
+                item(
+                    "context-flip-horizontal",
+                    "· Flip horizontal",
+                    Rc::new(|this, _, cx| this.transform_selected_images("flip-horizontal", cx)),
+                    cx,
+                ),
+                item(
+                    "context-convert-webp",
+                    "· Convert image to WebP",
+                    Rc::new(|this, _, cx| this.convert_selected_images(cx)),
+                    cx,
+                ),
+            ]
+        });
         let open_asset = asset.clone();
         Some(
             div()
@@ -9220,6 +9401,7 @@ impl Aerie {
                 .inset_0()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.asset_context_menu = None;
+                    this.asset_context_menu_section = None;
                     cx.notify();
                 }))
                 .child(
@@ -9227,9 +9409,9 @@ impl Aerie {
                         .id("asset-context-menu")
                         .absolute()
                         .left(px(x.min(1184.0)))
-                        .top(px(y.min(360.0)))
+                        .top(px(y.min(330.0)))
                         .w(px(236.0))
-                        .h(px(540.0))
+                        .h(px(470.0))
                         .overflow_y_scroll()
                         .p_1()
                         .gap(px(1.0))
@@ -9251,60 +9433,36 @@ impl Aerie {
                             Rc::new(|this, _, cx| this.duplicate_selected(cx)),
                             cx,
                         ))
-                        .child(item(
-                            "context-copy-file",
-                            "Copy file",
-                            Rc::new(|this, _, cx| this.copy_selected_files(cx)),
+                        .child(section(
+                            "context-section-copy",
+                            "Copy",
+                            selected_section == Some("context-section-copy"),
                             cx,
                         ))
-                        .child(item(
-                            "context-copy-path",
-                            "Copy path",
-                            Rc::new(|this, _, cx| this.copy_selected_paths(cx)),
+                        .children(
+                            copy_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
+                        .child(section(
+                            "context-section-tags",
+                            "Tags",
+                            selected_section == Some("context-section-tags"),
                             cx,
                         ))
-                        .child(item(
-                            "context-copy-image",
-                            "Copy image",
-                            Rc::new(|this, _, cx| this.copy_selected_image(cx)),
+                        .children(
+                            tag_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
+                        .child(section(
+                            "context-section-folders",
+                            "Folders",
+                            selected_section == Some("context-section-folders"),
                             cx,
                         ))
-                        .child(item(
-                            "context-copy-tags",
-                            "Copy tags",
-                            Rc::new(|this, _, cx| this.copy_tags(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-paste-tags",
-                            "Paste tags",
-                            Rc::new(|this, _, cx| this.paste_tags(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-clear-tags",
-                            "Clear tags",
-                            Rc::new(|this, _, cx| this.clear_tags(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-copy-folders",
-                            "Copy folders",
-                            Rc::new(|this, _, cx| this.copy_folders(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-paste-folders",
-                            "Paste folders",
-                            Rc::new(|this, _, cx| this.paste_folders(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-clear-folders",
-                            "Clear folders",
-                            Rc::new(|this, _, cx| this.clear_folders(cx)),
-                            cx,
-                        ))
+                        .children(
+                            folder_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
                         .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
                         .child(item(
                             "context-pin",
@@ -9318,94 +9476,37 @@ impl Aerie {
                             Rc::new(|this, _, cx| this.set_selected_folder_cover(cx)),
                             cx,
                         ))
+                        .child(section(
+                            "context-section-rating",
+                            "Rating",
+                            selected_section == Some("context-section-rating"),
+                            cx,
+                        ))
+                        .children(
+                            rating_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
                         .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
-                        .child(item(
-                            "context-no-rating",
-                            "No rating",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 0)
-                            }),
+                        .child(section(
+                            "context-section-thumbnail",
+                            "Thumbnail",
+                            selected_section == Some("context-section-thumbnail"),
                             cx,
                         ))
-                        .child(item(
-                            "context-rating-1",
-                            "Rating 1",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 1)
-                            }),
+                        .children(
+                            thumbnail_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
+                        .child(section(
+                            "context-section-edit",
+                            "Edit image",
+                            selected_section == Some("context-section-edit"),
                             cx,
                         ))
-                        .child(item(
-                            "context-rating-2",
-                            "Rating 2",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 2)
-                            }),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-rating-3",
-                            "Rating 3",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 3)
-                            }),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-rating-4",
-                            "Rating 4",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 4)
-                            }),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-rating-5",
-                            "Rating 5",
-                            Rc::new(|this, _, cx| {
-                                this.mutate_selected(cx, |asset| asset.rating = 5)
-                            }),
-                            cx,
-                        ))
-                        .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
-                        .child(item(
-                            "context-refresh-thumbnail",
-                            "Refresh thumbnail",
-                            Rc::new(|this, _, cx| this.refresh_selected_thumbnail(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-custom-thumbnail",
-                            "Use clipboard as thumbnail",
-                            Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-rotate-left",
-                            "Rotate left",
-                            Rc::new(|this, _, cx| this.transform_selected_images("rotate270", cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-rotate-right",
-                            "Rotate right",
-                            Rc::new(|this, _, cx| this.transform_selected_images("rotate90", cx)),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-flip-horizontal",
-                            "Flip horizontal",
-                            Rc::new(|this, _, cx| {
-                                this.transform_selected_images("flip-horizontal", cx)
-                            }),
-                            cx,
-                        ))
-                        .child(item(
-                            "context-convert-webp",
-                            "Convert image to WebP",
-                            Rc::new(|this, _, cx| this.convert_selected_images(cx)),
-                            cx,
-                        ))
+                        .children(
+                            edit_items
+                                .map(|items| v_flex().pl_4().children(items).into_any_element()),
+                        )
                         .child(item(
                             "context-export",
                             "Export selected…",
