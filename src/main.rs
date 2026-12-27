@@ -3022,6 +3022,19 @@ impl Aerie {
         });
     }
 
+    fn add_tag_value(&mut self, tag: String, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| {
+            if !asset
+                .tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&tag))
+            {
+                asset.tags.push(tag.clone());
+                asset.tags.sort();
+            }
+        });
+    }
+
     fn copy_tags(&mut self, cx: &mut Context<Self>) {
         let Some(asset) = self.selected() else {
             return;
@@ -3094,6 +3107,23 @@ impl Aerie {
             let _ = library.apply_folder_auto_tags(&folder);
         }
         self.status = format!("Moved selection to {folder}");
+        self.reload_assets(cx);
+    }
+
+    fn add_folder_value(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| {
+            if !asset
+                .folders
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&folder))
+            {
+                asset.folders.push(folder.clone());
+                asset.folders.sort();
+            }
+        });
+        if let Some(library) = self.library.as_mut() {
+            let _ = library.apply_folder_auto_tags(&folder);
+        }
         self.reload_assets(cx);
     }
 
@@ -7043,6 +7073,34 @@ impl Aerie {
             .as_ref()
             .and_then(|library| library.comments(&asset.id).ok())
             .unwrap_or_default();
+        let tag_query = self.tag_input.read(cx).value().trim().to_lowercase();
+        let tag_suggestions = if tag_query.is_empty() {
+            Vec::new()
+        } else {
+            self.tag_counts()
+                .into_iter()
+                .filter(|(tag, _)| {
+                    tag.to_lowercase().contains(&tag_query)
+                        && !asset.tags.iter().any(|existing| existing == tag)
+                })
+                .take(4)
+                .map(|(tag, _)| tag)
+                .collect::<Vec<_>>()
+        };
+        let folder_query = self.folder_input.read(cx).value().trim().to_lowercase();
+        let folder_suggestions = if folder_query.is_empty() {
+            Vec::new()
+        } else {
+            self.folder_counts()
+                .into_iter()
+                .filter(|(folder, _)| {
+                    folder.to_lowercase().contains(&folder_query)
+                        && !asset.folders.iter().any(|existing| existing == folder)
+                })
+                .take(4)
+                .map(|(folder, _)| folder)
+                .collect::<Vec<_>>()
+        };
         let open_path = asset.managed_path.clone();
         let playable = asset.is_audio() || asset.is_video();
         let font_active = asset.is_font()
@@ -7143,6 +7201,31 @@ impl Aerie {
                         h_flex()
                             .gap_1()
                             .flex_wrap()
+                            .children(tag_suggestions.into_iter().map(|tag| {
+                                let value = tag.clone();
+                                div()
+                                    .id(SharedString::from(format!("tag-suggestion-{tag}")))
+                                    .px_2()
+                                    .h(px(22.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .bg(rgb(0xeef2fb))
+                                    .text_xs()
+                                    .text_color(rgb(0x3866b8))
+                                    .cursor_pointer()
+                                    .hover(|row| row.bg(rgb(0xdfe8fa)))
+                                    .child(tag)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.add_tag_value(value.clone(), cx)
+                                    }))
+                                    .into_any_element()
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
                             .child(
                                 Button::new("add-tag")
                                     .secondary()
@@ -7185,6 +7268,28 @@ impl Aerie {
                         cx,
                     ))
                     .child(Input::new(&self.folder_input).small())
+                    .child(h_flex().gap_1().flex_wrap().children(
+                        folder_suggestions.into_iter().map(|folder| {
+                            let value = folder.clone();
+                            div()
+                                .id(SharedString::from(format!("folder-suggestion-{folder}")))
+                                .px_2()
+                                .h(px(22.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .bg(rgb(0xecf6ef))
+                                .text_xs()
+                                .text_color(rgb(0x317346))
+                                .cursor_pointer()
+                                .hover(|row| row.bg(rgb(0xdff0e5)))
+                                .child(folder)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.add_folder_value(value.clone(), cx)
+                                }))
+                                .into_any_element()
+                        }),
+                    ))
                     .child(
                         h_flex()
                             .gap_1()
