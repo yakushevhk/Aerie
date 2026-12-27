@@ -344,6 +344,9 @@ struct Preferences {
     imported_date_filter: Option<String>,
     modified_date_filter: Option<String>,
     search_all: Option<bool>,
+    playback_volume: Option<f32>,
+    playback_speed: Option<f32>,
+    video_loop: Option<bool>,
 }
 
 impl LayoutMode {
@@ -752,6 +755,8 @@ struct Aerie {
     video_position_seconds: f64,
     video_playing: bool,
     video_loop: bool,
+    playback_volume: f32,
+    playback_speed: f32,
     video_preparing: Option<String>,
     video_directory: Option<PathBuf>,
     video_fps: f64,
@@ -1160,7 +1165,8 @@ impl Aerie {
                             let position = if let Some(position) = audio_position {
                                 position.as_secs_f64()
                             } else {
-                                this.video_position_seconds += 0.066;
+                                this.video_position_seconds +=
+                                    0.066 * f64::from(this.playback_speed);
                                 this.video_position_seconds
                             };
                             this.video_position_seconds = position;
@@ -1300,7 +1306,9 @@ impl Aerie {
             video_frame_index: 0,
             video_position_seconds: 0.0,
             video_playing: false,
-            video_loop: false,
+            video_loop: preferences.video_loop.unwrap_or(false),
+            playback_volume: preferences.playback_volume.unwrap_or(1.0).clamp(0.0, 1.5),
+            playback_speed: preferences.playback_speed.unwrap_or(1.0).clamp(0.25, 4.0),
             video_preparing: None,
             video_directory: None,
             video_fps: 12.0,
@@ -2953,6 +2961,9 @@ impl Aerie {
                 imported_date_filter: Some(self.imported_date_filter.clone()),
                 modified_date_filter: Some(self.modified_date_filter.clone()),
                 search_all: Some(self.search_all),
+                playback_volume: Some(self.playback_volume),
+                playback_speed: Some(self.playback_speed),
+                video_loop: Some(self.video_loop),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -4943,6 +4954,8 @@ impl Aerie {
             let result = (|| -> anyhow::Result<(rodio::OutputStream, rodio::Sink)> {
                 let stream = rodio::OutputStreamBuilder::open_default_stream()?;
                 let sink = rodio::Sink::connect_new(stream.mixer());
+                sink.set_volume(self.playback_volume);
+                sink.set_speed(self.playback_speed);
                 let file = std::fs::File::open(&asset.managed_path)?;
                 sink.append(rodio::Decoder::try_from(file)?);
                 sink.play();
@@ -5052,6 +5065,8 @@ impl Aerie {
             if let Ok(file) = std::fs::File::open(&source) {
                 if let Ok(decoder) = rodio::Decoder::try_from(file) {
                     let sink = rodio::Sink::connect_new(stream.mixer());
+                    sink.set_volume(self.playback_volume);
+                    sink.set_speed(self.playback_speed);
                     sink.append(decoder);
                     sink.play();
                     self.audio_sink = Some(sink);
@@ -5158,11 +5173,29 @@ impl Aerie {
         cx.notify();
     }
 
+    fn cycle_playback_speed(&mut self, cx: &mut Context<Self>) {
+        let speeds = [0.5, 1.0, 1.5, 2.0];
+        let index = speeds
+            .iter()
+            .position(|speed| (*speed - self.playback_speed).abs() < 0.01)
+            .unwrap_or(1);
+        self.playback_speed = speeds[(index + 1) % speeds.len()];
+        if let Some(sink) = &self.audio_sink {
+            sink.set_speed(self.playback_speed);
+        }
+        self.status = format!("Playback speed · {}×", self.playback_speed);
+        self.save_preferences();
+        cx.notify();
+    }
+
     fn adjust_audio_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
         let Some(sink) = &self.audio_sink else {
             return;
         };
-        sink.set_volume((sink.volume() + delta).clamp(0.0, 1.5));
+        let volume = (sink.volume() + delta).clamp(0.0, 1.5);
+        sink.set_volume(volume);
+        self.playback_volume = volume;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -10890,7 +10923,17 @@ impl Aerie {
                                                 } else {
                                                     "Video loop disabled".into()
                                                 };
+                                                this.save_preferences();
                                                 cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-speed")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(format!("{}×", self.playback_speed))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.cycle_playback_speed(cx)
                                             })),
                                     )
                                     .child(
@@ -11066,6 +11109,15 @@ impl Aerie {
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.seek_audio(5.0, cx)),
                                         ),
+                                )
+                                .child(
+                                    Button::new("preview-audio-speed")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(format!("{}×", self.playback_speed))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cycle_playback_speed(cx)
+                                        })),
                                 )
                                 .child(
                                     Button::new("preview-audio-volume-down")
