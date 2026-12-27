@@ -147,6 +147,18 @@ struct Preferences {
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
     selection: Option<SidebarSelection>,
+    filter_panel_open: Option<bool>,
+    shape_filter: Option<ShapeFilter>,
+    annotation_filter: Option<AnnotationFilter>,
+    advanced_filter_exclude: Option<bool>,
+    duration_filter: Option<String>,
+    size_filter: Option<String>,
+    bpm_filter: Option<String>,
+    camera_filter: Option<String>,
+    width_filter: Option<String>,
+    height_filter: Option<String>,
+    imported_date_filter: Option<String>,
+    modified_date_filter: Option<String>,
 }
 
 impl LayoutMode {
@@ -169,7 +181,7 @@ impl LayoutMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum ShapeFilter {
     Any,
     Landscape,
@@ -234,7 +246,7 @@ impl ShapeFilter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum AnnotationFilter {
     Any,
     Has,
@@ -666,36 +678,42 @@ impl Aerie {
             cx.subscribe(&duration_filter_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.duration_filter = input.read(cx).value().trim().to_string();
+                    this.save_preferences();
                     cx.notify();
                 }
             });
         let size_filter_events = cx.subscribe(&size_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.size_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
                 cx.notify();
             }
         });
         let bpm_filter_events = cx.subscribe(&bpm_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.bpm_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
                 cx.notify();
             }
         });
         let camera_filter_events = cx.subscribe(&camera_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.camera_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
                 cx.notify();
             }
         });
         let width_filter_events = cx.subscribe(&width_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.width_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
                 cx.notify();
             }
         });
         let height_filter_events = cx.subscribe(&height_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.height_filter = input.read(cx).value().trim().to_string();
+                this.save_preferences();
                 cx.notify();
             }
         });
@@ -703,6 +721,7 @@ impl Aerie {
             cx.subscribe(&imported_date_filter_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.imported_date_filter = input.read(cx).value().trim().to_string();
+                    this.save_preferences();
                     cx.notify();
                 }
             });
@@ -710,6 +729,7 @@ impl Aerie {
             cx.subscribe(&modified_date_filter_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.modified_date_filter = input.read(cx).value().trim().to_string();
+                    this.save_preferences();
                     cx.notify();
                 }
             });
@@ -811,6 +831,27 @@ impl Aerie {
         })
         .detach();
 
+        for (input, value) in [
+            (&duration_filter_input, &preferences.duration_filter),
+            (&size_filter_input, &preferences.size_filter),
+            (&bpm_filter_input, &preferences.bpm_filter),
+            (&camera_filter_input, &preferences.camera_filter),
+            (&width_filter_input, &preferences.width_filter),
+            (&height_filter_input, &preferences.height_filter),
+            (
+                &imported_date_filter_input,
+                &preferences.imported_date_filter,
+            ),
+            (
+                &modified_date_filter_input,
+                &preferences.modified_date_filter,
+            ),
+        ] {
+            if let Some(value) = value {
+                input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            }
+        }
+
         Self {
             library,
             library_root,
@@ -835,18 +876,20 @@ impl Aerie {
             quick_query: String::new(),
             quick_search_input,
             selected_color: None,
-            filter_panel_open: false,
-            shape_filter: ShapeFilter::Any,
-            annotation_filter: AnnotationFilter::Any,
-            advanced_filter_exclude: false,
-            duration_filter: String::new(),
-            size_filter: String::new(),
-            bpm_filter: String::new(),
-            camera_filter: String::new(),
-            width_filter: String::new(),
-            height_filter: String::new(),
-            imported_date_filter: String::new(),
-            modified_date_filter: String::new(),
+            filter_panel_open: preferences.filter_panel_open.unwrap_or(false),
+            shape_filter: preferences.shape_filter.unwrap_or(ShapeFilter::Any),
+            annotation_filter: preferences
+                .annotation_filter
+                .unwrap_or(AnnotationFilter::Any),
+            advanced_filter_exclude: preferences.advanced_filter_exclude.unwrap_or(false),
+            duration_filter: preferences.duration_filter.clone().unwrap_or_default(),
+            size_filter: preferences.size_filter.clone().unwrap_or_default(),
+            bpm_filter: preferences.bpm_filter.clone().unwrap_or_default(),
+            camera_filter: preferences.camera_filter.clone().unwrap_or_default(),
+            width_filter: preferences.width_filter.clone().unwrap_or_default(),
+            height_filter: preferences.height_filter.clone().unwrap_or_default(),
+            imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
+            modified_date_filter: preferences.modified_date_filter.clone().unwrap_or_default(),
             preview_open: false,
             preview_drag_mode: None,
             preview_drag: None,
@@ -2209,6 +2252,18 @@ impl Aerie {
                 show_sidebar: Some(self.show_sidebar),
                 show_inspector: Some(self.show_inspector),
                 selection: Some(self.selection.clone()),
+                filter_panel_open: Some(self.filter_panel_open),
+                shape_filter: Some(self.shape_filter),
+                annotation_filter: Some(self.annotation_filter),
+                advanced_filter_exclude: Some(self.advanced_filter_exclude),
+                duration_filter: Some(self.duration_filter.clone()),
+                size_filter: Some(self.size_filter.clone()),
+                bpm_filter: Some(self.bpm_filter.clone()),
+                camera_filter: Some(self.camera_filter.clone()),
+                width_filter: Some(self.width_filter.clone()),
+                height_filter: Some(self.height_filter.clone()),
+                imported_date_filter: Some(self.imported_date_filter.clone()),
+                modified_date_filter: Some(self.modified_date_filter.clone()),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -2272,6 +2327,7 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.filter_panel_open = !self.filter_panel_open;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -5611,6 +5667,7 @@ impl Aerie {
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.filter_panel_open = !this.filter_panel_open;
+                                this.save_preferences();
                                 cx.notify();
                             })),
                     )
@@ -5657,6 +5714,7 @@ impl Aerie {
                                 .label(self.shape_filter.label())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.shape_filter = this.shape_filter.next();
+                                    this.save_preferences();
                                     cx.notify();
                                 })),
                         )
@@ -5667,6 +5725,7 @@ impl Aerie {
                                 .label(self.annotation_filter.label())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.annotation_filter = this.annotation_filter.next();
+                                    this.save_preferences();
                                     cx.notify();
                                 })),
                         )
@@ -5681,6 +5740,7 @@ impl Aerie {
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.advanced_filter_exclude = !this.advanced_filter_exclude;
+                                    this.save_preferences();
                                     cx.notify();
                                 })),
                         )
@@ -5732,6 +5792,7 @@ impl Aerie {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.shape_filter = ShapeFilter::Any;
                                     this.advanced_filter_exclude = false;
+                                    this.save_preferences();
                                     this.duration_filter.clear();
                                     this.size_filter.clear();
                                     this.bpm_filter.clear();
