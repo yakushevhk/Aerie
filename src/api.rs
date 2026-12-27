@@ -538,6 +538,8 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
         "/api/item/addFromPaths",
         "/api/item/moveToTrash",
         "/api/v2/plugin/open-path",
+        "/api/v2/item/replaceFile",
+        "/api/item/replaceFile",
         "/api/v2/library/switch",
         "/api/library/switch",
     ];
@@ -577,7 +579,12 @@ fn mcp_mutation_tool(body: &Value) -> bool {
             .get("params")
             .and_then(|params| params.get("name"))
             .and_then(Value::as_str)
-            .is_some_and(|name| matches!(name, "aerie_import_paths" | "aerie_update_asset"))
+            .is_some_and(|name| {
+                matches!(
+                    name,
+                    "aerie_import_paths" | "aerie_update_asset" | "aerie_replace_file"
+                )
+            })
 }
 
 fn handle(
@@ -1427,6 +1434,20 @@ async function send(){const out=document.getElementById('output');out.textConten
                 let id = string_arg(&query, &body_json, "id");
                 let duplicate = library.duplicate_asset(&id)?;
                 Ok(json!({ "duplicated": true, "id": duplicate.id, "item": duplicate }))
+            })
+        }
+        (Method::Post, "/api/v2/item/replaceFile") | (Method::Post, "/api/item/replaceFile") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let mut path = string_arg(&query, &body_json, "path");
+                if path.is_empty() {
+                    path = string_arg(&query, &body_json, "filePath");
+                }
+                if id.is_empty() || path.is_empty() {
+                    anyhow::bail!("missing id or replacement path");
+                }
+                let asset = library.replace_file(&id, &std::path::PathBuf::from(path))?;
+                Ok(json!(asset))
             })
         }
         (Method::Post, "/api/v2/item/refreshThumbnail")
@@ -2372,6 +2393,18 @@ fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
                     }
                 },
                 {
+                    "name": "aerie_replace_file",
+                    "description": "Replace an asset's managed file contents with a user-approved local file and refresh metadata/thumbnail.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "path": { "type": "string" }
+                        },
+                        "required": ["id", "path"]
+                    }
+                },
+                {
                     "name": "aerie_library_info",
                     "description": "Return active library path, format and asset count.",
                     "inputSchema": { "type": "object", "properties": {} }
@@ -2476,6 +2509,18 @@ fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Resul
                 asset.trashed = trashed;
             }
             library.update_asset(&asset)?;
+            Ok(serde_json::to_value(asset)?)
+        }),
+        "aerie_replace_file" => with_library_mut(root, |library| {
+            let id = arguments
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("id is required"))?;
+            let path = arguments
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("path is required"))?;
+            let asset = library.replace_file(id, &PathBuf::from(path))?;
             Ok(serde_json::to_value(asset)?)
         }),
         "aerie_library_info" => with_library(root, |library| {
@@ -3455,6 +3500,7 @@ class PluginItem {
   }
   async moveToTrash() { this.isDeleted = true; return this.save(); }
   async refreshThumbnail() { return request('/api/v2/item/refreshThumbnail', { method: 'POST', body: { id: this.id } }); }
+  async replaceFile(path) { return request('/api/v2/item/replaceFile', { method: 'POST', body: { id: this.id, path } }); }
   async open() { if (this.filePath) return eagle.shell.openPath(this.filePath); }
   async blob() { const response = await fetch(this.httpFileURL, { headers: { authorization: `Bearer ${aerieReadToken}` } }); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
   async thumbnailBlob() { const response = await fetch(aerieApiUrl(`/api/v2/item/thumbnail?id=${encodeURIComponent(this.id)}`), { headers: { authorization: `Bearer ${aerieReadToken}` } }); if (!response.ok) throw new Error(response.statusText); return response.blob(); }
@@ -3918,6 +3964,24 @@ mod tests {
             "method": "tools/call",
             "params": { "name": "aerie_update_asset", "arguments": { "id": "asset" } }
         })));
+        assert!(mcp_mutation_tool(&json!({
+            "method": "tools/call",
+            "params": { "name": "aerie_replace_file", "arguments": { "id": "asset", "path": "/tmp/a.png" } }
+        })));
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "aerie_replace_file", "arguments": { "id": "asset", "path": "/tmp/a.png" } } }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/mcp",
+                &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "aerie_replace_file", "arguments": { "id": "asset" } } }),
+            )
+            .is_err()
+        );
         assert!(!mcp_mutation_tool(&json!({
             "method": "tools/call",
             "params": { "name": "aerie_search_assets", "arguments": { "query": "red" } }
@@ -3996,6 +4060,28 @@ mod tests {
         assert!(validate_payload_schema("/api/item/moveToTrash", &json!({ "ids": [1] })).is_err());
         assert!(
             validate_payload_schema("/api/item/moveToTrash", &json!({ "ids": ["asset"] })).is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/replaceFile",
+                &json!({ "id": "asset", "path": "/tmp/replacement.png" }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema("/api/v2/item/replaceFile", &json!({ "id": "asset" }),)
+                .is_err()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/v2/item/replaceFile",
+                &json!({ "id": "asset", "path": "/tmp/replacement.png", "shell": true }),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/item/replaceFile"),
+            ApiScope::Admin
         );
         assert!(
             validate_payload_schema(

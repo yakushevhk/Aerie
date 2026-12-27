@@ -273,6 +273,13 @@ pub(crate) fn validate_payload_schema(path: &str, body: &Value) -> Result<(), St
                     }
                     Ok(())
                 }
+                "aerie_replace_file" => {
+                    if let Some(error) = reject_argument(&["id", "path"]) {
+                        return Err(error);
+                    }
+                    string_argument("id", 128, true)?;
+                    string_argument("path", 4096, true)
+                }
                 "aerie_library_info" => {
                     if let Some(error) = reject_argument(&[]) {
                         return Err(error);
@@ -525,6 +532,27 @@ pub(crate) fn validate_payload_schema(path: &str, body: &Value) -> Result<(), St
             valid_string("id", 128, true)?;
             valid_string("format", 32, false)?;
             valid_string("target", 32, false)
+        }
+        "/api/v2/item/replaceFile" | "/api/item/replaceFile" => {
+            if let Some(error) = reject_unknown(&["id", "path", "filePath"]) {
+                return Err(error);
+            }
+            valid_string("id", 128, true)?;
+            valid_string("path", 4096, false)?;
+            valid_string("filePath", 4096, false)?;
+            let has_path = object
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| !path.is_empty())
+                || object
+                    .get("filePath")
+                    .and_then(Value::as_str)
+                    .is_some_and(|path| !path.is_empty());
+            if has_path {
+                Ok(())
+            } else {
+                Err("missing `path` or `filePath`".into())
+            }
         }
         "/api/v2/item/setCustomThumbnail" | "/api/item/setCustomThumbnail" => {
             if let Some(error) = reject_unknown(&["id", "path"]) {

@@ -30,7 +30,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; multi-page PDF and LibreOffice-rendered Office quick previews plus PDF/RAW/design previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, text fallbacks for legacy Office plus shaded material-aware thumbnails across supported 3D formats
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
-- Opt-in local HTTP API on port 41595 (fallback 41695/41795) with installation-bound read/mutate tokens, exact Host/Origin checks, extension pairing, rate/body limits, an Eagle-inspired v2 surface, a streamable-HTTP MCP endpoint at `/mcp`, and an isolated local web plugin host
+- Opt-in local HTTP API on port 41595 (fallback 41695/41795) with installation-bound read/mutate tokens, exact Host/Origin checks, extension pairing, rate/body limits, an Eagle-inspired v2 surface, a streamable-HTTP MCP endpoint at `/mcp` with scoped import/update/replace-file tools, and an isolated local web plugin host
 - CLI importer: `cargo run --bin aerie-import -- <paths...>`
 
 ## Desktop architecture
@@ -95,7 +95,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   'http://127.0.0.1:41595/api/v2/item/get?limit=20'
 ```
 
-Implemented route groups include app/library info/history/switch, item get/query/count/add/update/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. HTTPS URL imports reject credentials, non-HTTPS public URLs, private/internal IP literals and private DNS resolutions; loopback test fixtures require `AERIE_ALLOW_LOCAL_URL_IMPORT=1`. Redirects are bounded and revalidated. The exact API is still evolving toward broader compatibility. Implemented POST routes, including MCP JSON-RPC tool arguments, have bounded top-level payload schemas that reject unsupported fields and wrong types; nested Eagle smart-rule dialects are normalized at the boundary.
+Implemented route groups include app/library info/history/switch, item get/query/count/add/update/replaceFile/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. HTTPS URL imports reject credentials, non-HTTPS public URLs, private/internal IP literals and private DNS resolutions; loopback test fixtures require `AERIE_ALLOW_LOCAL_URL_IMPORT=1`. Redirects are bounded and revalidated. The exact API is still evolving toward broader compatibility. Implemented POST routes, including MCP JSON-RPC tool arguments, have bounded top-level payload schemas that reject unsupported fields and wrong types; nested Eagle smart-rule dialects are normalized at the boundary.
 
 ## Plugins
 
