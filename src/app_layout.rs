@@ -1,0 +1,3228 @@
+use crate::*;
+
+impl Aerie {
+    pub(crate) fn nav_row(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        count: usize,
+        selection: SidebarSelection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.selection == selection;
+        let label = label.into();
+        h_flex()
+            .id(id)
+            .w_full()
+            .h(px(30.0))
+            .px_3()
+            .rounded_md()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .bg(if selected {
+                rgb(th(0xe8eefc, 0x284b87))
+            } else {
+                rgb(th(0xf7f7f8, 0x202329))
+            })
+            .hover(|this| {
+                this.bg(if selected {
+                    rgb(th(0xe8eefc, 0x284b87))
+                } else {
+                    rgb(th(0xf0f1f4, 0x2b2e35))
+                })
+            })
+            .text_color(if selected {
+                rgb(th(0x1d4fbe, 0x9fc0ff))
+            } else {
+                rgb(0x3d4149)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selection = selection.clone();
+                this.selected_color = None;
+                this.preview_open = false;
+                this.save_preferences();
+                cx.notify();
+                let _ = window;
+            }))
+            .child(div().text_sm().text_ellipsis().child(label))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let total = self.assets.iter().filter(|asset| !asset.trashed).count();
+        let unfiled = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed && asset.folders.is_empty())
+            .count();
+        let untagged = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed && asset.tags.is_empty())
+            .count();
+        let trash = self.assets.iter().filter(|asset| asset.trashed).count();
+        let duplicate_hashes = self.duplicate_hashes();
+        let smart_rows: Vec<_> = self
+            .smart_folders
+            .iter()
+            .map(|folder| {
+                let count = self
+                    .assets
+                    .iter()
+                    .filter(|asset| {
+                        !asset.trashed
+                            && folder.matches_in_catalog(
+                                asset,
+                                &duplicate_hashes,
+                                &self.smart_folders,
+                            )
+                    })
+                    .count();
+                (folder.id.clone(), folder.name.clone(), count)
+            })
+            .collect();
+        let folders = self.folder_counts();
+        let tags = self.tag_counts();
+        let starred_tags: HashSet<String> = self
+            .library
+            .as_ref()
+            .and_then(|library| library.tag_entries().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| entry.starred)
+            .map(|entry| entry.name)
+            .collect();
+        let tag_groups = self
+            .library
+            .as_ref()
+            .and_then(|library| library.tag_groups().ok())
+            .unwrap_or_default();
+        let folder_entries = self
+            .library
+            .as_ref()
+            .and_then(|library| library.folder_entries().ok())
+            .unwrap_or_default();
+        let quick_rows: Vec<(String, usize, SidebarSelection, Option<PathBuf>)> = self
+            .library
+            .as_ref()
+            .and_then(|library| library.quick_access().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| {
+                match item.kind.as_str() {
+                    "folder" => {
+                        folder_entries
+                            .iter()
+                            .find(|entry| entry.id == item.id)
+                            .map(|entry| {
+                                let count = folders
+                                    .iter()
+                                    .find(|(folder, _)| folder == &entry.name)
+                                    .map(|(_, count)| *count)
+                                    .unwrap_or(0);
+                                (
+                                    entry.name.clone(),
+                                    count,
+                                    SidebarSelection::Folder(entry.name.clone()),
+                                    self.folder_cover_path(&entry.name),
+                                )
+                            })
+                    }
+                    "smartFolder" => smart_rows.iter().find(|(id, _, _)| id == &item.id).map(
+                        |(_, name, count)| {
+                            (
+                                name.clone(),
+                                *count,
+                                SidebarSelection::SmartFolder(item.id.clone()),
+                                None,
+                            )
+                        },
+                    ),
+                    _ => None,
+                }
+                .map(|row| (row.0, row.1, row.2, row.3))
+            })
+            .collect();
+        let library_icon = self
+            .library
+            .as_ref()
+            .map(|library| library.root.join("icon.png"))
+            .filter(|path| path.exists());
+
+        v_flex()
+            .w(px(252.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(th(0xf7f7f8, 0x202329)))
+            .border_r_1()
+            .border_color(rgb(th(0xe3e4e8, 0x343842)))
+            .px_3()
+            .py_4()
+            .gap_4()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .children(library_icon.map(|path| {
+                        div()
+                            .size(px(38.0))
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .bg(rgb(th(0xe8eaf0, 0x2e323a)))
+                            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+                            .into_any_element()
+                    }))
+                    .child(
+                        v_flex()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(th(0x191b20, 0xe8eaf0)))
+                                    .child("Aerie"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(th(0x828792, 0x9aa1ad)))
+                                    .child("Reference library"),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap(px(2.0))
+                    .child(section_label(tr("Library")))
+                    .child(self.nav_row("nav-all", tr("All"), total, SidebarSelection::All, cx))
+                    .child(self.nav_row(
+                        "nav-unfiled",
+                        tr("Unfiled"),
+                        unfiled,
+                        SidebarSelection::Unfiled,
+                        cx,
+                    ))
+                    .child(self.nav_row(
+                        "nav-untagged",
+                        tr("Untagged"),
+                        untagged,
+                        SidebarSelection::Untagged,
+                        cx,
+                    ))
+                    .child(self.nav_row(
+                        "nav-random",
+                        tr("Random"),
+                        total,
+                        SidebarSelection::Random,
+                        cx,
+                    ))
+                    .child(self.nav_row(
+                        "nav-trash",
+                        tr("Trash"),
+                        trash,
+                        SidebarSelection::Trash,
+                        cx,
+                    ))
+                    .child(
+                        Button::new("toggle-library-actions")
+                            .ghost()
+                            .xsmall()
+                            .label(if self.library_actions_open {
+                                format!("{} ▾", tr("Library tools"))
+                            } else {
+                                format!("{} ▸", tr("Library tools"))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.library_actions_open = !this.library_actions_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.library_actions_open, |parent| {
+                        parent
+                            .child(
+                                Button::new("switch-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Open library…"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.switch_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("backup-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Backup library…"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.backup_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("restore-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.pending_restore.is_some() {
+                                        tr("Confirm destructive restore")
+                                    } else {
+                                        tr("Restore backup…")
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.restore_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("set-library-icon")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Set library icon…"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.set_library_icon(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("open-auto-import")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Auto-import folder…"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(library) = this.library.as_ref() {
+                                            let directory = auto_import_dir(&library.root);
+                                            let _ = std::fs::create_dir_all(&directory);
+                                            cx.open_with_system(&directory);
+                                            this.status = format!(
+                                                "Drop files into auto-import folder · {}",
+                                                directory.display()
+                                            );
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("edit-shortcuts")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Keyboard shortcuts…"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_shortcut_editor(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("toggle-local-api")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.local_api_enabled {
+                                        tr("Local API: On")
+                                    } else {
+                                        tr("Local API: Off")
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("cycle-cache-budget")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(format!(
+                                        "{}: {} MiB",
+                                        tr("Cache budget"),
+                                        self.cache_budget_mb
+                                    ))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.cycle_cache_budget(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("cycle-interface-language")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(format!(
+                                        "{}: {}",
+                                        tr("Language"),
+                                        interface_language().name()
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        set_interface_language(interface_language().next());
+                                        this.save_preferences();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("enable-ai-model-download")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if aerie::neural::neural_cache_ready() {
+                                        tr("AI model: Cached")
+                                    } else if aerie::neural::neural_download_consent() {
+                                        tr("AI model: Download enabled")
+                                    } else {
+                                        tr("Enable AI model download…")
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.enable_ai_model_download(cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("copy-api-pairing-code")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Copy API pairing code"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.copy_api_pairing_code(cx)
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                Button::new("open-dependencies")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Dependencies…"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.library_actions_open = false;
+                                        this.dependencies_open = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("open-plugins")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Plugins…"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(port) = this.api_port {
+                                            cx.open_url(&format!(
+                                                "http://localhost:{port}/plugins/"
+                                            ));
+                                        } else {
+                                            this.status =
+                                                "Plugin host unavailable · API is not running"
+                                                    .into();
+                                        }
+                                    })),
+                            )
+                    })
+                    .children(
+                        if matches!(
+                            self.selection,
+                            SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
+                        ) {
+                            vec![
+                                Button::new("toggle-quick-access")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Toggle quick access")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_quick_access_selection(cx)
+                                    }))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    ),
+            )
+            .children(if quick_rows.is_empty() {
+                Vec::new()
+            } else {
+                vec![
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(section_label("Quick access"))
+                        .children(quick_rows.into_iter().enumerate().map(
+                            |(index, (label, count, selection, cover))| {
+                                self.nav_row_dynamic(
+                                    SharedString::from(format!("quick-row-{index}")),
+                                    &label,
+                                    count,
+                                    selection,
+                                    0,
+                                    cover,
+                                    None,
+                                    cx,
+                                )
+                            },
+                        ))
+                        .into_any_element(),
+                ]
+            })
+            .child(
+                v_flex()
+                    .gap(px(2.0))
+                    .child(section_label(tr("Smart folders")))
+                    .children(smart_rows.into_iter().enumerate().map(
+                        |(index, (id, name, count))| {
+                            self.nav_row_dynamic(
+                                SharedString::from(format!("smart-row-{index}")),
+                                &name,
+                                count,
+                                SidebarSelection::SmartFolder(id),
+                                0,
+                                None,
+                                None,
+                                cx,
+                            )
+                        },
+                    ))
+                    .child(
+                        Button::new("new-smart-folder")
+                            .outline()
+                            .xsmall()
+                            .label(if self.smart_builder_open {
+                                "Close builder"
+                            } else {
+                                tr("New smart folder")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.smart_builder_open = !this.smart_builder_open;
+                                cx.notify();
+                            })),
+                    )
+                    .children(
+                        if matches!(self.selection, SidebarSelection::SmartFolder(_)) {
+                            vec![
+                                Button::new("edit-smart-folder")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Edit selected smart folder")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.edit_selected_smart_folder(window, cx)
+                                    }))
+                                    .into_any_element(),
+                                Button::new("delete-smart-folder")
+                                    .danger()
+                                    .xsmall()
+                                    .label("Delete smart folder")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.delete_selected_smart_folder(cx)
+                                    }))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                    .children(if self.smart_builder_open {
+                        vec![
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(th(0xffffff, 0x24262d)))
+                                .border_1()
+                                .border_color(rgb(th(0xe0e2e8, 0x3a3e47)))
+                                .child(Input::new(&self.smart_name_input).small())
+                                .children(
+                                    (0..self.smart_conditions.len())
+                                        .map(|index| self.smart_condition_editor(index, cx)),
+                                )
+                                .child(
+                                    Button::new("smart-parent")
+                                        .outline()
+                                        .xsmall()
+                                        .label(if self.smart_parent_index == 0 {
+                                            "Parent: none".to_string()
+                                        } else {
+                                            format!(
+                                                "Parent: {}",
+                                                self.smart_folders
+                                                    .get(self.smart_parent_index - 1)
+                                                    .map(|folder| folder.name.as_str())
+                                                    .unwrap_or("missing")
+                                            )
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_parent_index = (this.smart_parent_index + 1)
+                                                % (this.smart_folders.len() + 1);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("add-smart-condition")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Add condition group")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_smart_condition(window, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("save-smart-folder")
+                                        .primary()
+                                        .xsmall()
+                                        .label(if self.editing_smart_folder.is_some() {
+                                            "Update smart folder"
+                                        } else {
+                                            "Save smart folder"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.create_smart_folder(cx)
+                                        })),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    }),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .gap(px(6.0))
+                    .child(section_label(tr("Folders")))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(Input::new(&self.new_folder_input).small())
+                            .child(
+                                Button::new("create-folder-entry")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr("Add"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_folder_entry(window, cx)
+                                    })),
+                            ),
+                    )
+                    .children(if let SidebarSelection::Folder(folder) = &self.selection {
+                        vec![
+                            Button::new("protect-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Protect / unlock selected folder")
+                                .on_click(cx.listener({
+                                    let folder = folder.clone();
+                                    move |this, _, _, cx| {
+                                        this.password_folder = Some(folder.clone());
+                                        this.password_status.clear();
+                                        cx.notify();
+                                    }
+                                }))
+                                .into_any_element(),
+                            Button::new("move-folder-up")
+                                .ghost()
+                                .xsmall()
+                                .label("Move up")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.move_selected_folder(-1, cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("move-folder-down")
+                                .ghost()
+                                .xsmall()
+                                .label("Move down")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.move_selected_folder(1, cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("rename-selected-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Rename from input")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.rename_selected_folder(window, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("merge-selected-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Merge into input")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.merge_selected_folder(window, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("delete-selected-folder")
+                                .danger()
+                                .xsmall()
+                                .label("Delete folder")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.delete_selected_folder(cx)),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(
+                        v_flex()
+                            .id("folder-list")
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_y_scroll()
+                            .gap(px(2.0))
+                            .children(folders.into_iter().enumerate().map(
+                                |(index, (folder, count))| {
+                                    let row_id = SharedString::from(format!("folder-row-{index}"));
+                                    let depth = folder.matches('/').count();
+                                    let base_label = folder.rsplit('/').next().unwrap_or(&folder);
+                                    let label = if self.folder_is_locked(&folder) {
+                                        format!("{base_label} [locked]")
+                                    } else {
+                                        base_label.to_string()
+                                    };
+                                    self.nav_row_dynamic(
+                                        row_id,
+                                        &label,
+                                        count,
+                                        SidebarSelection::Folder(folder.clone()),
+                                        depth,
+                                        self.folder_cover_path(&folder),
+                                        None,
+                                        cx,
+                                    )
+                                },
+                            )),
+                    )
+                    .child(section_label(tr("Tags")))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(Input::new(&self.new_tag_input).small())
+                            .child(
+                                Button::new("create-tag-entry")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr("Add"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_tag_entry(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("toggle-tag-groups")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.tag_groups_open {
+                                        "Hide groups"
+                                    } else {
+                                        "Tag groups"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.tag_groups_open = !this.tag_groups_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .children(if matches!(self.selection, SidebarSelection::TagGroup(_)) {
+                                vec![
+                                    Button::new("move-tag-group-up")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Up")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag_group(-1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("move-tag-group-down")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Down")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag_group(1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("remove-tag-group")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Remove group")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.remove_selected_tag_group(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
+                            })
+                            .children(if matches!(self.selection, SidebarSelection::Tag(_)) {
+                                vec![
+                                    Button::new("move-tag-up")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Up")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag(-1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("move-tag-down")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Down")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_selected_tag(1, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("rename-selected-tag")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Rename")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.rename_selected_tag(window, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("merge-selected-tag")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Merge into input")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.merge_selected_tag(window, cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("toggle-tag-star")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Star / unstar")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_selected_tag_star(cx)
+                                        }))
+                                        .into_any_element(),
+                                    Button::new("delete-selected-tag")
+                                        .danger()
+                                        .xsmall()
+                                        .label("Delete tag")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_selected_tag(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
+                            }),
+                    )
+                    .children(if self.tag_groups_open {
+                        vec![
+                            v_flex()
+                                .gap(px(2.0))
+                                .child(Input::new(&self.tag_group_input).small())
+                                .child(
+                                    Button::new("create-tag-group")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Save tag group")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.create_tag_group(window, cx)
+                                        })),
+                                )
+                                .children(tag_groups.iter().enumerate().map(|(index, group)| {
+                                    self.nav_row_dynamic(
+                                        SharedString::from(format!("tag-group-row-{index}")),
+                                        &group.name,
+                                        self.assets
+                                            .iter()
+                                            .filter(|asset| {
+                                                !asset.trashed
+                                                    && group
+                                                        .tags
+                                                        .iter()
+                                                        .any(|tag| asset.tags.contains(tag))
+                                            })
+                                            .count(),
+                                        SidebarSelection::TagGroup(group.id.clone()),
+                                        0,
+                                        None,
+                                        tag_color_value(group.color.as_deref()),
+                                        cx,
+                                    )
+                                }))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(
+                        v_flex()
+                            .id("tag-list")
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_y_scroll()
+                            .gap(px(2.0))
+                            .children(tags.into_iter().enumerate().map(|(index, (tag, count))| {
+                                let row_id = SharedString::from(format!("tag-row-{index}"));
+                                self.nav_row_dynamic(
+                                    row_id,
+                                    &tag,
+                                    count,
+                                    SidebarSelection::Tag(tag.clone()),
+                                    0,
+                                    None,
+                                    starred_tags.contains(&tag).then_some(0xe8bd42),
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn folder_cover_path(&self, folder_name: &str) -> Option<PathBuf> {
+        let entries = self.library.as_ref()?.folder_entries().ok()?;
+        let entry = entries.iter().find(|entry| entry.name == folder_name);
+        if let Some(asset) = entry
+            .and_then(|entry| entry.cover_id.as_ref())
+            .and_then(|cover_id| self.assets.iter().find(|asset| asset.id == *cover_id))
+        {
+            return asset
+                .thumbnail_path
+                .clone()
+                .or_else(|| asset.is_image().then(|| asset.managed_path.clone()));
+        }
+        self.assets
+            .iter()
+            .find(|asset| {
+                !asset.trashed
+                    && asset.folders.iter().any(|folder| {
+                        folder == folder_name || folder.starts_with(&format!("{folder_name}/"))
+                    })
+            })
+            .and_then(|asset| {
+                asset
+                    .thumbnail_path
+                    .clone()
+                    .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))
+            })
+    }
+
+    pub(crate) fn nav_row_dynamic(
+        &self,
+        id: SharedString,
+        label: &str,
+        count: usize,
+        selection: SidebarSelection,
+        depth: usize,
+        cover: Option<PathBuf>,
+        accent_color: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.selection == selection;
+        let click_selection = selection.clone();
+        let context_selection = selection.clone();
+        let row = h_flex()
+            .id(id)
+            .w_full()
+            .h(px(29.0))
+            .pl(px(12.0 + depth.min(6) as f32 * 14.0))
+            .pr_3()
+            .rounded_md()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .bg(if selected {
+                rgb(th(0xe8eefc, 0x284b87))
+            } else {
+                rgb(th(0xf7f7f8, 0x202329))
+            })
+            .hover(|this| {
+                this.bg(if selected {
+                    rgb(th(0xe8eefc, 0x284b87))
+                } else {
+                    rgb(th(0xf0f1f4, 0x2b2e35))
+                })
+            })
+            .text_color(if selected {
+                rgb(th(0x1d4fbe, 0x9fc0ff))
+            } else {
+                rgb(th(0x4a4e56, 0xc9ced7))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let SidebarSelection::Folder(folder) = &click_selection
+                    && this.folder_is_locked(folder)
+                {
+                    this.password_folder = Some(folder.clone());
+                    this.password_status.clear();
+                }
+                this.selection = click_selection.clone();
+                this.selected_color = None;
+                this.save_preferences();
+                cx.notify();
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.open_catalog_context_menu(context_selection.clone(), event.position, cx);
+                }),
+            )
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .children(accent_color.map(|color| {
+                        div()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .into_any_element()
+                    }))
+                    .children(cover.map(|path| {
+                        div()
+                            .size(px(18.0))
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .bg(rgb(th(0xe6e7eb, 0x343842)))
+                            .child(img(path).object_fit(ObjectFit::Cover).size_full())
+                            .into_any_element()
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_sm()
+                            .text_ellipsis()
+                            .child(label.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(th(0x8a8f99, 0xa6adb8)))
+                    .child(count.to_string()),
+            );
+        match selection {
+            SidebarSelection::Folder(folder) => row
+                .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                    this.assign_dragged_assets_to_folder(
+                        drag.asset_ids.clone(),
+                        folder.clone(),
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            SidebarSelection::Tag(tag) => row
+                .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                    this.assign_dragged_assets_to_tag(drag.asset_ids.clone(), tag.clone(), cx);
+                }))
+                .into_any_element(),
+            _ => row.into_any_element(),
+        }
+    }
+
+    pub(crate) fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let sort_label = match self.sort_mode {
+            SortMode::Newest => "Newest",
+            SortMode::Oldest => "Oldest",
+            SortMode::Name => "Name",
+            SortMode::Size => "Size",
+            SortMode::Rating => "Rating",
+            SortMode::Duration => "Duration",
+        };
+        let selection_order = self.selected_order_by();
+        let selection_sort_increase = self.selected_sort_increase();
+        let has_custom_order_target = matches!(
+            self.selection,
+            SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
+        );
+        let color_label = self
+            .selected_color
+            .clone()
+            .unwrap_or_else(|| "Color".into());
+        let russian = interface_language().name() == "RU";
+        let import_files_label = if compact {
+            if russian { "+Файлы" } else { "+Files" }
+        } else {
+            tr("Import files")
+        };
+        let import_folder_label = if compact {
+            if russian { "+Папка" } else { "+Folder" }
+        } else {
+            tr("Import folder")
+        };
+        let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for camera in self
+            .assets
+            .iter()
+            .filter_map(|asset| asset.camera.as_deref())
+        {
+            let camera = camera.trim();
+            if !camera.is_empty() {
+                *camera_counts.entry(camera.to_string()).or_default() += 1;
+            }
+        }
+        v_flex()
+            .w_full()
+            .gap_3()
+            .px_5()
+            .py_4()
+            .border_b_1()
+            .border_color(rgb(th(0xe4e5e9, 0x343842)))
+            .bg(rgb(th(0xffffff, 0x24262d)))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.search_input).cleanable(true)),
+                    )
+                    .child(
+                        Button::new("toggle-ai-search")
+                            .outline()
+                            .small()
+                            .label(if !self.ai_search_pending.is_empty() {
+                                "AI…"
+                            } else if self.query.to_lowercase().starts_with("ai:") {
+                                "AI on"
+                            } else {
+                                "AI"
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = if this.query.to_lowercase().starts_with("ai:") {
+                                    this.query.get(3..).unwrap_or_default().trim().to_string()
+                                } else if this.query.trim().is_empty() {
+                                    "ai:".to_string()
+                                } else {
+                                    format!("ai: {}", this.query.trim())
+                                };
+                                this.query = next.clone();
+                                this.search_input
+                                    .update(cx, |input, cx| input.set_value(next, window, cx));
+                                this.spawn_ai_search_tasks(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("toggle-search-scope")
+                            .outline()
+                            .small()
+                            .label(if self.search_all {
+                                "All"
+                            } else if compact {
+                                "Cur"
+                            } else {
+                                "Current"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_all = !this.search_all;
+                                this.save_preferences();
+                                this.status = if this.search_all {
+                                    "Search scope: whole library".into()
+                                } else {
+                                    "Search scope: current view".into()
+                                };
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("toggle-url-import")
+                            .outline()
+                            .small()
+                            .label(tr("URL"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.url_import_open = !this.url_import_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("import-files")
+                            .primary()
+                            .small()
+                            .label(import_files_label)
+                            .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
+                    )
+                    .child(
+                        Button::new("import-folder")
+                            .secondary()
+                            .small()
+                            .label(import_folder_label)
+                            .on_click(cx.listener(|this, _, _, cx| this.import_with(true, cx))),
+                    )
+                    .children(if let Some(control) = &self.import_control {
+                        let (completed, total) = control.progress();
+                        vec![
+                            Button::new("cancel-import")
+                                .danger()
+                                .small()
+                                .label(if total == 0 {
+                                    tr("Cancel import").to_string()
+                                } else {
+                                    format!("Cancel · {completed}/{total}")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_import(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(
+                        if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
+                            vec![
+                                Button::new("resume-import")
+                                    .outline()
+                                    .small()
+                                    .label(format!(
+                                        "Resume import · {}",
+                                        self.pending_import_resume.len()
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| this.resume_import(cx)))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                    .child(
+                        Button::new("cycle-sort")
+                            .outline()
+                            .small()
+                            .label(if compact {
+                                sort_label.to_string()
+                            } else {
+                                format!("{} · {sort_label}", tr("Sort"))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sort_mode = match this.sort_mode {
+                                    SortMode::Newest => SortMode::Oldest,
+                                    SortMode::Oldest => SortMode::Name,
+                                    SortMode::Name => SortMode::Size,
+                                    SortMode::Size => SortMode::Rating,
+                                    SortMode::Rating => SortMode::Duration,
+                                    SortMode::Duration => SortMode::Newest,
+                                };
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .children(if has_custom_order_target {
+                        vec![
+                            Button::new("cycle-selection-order")
+                                .outline()
+                                .small()
+                                .label(format!(
+                                    "Order · {}",
+                                    selection_order.as_deref().unwrap_or("Default")
+                                ))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.cycle_selection_order(cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("toggle-selection-sort-direction")
+                                .outline()
+                                .small()
+                                .label(if selection_sort_increase {
+                                    "Increase"
+                                } else {
+                                    "Decrease"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_selection_sort_direction(cx)
+                                }))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(
+                        Button::new("cycle-layout")
+                            .outline()
+                            .small()
+                            .label(if compact {
+                                self.layout_mode.label().to_string()
+                            } else {
+                                format!("{} · {}", tr("Layout"), self.layout_mode.label())
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.layout_mode = this.layout_mode.next();
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("cycle-interface-theme")
+                            .outline()
+                            .small()
+                            .label(interface_theme().name())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let theme = interface_theme().next();
+                                set_interface_theme(theme);
+                                apply_component_theme(theme.is_dark(), cx);
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                            .child("Palette"),
+                    )
+                    .children(if self.url_import_open {
+                        vec![
+                            div()
+                                .w(px(260.0))
+                                .child(Input::new(&self.url_input).small())
+                                .into_any_element(),
+                            Button::new("import-url")
+                                .secondary()
+                                .xsmall()
+                                .label("Add URL")
+                                .on_click(cx.listener(|this, _, _, cx| this.import_url(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .child({
+                        let selected = self.selected_color.as_deref() == Some("gray");
+                        div()
+                            .id("palette-grayscale")
+                            .size(px(20.0))
+                            .rounded_full()
+                            .bg(rgb(0x9e9e9e))
+                            .border_2()
+                            .border_color(if selected {
+                                rgb(th(0x1d4fbe, 0x9fc0ff))
+                            } else {
+                                rgb(th(0xffffff, 0x24262d))
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = (this.selected_color.as_deref() != Some("gray"))
+                                    .then(|| "gray".to_string());
+                                this.selected_color = next.clone();
+                                this.color_filter_input.update(cx, |input, cx| {
+                                    input.set_value(next.unwrap_or_default(), window, cx)
+                                });
+                                this.save_preferences();
+                                cx.notify();
+                            }))
+                    })
+                    .children(self.palette_counts().into_iter().enumerate().map(
+                        |(index, (color, _))| {
+                            let selected = self.selected_color.as_ref() == Some(&color);
+                            let parsed = parse_hex(&color).unwrap_or(0x999999);
+                            div()
+                                .id(("palette", index))
+                                .size(px(20.0))
+                                .rounded_full()
+                                .bg(rgb(parsed))
+                                .border_2()
+                                .border_color(if selected {
+                                    rgb(th(0x1d4fbe, 0x9fc0ff))
+                                } else {
+                                    rgb(th(0xffffff, 0x24262d))
+                                })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let next = if this.selected_color.as_ref() == Some(&color) {
+                                        None
+                                    } else {
+                                        Some(color.clone())
+                                    };
+                                    this.selected_color = next.clone();
+                                    this.color_filter_input.update(cx, |input, cx| {
+                                        input.set_value(next.unwrap_or_default(), window, cx)
+                                    });
+                                    this.save_preferences();
+                                    cx.notify();
+                                }))
+                        },
+                    ))
+                    .child(
+                        Button::new("cycle-kind")
+                            .outline()
+                            .xsmall()
+                            .label(self.kind_filter.label())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.kind_filter = this.kind_filter.next();
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("cycle-rating")
+                            .outline()
+                            .xsmall()
+                            .label(format!("Rating {}+", self.minimum_rating))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.minimum_rating = match this.minimum_rating {
+                                    0 => 1,
+                                    1 => 3,
+                                    3 => 5,
+                                    _ => 0,
+                                };
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("toggle-filter-panel")
+                            .outline()
+                            .xsmall()
+                            .label(if self.filter_panel_open {
+                                "Hide filters"
+                            } else {
+                                "Filters"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.filter_panel_open = !this.filter_panel_open;
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("zoom-out")
+                            .ghost()
+                            .xsmall()
+                            .label("−")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.card_width = (this.card_width - 24.0).max(112.0);
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    )
+                    .child(Button::new("zoom-in").ghost().xsmall().label("+").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.card_width = (this.card_width + 24.0).min(320.0);
+                            this.save_preferences();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        Button::new("clear-color")
+                            .ghost()
+                            .xsmall()
+                            .label(color_label)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.selected_color = None;
+                                this.color_filter_input
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                this.save_preferences();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(if self.filter_panel_open {
+                vec![
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .w(px(92.0))
+                                .child(Input::new(&self.color_filter_input).small()),
+                        )
+                        .child(
+                            Button::new("cycle-color-accuracy")
+                                .outline()
+                                .xsmall()
+                                .label(format!("±{}", self.color_accuracy.round() as u32))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.color_accuracy = match this.color_accuracy.round() as u32 {
+                                        5 => 10.0,
+                                        10 => 20.0,
+                                        20 => 30.0,
+                                        30 => 40.0,
+                                        _ => 5.0,
+                                    };
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-exact-rating")
+                                .outline()
+                                .xsmall()
+                                .label(
+                                    self.exact_rating
+                                        .map(|rating| format!("Rating ={rating}"))
+                                        .unwrap_or_else(|| "Exact rating".into()),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.exact_rating = match this.exact_rating {
+                                        None => Some(0),
+                                        Some(0) => Some(1),
+                                        Some(1) => Some(2),
+                                        Some(2) => Some(3),
+                                        Some(3) => Some(4),
+                                        Some(4) => Some(5),
+                                        _ => None,
+                                    };
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-shape-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.shape_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shape_filter = this.shape_filter.next();
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-annotation-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.annotation_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.annotation_filter = this.annotation_filter.next();
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-font-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.font_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.font_filter = this.font_filter.next();
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("toggle-camera-picker")
+                                .outline()
+                                .xsmall()
+                                .label(if self.selected_cameras.is_empty() {
+                                    format!("Cameras · {}", camera_counts.len())
+                                } else {
+                                    format!("Cameras · {}", self.selected_cameras.len())
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.camera_picker_open = !this.camera_picker_open;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("toggle-shape-filter-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.shape_filter_exclude {
+                                    "Shape: exclude"
+                                } else {
+                                    "Shape: include"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shape_filter_exclude = !this.shape_filter_exclude;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("toggle-annotation-filter-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.annotation_filter_exclude {
+                                    "Notes: exclude"
+                                } else {
+                                    "Notes: include"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.annotation_filter_exclude =
+                                        !this.annotation_filter_exclude;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("toggle-advanced-filter-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.advanced_filter_exclude {
+                                    "Exclude matches"
+                                } else {
+                                    "Include matches"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.advanced_filter_exclude = !this.advanced_filter_exclude;
+                                    this.save_preferences();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .w(px(170.0))
+                                .child(Input::new(&self.duration_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.size_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(150.0))
+                                .child(Input::new(&self.bpm_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.camera_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.0))
+                                .child(Input::new(&self.note_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.url_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.0))
+                                .child(Input::new(&self.width_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.0))
+                                .child(Input::new(&self.height_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(230.0))
+                                .child(Input::new(&self.imported_date_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(260.0))
+                                .child(Input::new(&self.modified_date_filter_input).small()),
+                        )
+                        .child(
+                            Button::new("clear-advanced-filters")
+                                .ghost()
+                                .xsmall()
+                                .label(tr("Clear filters"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.shape_filter = ShapeFilter::Any;
+                                    this.shape_filter_exclude = false;
+                                    this.annotation_filter_exclude = false;
+                                    this.font_filter = FontFilter::Any;
+                                    this.advanced_filter_exclude = false;
+                                    this.save_preferences();
+                                    this.duration_filter.clear();
+                                    this.size_filter.clear();
+                                    this.bpm_filter.clear();
+                                    this.camera_filter.clear();
+                                    this.selected_cameras.clear();
+                                    this.note_filter.clear();
+                                    this.url_filter.clear();
+                                    this.width_filter.clear();
+                                    this.height_filter.clear();
+                                    this.imported_date_filter.clear();
+                                    this.modified_date_filter.clear();
+                                    for input in [
+                                        &this.duration_filter_input,
+                                        &this.size_filter_input,
+                                        &this.bpm_filter_input,
+                                        &this.camera_filter_input,
+                                        &this.note_filter_input,
+                                        &this.url_filter_input,
+                                        &this.width_filter_input,
+                                        &this.height_filter_input,
+                                        &this.imported_date_filter_input,
+                                        &this.modified_date_filter_input,
+                                    ] {
+                                        input.update(cx, |input, cx| {
+                                            input.set_value("", window, cx)
+                                        });
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    if self.camera_picker_open {
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_1()
+                            .flex_wrap()
+                            .children(camera_counts.iter().enumerate().map(
+                                |(index, (camera, count))| {
+                                    let selected =
+                                        self.selected_cameras.iter().any(|value| value == camera);
+                                    let camera_value = camera.clone();
+                                    let button = if selected {
+                                        Button::new(("camera-filter-option", index)).primary()
+                                    } else {
+                                        Button::new(("camera-filter-option", index)).outline()
+                                    };
+                                    button
+                                        .xsmall()
+                                        .label(format!("{camera} · {count}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(position) = this
+                                                .selected_cameras
+                                                .iter()
+                                                .position(|value| value == &camera_value)
+                                            {
+                                                this.selected_cameras.remove(position);
+                                            } else {
+                                                this.selected_cameras.push(camera_value.clone());
+                                            }
+                                            this.save_preferences();
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                },
+                            ))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    },
+                ]
+            } else {
+                Vec::new()
+            })
+            .into_any_element()
+    }
+
+    pub(crate) fn card_details_height(&self) -> f32 {
+        match (self.show_card_names, self.show_card_metadata) {
+            (true, true) => 108.0,
+            (true, false) | (false, true) => 76.0,
+            (false, false) => 42.0,
+        }
+    }
+
+    pub(crate) fn asset_card(
+        &self,
+        asset: Asset,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let art_height = if self.layout_mode == LayoutMode::Waterfall {
+            let ratio = match (asset.width, asset.height) {
+                (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
+                _ => 0.727,
+            };
+            px((self.card_width * ratio).clamp(104.0, 320.0))
+        } else {
+            px(self.card_width * 0.727)
+        };
+        self.asset_card_layout(asset, index, px(self.card_width), art_height, None, cx)
+    }
+
+    pub(crate) fn asset_card_layout(
+        &self,
+        asset: Asset,
+        index: usize,
+        card_width: Pixels,
+        art_height: Pixels,
+        flex_ratio: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.selected_asset.as_ref() == Some(&asset.id)
+            || self.selected_assets.contains(&asset.id);
+        let id = asset.id.clone();
+        let drop_target_id = asset.id.clone();
+        let title = asset.name.clone();
+        let mut drag_ids = self.selected_ids();
+        if !drag_ids.iter().any(|id| id == &asset.id) {
+            drag_ids.clear();
+            drag_ids.push(asset.id.clone());
+        }
+        let drag_label = if drag_ids.len() > 1 {
+            format!("{} assets", drag_ids.len())
+        } else {
+            title.clone()
+        };
+        let drag = AssetDrag::new(drag_ids, index, drag_label);
+        let detail = if let Some(duration) = asset.duration_seconds {
+            let mut detail = format_duration(duration);
+            if let Some(bpm) = asset.bpm {
+                detail.push_str(&format!(" · {bpm:.0} BPM"));
+            }
+            detail
+        } else if asset.width.is_some() && asset.height.is_some() {
+            format!("{}×{}", asset.width.unwrap(), asset.height.unwrap())
+        } else {
+            format_size(asset.size_bytes)
+        };
+        let pinned_in_folder = self
+            .selected_folder_entry()
+            .is_some_and(|entry| asset.pinned.contains_key(&entry.id));
+        let mut meta = format!(
+            "{}{} · {}",
+            if pinned_in_folder { "PIN · " } else { "" },
+            asset.kind(),
+            detail
+        );
+        if self.show_card_annotations
+            && let Some((count, rectangles)) = self.card_annotation_counts.borrow().get(&asset.id)
+            && *count > 0
+        {
+            meta.push_str(&format!(" · {count} annotations/{rectangles} rects"));
+        }
+        let art = artwork(&asset, card_width, art_height, false);
+        let card = v_flex()
+            .id(("asset", index))
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(rgb(th(0xffffff, 0x24262d)))
+            .border_1()
+            .border_color(if selected {
+                rgb(0x3975f5)
+            } else {
+                rgb(th(0xe5e6eb, 0x343842))
+            })
+            .shadow_sm()
+            .cursor_pointer()
+            .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_md())
+            .on_drag(drag, |info, position, _, cx| {
+                cx.new(|_| info.clone().position(position))
+            })
+            .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                this.reorder_manual_assets(
+                    drag.asset_ids.clone(),
+                    drag.source_index,
+                    drop_target_id.clone(),
+                    cx,
+                );
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener({
+                    let id = id.clone();
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.open_asset_context_menu(id.clone(), event.position, window, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                this.select_asset(
+                    id.clone(),
+                    modifiers.control || modifiers.platform,
+                    modifiers.shift,
+                    window,
+                    cx,
+                );
+                if event.click_count() >= 2 {
+                    this.preview_open = true;
+                    cx.notify();
+                }
+            }))
+            .child(art)
+            .child(
+                v_flex()
+                    .gap(px(4.0))
+                    .p_3()
+                    .children(self.show_card_names.then(|| {
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(th(0x252830, 0xe8ebef)))
+                            .text_ellipsis()
+                            .child(title)
+                            .into_any_element()
+                    }))
+                    .children(self.show_card_metadata.then(|| {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .child(meta)
+                            .into_any_element()
+                    }))
+                    .children(self.show_card_metadata.then(|| {
+                        h_flex()
+                            .gap_1()
+                            .children(asset.palette.iter().take(4).filter_map(|color| {
+                                parse_hex(color).map(|parsed| {
+                                    div()
+                                        .size(px(10.0))
+                                        .rounded_full()
+                                        .bg(rgb(parsed))
+                                        .into_any_element()
+                                })
+                            }))
+                            .into_any_element()
+                    })),
+            );
+        let card = if let Some(ratio) = flex_ratio {
+            card.flex_grow(ratio).flex_basis(card_width)
+        } else {
+            card.w(card_width)
+        };
+        card.into_any_element()
+    }
+
+    pub(crate) fn grid(
+        &self,
+        assets: &[Asset],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if assets.is_empty() {
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x2b2e35)).child("Build your reference library"))
+                .child(div().text_sm().text_color(rgb(th(0x7c828e, 0xa0a7b2))).child("Import images, videos, fonts and design files. Aerie copies them into an open library you control."))
+                .child(
+                    Button::new("empty-import")
+                        .primary()
+                        .label(tr("Import files"))
+                        .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
+                )
+                .into_any_element();
+        }
+
+        let compact_chrome = window.viewport_size().width.as_f32() < 1360.0;
+        let panel_width = 42.0
+            + if self.show_sidebar { 252.0 } else { 0.0 }
+            + if self.show_inspector && !compact_chrome {
+                322.0
+            } else {
+                0.0
+            };
+        let available_width = (window.viewport_size().width.as_f32() - panel_width).max(420.0);
+        match self.layout_mode {
+            LayoutMode::Grid => {
+                let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
+                    .floor()
+                    .max(1.0) as usize;
+                let row_height = self.card_width * 0.727 + self.card_details_height();
+                let grid_assets = assets.to_vec();
+                let row_count = grid_assets.len().div_ceil(column_count);
+                div()
+                    .size_full()
+                    .p_5()
+                    .child(
+                        uniform_list(
+                            "asset-grid-rows",
+                            row_count,
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|row_index| {
+                                        let start = row_index * column_count;
+                                        let end =
+                                            ((row_index + 1) * column_count).min(grid_assets.len());
+                                        h_flex()
+                                            .id(("asset-grid-row", row_index))
+                                            .h(px(row_height))
+                                            .gap_4()
+                                            .children((start..end).filter_map(|index| {
+                                                grid_assets
+                                                    .get(index)
+                                                    .cloned()
+                                                    .map(|asset| this.asset_card(asset, index, cx))
+                                            }))
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
+            LayoutMode::Waterfall => {
+                let column_count =
+                    (((available_width - 40.0) / (self.card_width + 16.0)).floor() as usize).max(2);
+                let band_height = 720.0_f32;
+                let gap = 16.0_f32;
+                let mut column_heights = vec![0.0_f32; column_count];
+                let mut positioned = Vec::with_capacity(assets.len());
+                for (index, asset) in assets.iter().cloned().enumerate() {
+                    let ratio = match (asset.width, asset.height) {
+                        (Some(width), Some(height)) if width > 0 => height as f32 / width as f32,
+                        _ => 0.727,
+                    };
+                    let art_height = (self.card_width * ratio).clamp(104.0, 320.0);
+                    let estimated = art_height + self.card_details_height();
+                    let column = column_heights
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                    let top = column_heights[column];
+                    column_heights[column] += estimated + gap;
+                    positioned.push((index, asset, column, top, estimated));
+                }
+                let content_height = column_heights.iter().copied().fold(0.0, f32::max);
+                let row_count = ((content_height / band_height).ceil() as usize).max(1);
+                let mut rows: Vec<Vec<(usize, Asset, usize, f32, f32)>> =
+                    vec![Vec::new(); row_count];
+                for item in positioned {
+                    let band = ((item.3 / band_height).floor() as usize).min(row_count - 1);
+                    rows[band].push(item);
+                }
+                let mut hasher = DefaultHasher::new();
+                assets.len().hash(&mut hasher);
+                self.card_width.to_bits().hash(&mut hasher);
+                column_count.hash(&mut hasher);
+                for asset in assets.iter() {
+                    asset.id.hash(&mut hasher);
+                    asset.width.hash(&mut hasher);
+                    asset.height.hash(&mut hasher);
+                }
+                let signature = hasher.finish();
+                if self.waterfall_layout_signature.get() != signature {
+                    self.waterfall_list_state.reset(row_count);
+                    self.waterfall_layout_signature.set(signature);
+                }
+                let state = self.waterfall_list_state.clone();
+                div()
+                    .size_full()
+                    .p_5()
+                    .child(
+                        gpui::list(
+                            state,
+                            cx.processor(move |this, row_index, _, cx| {
+                                rows.get(row_index)
+                                    .map(|row: &Vec<(usize, Asset, usize, f32, f32)>| {
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(px(band_height))
+                                            .children(row.iter().cloned().map(
+                                                |(index, asset, column, top, _)| {
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(
+                                                            column as f32 * (this.card_width + gap)
+                                                        ))
+                                                        .top(px(
+                                                            top - row_index as f32 * band_height
+                                                        ))
+                                                        .child(this.asset_card(asset, index, cx))
+                                                        .into_any_element()
+                                                },
+                                            ))
+                                            .into_any_element()
+                                    })
+                                    .unwrap_or_else(|| div().into_any_element())
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
+            LayoutMode::Justified => {
+                let target_art_height = (self.card_width * 0.68).clamp(96.0, 176.0);
+                let mut rows: Vec<Vec<(usize, Asset, f32)>> = vec![Vec::new()];
+                let mut row_ratio = 0.0_f32;
+                for (index, asset) in assets.iter().cloned().enumerate() {
+                    let ratio = match (asset.width, asset.height) {
+                        (Some(width), Some(height)) if width > 0 && height > 0 => {
+                            (width as f32 / height as f32).clamp(0.45, 3.2)
+                        }
+                        _ => 1.375,
+                    };
+                    if row_ratio * target_art_height > available_width - 60.0
+                        && !rows.last().is_none_or(|row| row.is_empty())
+                    {
+                        rows.push(Vec::new());
+                        row_ratio = 0.0;
+                    }
+                    row_ratio += ratio;
+                    rows.last_mut().unwrap().push((index, asset, ratio));
+                }
+                rows.retain(|row| !row.is_empty());
+                let row_height = target_art_height + self.card_details_height();
+                let row_count = rows.len();
+                div()
+                    .size_full()
+                    .p_5()
+                    .child(
+                        uniform_list(
+                            "asset-justified-rows",
+                            row_count,
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|row_index| {
+                                        rows.get(row_index).map(|row| {
+                                            let total_ratio: f32 =
+                                                row.iter().map(|(_, _, ratio)| ratio).sum();
+                                            let row_width = (available_width - 40.0).max(240.0);
+                                            let gap_width =
+                                                16.0 * row.len().saturating_sub(1) as f32;
+                                            h_flex()
+                                                .id(("asset-justified-row", row_index))
+                                                .h(px(row_height))
+                                                .w_full()
+                                                .gap_4()
+                                                .children(row.iter().cloned().map(
+                                                    |(index, asset, ratio)| {
+                                                        this.asset_card_layout(
+                                                            asset,
+                                                            index,
+                                                            px(((row_width - gap_width) * ratio
+                                                                / total_ratio)
+                                                                .max(32.0)),
+                                                            px(target_art_height),
+                                                            None,
+                                                            cx,
+                                                        )
+                                                    },
+                                                ))
+                                                .into_any_element()
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
+            LayoutMode::List => {
+                let list_assets = assets.to_vec();
+                div()
+                    .size_full()
+                    .p_2()
+                    .child(
+                        uniform_list(
+                            "asset-list-rows",
+                            list_assets.len(),
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|index| {
+                                        list_assets
+                                            .get(index)
+                                            .cloned()
+                                            .map(|asset| this.asset_list_row(asset, index, cx))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn asset_list_row(
+        &self,
+        asset: Asset,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = asset.id.clone();
+        let selected = self.selected_asset.as_ref() == Some(&asset.id)
+            || self.selected_assets.contains(&asset.id);
+        let dimensions = match (asset.width, asset.height) {
+            (Some(width), Some(height)) => format!("{width}×{height}"),
+            _ => "—".into(),
+        };
+        h_flex()
+            .id(("asset-list", index))
+            .w_full()
+            .h(px(64.0))
+            .px_2()
+            .rounded_lg()
+            .items_center()
+            .gap_3()
+            .bg(rgb(th(0xffffff, 0x24262d)))
+            .border_1()
+            .border_color(if selected {
+                rgb(0x3975f5)
+            } else {
+                rgb(th(0xe5e6eb, 0x343842))
+            })
+            .cursor_pointer()
+            .hover(|this| this.border_color(rgb(0xaeb8c8)).shadow_sm())
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                this.select_asset(
+                    id.clone(),
+                    modifiers.control || modifiers.platform,
+                    modifiers.shift,
+                    window,
+                    cx,
+                );
+                if event.click_count() >= 2 {
+                    this.preview_open = true;
+                    cx.notify();
+                }
+            }))
+            .child(artwork(&asset, px(48.0), px(48.0), false))
+            .child(
+                v_flex()
+                    .w(px(270.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_ellipsis()
+                            .child(asset.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                            .child(format!("{} · {}", asset.kind(), dimensions)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(rgb(th(0x6f7480, 0x969da8)))
+                    .text_ellipsis()
+                    .child(if asset.tags.is_empty() {
+                        "No tags".into()
+                    } else {
+                        asset.tags.join(", ")
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(74.0))
+                    .text_xs()
+                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                    .child(format_size(asset.size_bytes)),
+            )
+            .child(
+                div()
+                    .w(px(44.0))
+                    .text_xs()
+                    .text_color(rgb(th(0x858a95, 0xa3a9b4)))
+                    .child(format!("{}★", asset.rating)),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn inspector(&self, cx: &mut Context<Self>) -> AnyElement {
+        let panel = v_flex()
+            .id("inspector-panel")
+            .w(px(322.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(th(0xfbfbfc, 0x24262d)))
+            .border_l_1()
+            .border_color(rgb(th(0xe2e3e8, 0x3a3e47)))
+            .p_4()
+            .gap_4()
+            .overflow_y_scroll();
+
+        let Some(asset) = self.selected().cloned() else {
+            return panel
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(th(0x878c96, 0xa3a9b4)))
+                        .text_center()
+                        .child(tr(
+                            "Select an asset to inspect metadata, tags, folders, notes and rating.",
+                        )),
+                )
+                .into_any_element();
+        };
+
+        let preview = artwork(&asset, px(288.0), px(190.0), true);
+        let dimensions = match (asset.width, asset.height) {
+            (Some(width), Some(height)) => format!("{width}×{height}"),
+            _ => "—".into(),
+        };
+        let id = asset.id.clone();
+        let in_trash = self.selection == SidebarSelection::Trash;
+        let selection_count = self.selected_ids().len();
+        let comments = self
+            .library
+            .as_ref()
+            .and_then(|library| library.comments(&asset.id).ok())
+            .unwrap_or_default();
+        let tag_query = self.tag_input.read(cx).value().trim().to_lowercase();
+        let tag_suggestions = if tag_query.is_empty() {
+            Vec::new()
+        } else {
+            self.tag_counts()
+                .into_iter()
+                .filter(|(tag, _)| {
+                    tag.to_lowercase().contains(&tag_query)
+                        && !asset.tags.iter().any(|existing| existing == tag)
+                })
+                .take(4)
+                .map(|(tag, _)| tag)
+                .collect::<Vec<_>>()
+        };
+        let folder_query = self.folder_input.read(cx).value().trim().to_lowercase();
+        let folder_suggestions = if folder_query.is_empty() {
+            Vec::new()
+        } else {
+            self.folder_counts()
+                .into_iter()
+                .filter(|(folder, _)| {
+                    folder.to_lowercase().contains(&folder_query)
+                        && !asset.folders.iter().any(|existing| existing == folder)
+                })
+                .take(4)
+                .map(|(folder, _)| folder)
+                .collect::<Vec<_>>()
+        };
+        let open_asset = asset.clone();
+        let playable = asset.is_audio() || asset.is_video();
+        let plugin_page = aerie::plugins::preview_page_for_extension(&asset.extension, "viewer")
+            .or_else(|| aerie::plugins::preview_page_for_extension(&asset.extension, "inspector"));
+        let font_active = asset.is_font()
+            && dirs::home_dir().is_some_and(|home| {
+                home.join(".local/share/fonts/aerie")
+                    .join(format!("{}.{}", asset.id, asset.extension))
+                    .exists()
+            });
+        let pin_label = self.selected_folder_entry().map(|entry| {
+            let ids = self.selected_ids();
+            if !ids.is_empty()
+                && ids.iter().all(|id| {
+                    self.assets
+                        .iter()
+                        .find(|asset| asset.id == *id)
+                        .is_some_and(|asset| asset.pinned.contains_key(&entry.id))
+                })
+            {
+                "Unpin"
+            } else {
+                "Pin"
+            }
+        });
+        let (asset_can_undo_edit, asset_can_redo_edit) = if asset.is_image() {
+            self.library
+                .as_ref()
+                .and_then(|library| library.image_edit_history_state(&asset.id).ok())
+                .unwrap_or((false, false))
+        } else {
+            (false, false)
+        };
+        let can_undo_edit = asset_can_undo_edit || !self.operation_undo.is_empty();
+        let can_redo_edit = asset_can_redo_edit || !self.operation_redo.is_empty();
+
+        panel
+            .child(preview)
+            .child(
+                v_flex()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(th(0x20232a, 0xe8eaf0)))
+                            .text_ellipsis()
+                            .child(asset.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x828792, 0x9aa1ad)))
+                            .child(format!(
+                                "{} · {} · {}{}",
+                                asset.kind(),
+                                asset.extension.to_uppercase(),
+                                format_size(asset.size_bytes),
+                                if selection_count > 1 {
+                                    format!(" · {selection_count} selected")
+                                } else {
+                                    String::new()
+                                }
+                            )),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label("Rename"))
+                    .child(Input::new(&self.rename_input).small())
+                    .child(
+                        Button::new("rename-assets")
+                            .secondary()
+                            .xsmall()
+                            .label("Apply rename")
+                            .on_click(cx.listener(|this, _, _, cx| this.rename_selected(cx))),
+                    ),
+            )
+            .child(v_flex().gap_2().child(section_label("Rating")).child(
+                h_flex().gap_1().children((1..=5).map(|rating| {
+                    let active = asset.rating >= rating;
+                    div()
+                        .id(("rating", rating as usize))
+                        .size(px(22.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if active {
+                            rgb(0xe2a917)
+                        } else {
+                            rgb(th(0xd8dbe1, 0x454b58))
+                        })
+                        .bg(if active {
+                            rgb(0xffc94d)
+                        } else {
+                            rgb(th(0xf6f7f9, 0x24272e))
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mutate_selected(cx, |asset| {
+                                asset.rating = if asset.rating == rating { 0 } else { rating };
+                            });
+                        }))
+                })),
+            ))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label(tr("Tags")))
+                    .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
+                    .child(Input::new(&self.tag_input).small())
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .children(tag_suggestions.into_iter().map(|tag| {
+                                let value = tag.clone();
+                                div()
+                                    .id(SharedString::from(format!("tag-suggestion-{tag}")))
+                                    .px_2()
+                                    .h(px(22.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .bg(rgb(th(0xeef2fb, 0x2d3749)))
+                                    .text_xs()
+                                    .text_color(rgb(th(0x3866b8, 0x8fb5ff)))
+                                    .cursor_pointer()
+                                    .hover(|row| row.bg(rgb(th(0xdfe8fa, 0x2d466f))))
+                                    .child(tag)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.add_tag_value(value.clone(), cx)
+                                    }))
+                                    .into_any_element()
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new("add-tag")
+                                    .secondary()
+                                    .xsmall()
+                                    .label(tr("Add"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_tag(cx))),
+                            )
+                            .child(
+                                Button::new("copy-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy")
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_tags(cx))),
+                            )
+                            .child(
+                                Button::new("paste-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Paste")
+                                    .on_click(cx.listener(|this, _, _, cx| this.paste_tags(cx))),
+                            )
+                            .child(
+                                Button::new("clear-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clear")
+                                    .on_click(cx.listener(|this, _, _, cx| this.clear_tags(cx))),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label(tr("Folders")))
+                    .child(self.editable_badges(
+                        asset.folders.clone(),
+                        false,
+                        0xeaf6ec,
+                        0x27723a,
+                        cx,
+                    ))
+                    .child(Input::new(&self.folder_input).small())
+                    .child(h_flex().gap_1().flex_wrap().children(
+                        folder_suggestions.into_iter().map(|folder| {
+                            let value = folder.clone();
+                            div()
+                                .id(SharedString::from(format!("folder-suggestion-{folder}")))
+                                .px_2()
+                                .h(px(22.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .bg(rgb(0xecf6ef))
+                                .text_xs()
+                                .text_color(rgb(0x317346))
+                                .cursor_pointer()
+                                .hover(|row| row.bg(rgb(th(0xdff0e5, 0x214733))))
+                                .child(folder)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.add_folder_value(value.clone(), cx)
+                                }))
+                                .into_any_element()
+                        }),
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new("add-folder")
+                                    .secondary()
+                                    .xsmall()
+                                    .label(tr("Add"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                            )
+                            .child(
+                                Button::new("move-folder")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Move")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.move_to_folder(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy")
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_folders(cx))),
+                            )
+                            .child(
+                                Button::new("paste-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Paste")
+                                    .on_click(cx.listener(|this, _, _, cx| this.paste_folders(cx))),
+                            )
+                            .child(
+                                Button::new("clear-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clear")
+                                    .on_click(cx.listener(|this, _, _, cx| this.clear_folders(cx))),
+                            )
+                            .children(if matches!(self.selection, SidebarSelection::Folder(_)) {
+                                vec![
+                                    Button::new("set-folder-cover")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Set cover")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.set_selected_folder_cover(cx)
+                                        }))
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                Vec::new()
+                            })
+                            .children(pin_label.map(|label| {
+                                Button::new("toggle-pin")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(label)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_pin_selected(cx)),
+                                    )
+                                    .into_any_element()
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label("Annotation"))
+                    .child(Input::new(&self.notes_input).small())
+                    .child(
+                        Button::new("save-note")
+                            .secondary()
+                            .xsmall()
+                            .label("Save note")
+                            .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label("Comments"))
+                    .children(if comments.is_empty() {
+                        vec![
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x9297a1, 0xa6adb8)))
+                                .child("No comments yet")
+                                .into_any_element(),
+                        ]
+                    } else {
+                        comments
+                            .iter()
+                            .map(|comment| {
+                                let comment_duration = comment.duration;
+                                v_flex()
+                                    .gap(px(2.0))
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(th(0xf3f4f7, 0x292c33)))
+                                    .child(div().text_sm().child(comment.text.clone()))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "comment-time-{}",
+                                                        comment.id
+                                                    )))
+                                                    .text_xs()
+                                                    .text_color(rgb(th(0x878d98, 0xa3a9b4)))
+                                                    .cursor_pointer()
+                                                    .hover(|row| {
+                                                        row.text_color(rgb(th(0x3866b8, 0x8fb5ff)))
+                                                    })
+                                                    .child(format!(
+                                                        "{}{}",
+                                                        comment
+                                                            .duration
+                                                            .map(|duration| format!(
+                                                                "{} · ",
+                                                                format_duration(duration)
+                                                            ))
+                                                            .unwrap_or_default(),
+                                                        comment.created_at.format("%Y/%m/%d %H:%M")
+                                                    ))
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            if let Some(duration) = comment_duration
+                                                            {
+                                                                this.seek_playback_position(
+                                                                    duration, cx,
+                                                                );
+                                                            }
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "edit-comment-{}",
+                                                            comment.id
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Edit")
+                                                        .on_click(cx.listener({
+                                                            let id = comment.id.clone();
+                                                            let text = comment.text.clone();
+                                                            move |this, _, window, cx| {
+                                                                this.edit_comment(
+                                                                    id.clone(),
+                                                                    text.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            }
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "remove-comment-{}",
+                                                            comment.id
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Delete")
+                                                        .on_click(cx.listener({
+                                                            let id = comment.id.clone();
+                                                            move |this, _, _, cx| {
+                                                                this.remove_comment(id.clone(), cx)
+                                                            }
+                                                        })),
+                                                    ),
+                                            ),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .child(Input::new(&self.comment_input).small())
+                    .child(
+                        Button::new("add-comment")
+                            .secondary()
+                            .xsmall()
+                            .label(if self.editing_comment.is_some() {
+                                "Update comment"
+                            } else {
+                                "Add comment"
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_comment(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap(px(5.0))
+                    .child(section_label("Metadata"))
+                    .child(meta_row("Dimensions", dimensions))
+                    .child(meta_row("Size", format_size(asset.size_bytes)))
+                    .children(asset.duration_seconds.map(|duration| {
+                        meta_row("Duration", format_duration(duration)).into_any_element()
+                    }))
+                    .children(
+                        asset
+                            .bpm
+                            .map(|bpm| meta_row("BPM", format!("{bpm:.0}")).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .camera
+                            .clone()
+                            .map(|camera| meta_row("Camera", camera).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .iso
+                            .map(|iso| meta_row("ISO", format!("{iso:.0}")).into_any_element()),
+                    )
+                    .children(asset.aperture.map(|aperture| {
+                        meta_row("Aperture", format!("f/{aperture:.1}")).into_any_element()
+                    }))
+                    .children(asset.focal_length.map(|focal| {
+                        meta_row("Focal length", format!("{focal:.1} mm")).into_any_element()
+                    }))
+                    .children(asset.shutter_speed.map(|shutter| {
+                        meta_row("Shutter", format!("1/{shutter:.0} s")).into_any_element()
+                    }))
+                    .children(asset.captured_at.map(|captured| {
+                        meta_row("Captured", captured.format("%Y/%m/%d %H:%M").to_string())
+                            .into_any_element()
+                    }))
+                    .child(meta_row("Format", asset.extension.to_uppercase()))
+                    .children(if asset.url.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![meta_row("URL", asset.url.clone()).into_any_element()]
+                    })
+                    .children(
+                        asset
+                            .attribution
+                            .as_ref()
+                            .map(|value| meta_row("Attribution", value.clone()).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .license
+                            .as_ref()
+                            .map(|value| meta_row("License", value.clone()).into_any_element()),
+                    )
+                    .child(meta_row(
+                        "Imported",
+                        asset.imported_at.format("%Y/%m/%d %H:%M").to_string(),
+                    ))
+                    .child(meta_row(
+                        "SHA-256",
+                        asset.sha256.chars().take(16).collect::<String>(),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        Button::new("export-file")
+                            .outline()
+                            .xsmall()
+                            .label("Export")
+                            .on_click(cx.listener(|this, _, _, cx| this.export_selected(cx))),
+                    )
+                    .child(
+                        Button::new("open-file")
+                            .outline()
+                            .xsmall()
+                            .label("Open")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                open_asset_externally(&open_asset, cx);
+                            })),
+                    )
+                    .children(plugin_page.clone().into_iter().map(|hook| {
+                        let api_port = self.api_port;
+                        let asset_id = asset.id.clone();
+                        Button::new("plugin-preview-page")
+                            .outline()
+                            .xsmall()
+                            .label("Plugin view")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let Some(port) = api_port else {
+                                    return;
+                                };
+                                if let Some(url) =
+                                    api::isolated_plugin_url(&hook.directory_name, &hook.path, port)
+                                {
+                                    cx.open_url(&format!("{url}?itemId={asset_id}"));
+                                }
+                            }))
+                    }))
+                    .children(if playable {
+                        vec![
+                            Button::new("play-file")
+                                .outline()
+                                .xsmall()
+                                .label(
+                                    if self.playback_asset.as_deref() == Some(asset.id.as_str()) {
+                                        if asset.is_video() {
+                                            if self.video_playing {
+                                                "Pause"
+                                            } else {
+                                                "Resume"
+                                            }
+                                        } else if self
+                                            .audio_sink
+                                            .as_ref()
+                                            .is_some_and(|sink| sink.is_paused())
+                                        {
+                                            "Resume"
+                                        } else {
+                                            "Pause"
+                                        }
+                                    } else if self.video_preparing.as_deref()
+                                        == Some(asset.id.as_str())
+                                    {
+                                        "Preparing"
+                                    } else {
+                                        "Play"
+                                    },
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(
+                        if asset.is_audio()
+                            && self.playback_asset.as_deref() == Some(asset.id.as_str())
+                        {
+                            let position = self
+                                .audio_sink
+                                .as_ref()
+                                .map(|sink| sink.get_pos().as_secs_f64())
+                                .unwrap_or(0.0);
+                            let volume = self
+                                .audio_sink
+                                .as_ref()
+                                .map(|sink| sink.volume())
+                                .unwrap_or(1.0);
+                            let progress = asset
+                                .duration_seconds
+                                .filter(|duration| *duration > 0.0)
+                                .map(|duration| (position / duration).clamp(0.0, 1.0))
+                                .unwrap_or(0.0);
+                            vec![
+                                {
+                                    let bounds_cell = self.audio_progress_bounds.clone();
+                                    let click_bounds = self.audio_progress_bounds.clone();
+                                    div()
+                                        .relative()
+                                        .w(px(140.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(rgb(th(0xe2e5eb, 0x3a3e47)))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(
+                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                    let fraction = click_bounds
+                                                        .borrow()
+                                                        .map(|bounds| {
+                                                            (event.position.x.as_f32()
+                                                                - bounds.origin.x.as_f32())
+                                                                / bounds
+                                                                    .size
+                                                                    .width
+                                                                    .as_f32()
+                                                                    .max(1.0)
+                                                        })
+                                                        .unwrap_or(0.0);
+                                                    this.seek_audio_fraction(fraction as f64, cx);
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px((140.0 * progress as f32).max(2.0)))
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(rgb(0x3975f5)),
+                                        )
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    *bounds_cell.borrow_mut() = Some(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .into_any_element()
+                                },
+                                Button::new("seek-back")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("-10s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_audio(-10.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("seek-forward")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("+10s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_audio(10.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("volume-down")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Vol-")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.adjust_audio_volume(-0.1, cx)
+                                    }))
+                                    .into_any_element(),
+                                Button::new("volume-up")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Vol+")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.adjust_audio_volume(0.1, cx)
+                                    }))
+                                    .into_any_element(),
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                                    .child(format!(
+                                        "{} / {} · vol {:.0}%",
+                                        format_duration(position),
+                                        asset
+                                            .duration_seconds
+                                            .map(format_duration)
+                                            .unwrap_or_else(|| "--:--".into()),
+                                        volume * 100.0
+                                    ))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                    .children(
+                        if asset.is_video()
+                            && self.playback_asset.as_deref() == Some(asset.id.as_str())
+                            && self.video_frames.len() > 1
+                        {
+                            let position = self.video_position_seconds;
+                            vec![
+                                {
+                                    let progress = asset
+                                        .duration_seconds
+                                        .filter(|duration| *duration > 0.0)
+                                        .map(|duration| {
+                                            (position / duration).clamp(0.0, 1.0) as f32
+                                        })
+                                        .unwrap_or(0.0);
+                                    let bounds_cell = self.video_progress_bounds.clone();
+                                    let click_bounds = self.video_progress_bounds.clone();
+                                    div()
+                                        .relative()
+                                        .w(px(140.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(rgb(th(0xe2e5eb, 0x3a3e47)))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(
+                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                    let fraction = click_bounds
+                                                        .borrow()
+                                                        .map(|bounds| {
+                                                            (event.position.x.as_f32()
+                                                                - bounds.origin.x.as_f32())
+                                                                / bounds
+                                                                    .size
+                                                                    .width
+                                                                    .as_f32()
+                                                                    .max(1.0)
+                                                        })
+                                                        .unwrap_or(0.0);
+                                                    this.seek_video_fraction(fraction as f64, cx);
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px((140.0 * progress).max(2.0)))
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(rgb(0x3975f5)),
+                                        )
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    *bounds_cell.borrow_mut() = Some(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .into_any_element()
+                                },
+                                Button::new("video-seek-back")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("-5s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_video(-5.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("video-seek-forward")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("+5s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_video(5.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(th(0x777d89, 0x9aa1ad)))
+                                    .child(format!(
+                                        "{} / {} · frame {}/{}",
+                                        format_duration(position),
+                                        asset
+                                            .duration_seconds
+                                            .map(format_duration)
+                                            .unwrap_or_else(|| "--:--".into()),
+                                        self.video_frame_index + 1,
+                                        self.video_frames.len()
+                                    ))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                    .children(if asset.is_image() {
+                        vec![
+                            Button::new("convert-webp")
+                                .outline()
+                                .xsmall()
+                                .label("WebP")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.convert_selected_images(cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("rotate-left")
+                                .ghost()
+                                .xsmall()
+                                .label("Rotate left")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("rotate270", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("rotate-right")
+                                .ghost()
+                                .xsmall()
+                                .label("Rotate right")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("rotate90", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("flip-horizontal")
+                                .ghost()
+                                .xsmall()
+                                .label("Flip H")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transform_selected_images("flip-horizontal", cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("crop-square")
+                                .ghost()
+                                .xsmall()
+                                .label("Crop 1:1")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.crop_selected_images_center(1, 1, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("crop-wide")
+                                .ghost()
+                                .xsmall()
+                                .label("Crop 16:9")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.crop_selected_images_center(16, 9, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("undo-image-edit")
+                                .ghost()
+                                .xsmall()
+                                .label("Undo edit")
+                                .disabled(!can_undo_edit)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.undo_selected_image_edit(cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("redo-image-edit")
+                                .ghost()
+                                .xsmall()
+                                .label("Redo edit")
+                                .disabled(!can_redo_edit)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.redo_selected_image_edit(cx)),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(if asset.is_font() {
+                        vec![
+                            Button::new("activate-font")
+                                .outline()
+                                .xsmall()
+                                .label(if font_active {
+                                    "Deactivate font"
+                                } else {
+                                    "Activate font"
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_font_activation(cx)),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("copy-files")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy file")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_files(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-paths")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy path")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_paths(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-image")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy image")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_image(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("find-similar")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Similar")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.find_similar_selected(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("refresh-thumbnail")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Refresh thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_selected_thumbnail(cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("custom-thumbnail-clipboard")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clipboard thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_custom_thumbnail_from_clipboard(cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("custom-thumbnail-video-frame")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Frame thumb")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_video_frame_thumbnail(cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Button::new("duplicate-file")
+                            .outline()
+                            .xsmall()
+                            .label("Duplicate")
+                            .on_click(cx.listener(|this, _, _, cx| this.duplicate_selected(cx))),
+                    )
+                    .child(
+                        Button::new("trash-file")
+                            .danger()
+                            .xsmall()
+                            .label(if in_trash { "Restore" } else { "Trash" })
+                            .on_click(cx.listener(|this, _, _, cx| this.trash_or_restore(cx))),
+                    )
+                    .child(
+                        Button::new("delete-file")
+                            .danger()
+                            .xsmall()
+                            .label("Delete")
+                            .disabled(!in_trash)
+                            .on_click(cx.listener(|this, _, _, cx| this.remove_forever(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(th(0x9297a1, 0xa6adb8)))
+                    .child(format!("id {id}")),
+            )
+            .into_any_element()
+    }
+}
