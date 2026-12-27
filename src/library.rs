@@ -2330,6 +2330,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         "ply" => parse_ply_wireframe(source)?,
         "3mf" => parse_3mf_wireframe(source)?,
         "3ds" => parse_3ds_wireframe(source)?,
+        "ifc" => parse_ifc_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2464,6 +2465,70 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                 }
             }
         }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_ifc_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let text = fs::read_to_string(source)?;
+    let point_pattern =
+        regex::Regex::new(r"(?is)#(\d+)\s*=\s*IFCCARTESIANPOINT\s*\(\s*\(([^)]*)\)\s*\)")?;
+    let mut point_map = std::collections::HashMap::new();
+    for captures in point_pattern.captures_iter(&text) {
+        let Some(id) = captures
+            .get(1)
+            .and_then(|value| value.as_str().parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let values = captures
+            .get(2)
+            .map(|value| value.as_str())
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|value| value.trim().parse::<f32>().ok())
+            .collect::<Vec<_>>();
+        if values.len() >= 3 {
+            point_map.insert(id, [values[0], values[1], values[2]]);
+        }
+    }
+    let mut point_ids = point_map.keys().copied().collect::<Vec<_>>();
+    point_ids.sort_unstable();
+    let indexes = point_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let vertices = point_ids
+        .iter()
+        .filter_map(|id| point_map.get(id).copied())
+        .collect::<Vec<_>>();
+    let loop_pattern = regex::Regex::new(r"(?is)IFCPOLYLOOP\s*\(\s*\(([^)]*)\)\s*\)")?;
+    let mut edges = Vec::new();
+    for captures in loop_pattern.captures_iter(&text) {
+        let loop_indexes = captures
+            .get(1)
+            .map(|value| value.as_str())
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|reference| {
+                reference
+                    .trim()
+                    .trim_start_matches('#')
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|id| indexes.get(&id).copied())
+            })
+            .collect::<Vec<_>>();
+        for window in loop_indexes.windows(2) {
+            edges.push((window[0], window[1]));
+        }
+        if let (Some(first), Some(last)) = (loop_indexes.first(), loop_indexes.last()) {
+            edges.push((*last, *first));
+        }
+    }
+    if vertices.len() < 2 || edges.is_empty() {
+        bail!("IFC polyloop geometry is incomplete");
     }
     Ok((vertices, edges))
 }
@@ -4857,6 +4922,34 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_ifc_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-ifc-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.ifc");
+        fs::write(
+            &source,
+            "ISO-10303-21;
+DATA;
+#1=IFCCARTESIANPOINT((-1.,-1.,0.));
+#2=IFCCARTESIANPOINT((1.,-1.,0.));
+#3=IFCCARTESIANPOINT((1.,1.,0.));
+#4=IFCCARTESIANPOINT((-1.,1.,0.));
+#5=IFCPOLYLOOP((#1,#2,#3,#4));
+ENDSEC;
+END-ISO-10303-21;
+",
+        )
+        .unwrap();
+        let (vertices, edges) = parse_ifc_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 4);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
