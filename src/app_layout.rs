@@ -1,4 +1,5 @@
 use crate::*;
+use gpui_base::FocusTrapElement;
 
 const ICON_GRID: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2" width="5.5" height="5.5" rx="1"/><rect x="10.5" y="2" width="5.5" height="5.5" rx="1"/><rect x="2" y="10.5" width="5.5" height="5.5" rx="1"/><rect x="10.5" y="10.5" width="5.5" height="5.5" rx="1"/></svg>"#;
 const ICON_FOLDER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5h5l1.5 2H16v7.5H2z"/></svg>"#;
@@ -72,6 +73,8 @@ impl Aerie {
     ) -> AnyElement {
         let selected = self.selection == selection;
         let label = label.into();
+        let click_selection = selection.clone();
+        let key_selection = selection.clone();
         h_flex()
             .id(id)
             .w_full()
@@ -98,14 +101,35 @@ impl Aerie {
             } else {
                 rgb(th(0x3d4149, 0xc9ced7))
             })
+            .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
+            .tab_index(0)
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.selection = selection.clone();
+                this.selection = click_selection.clone();
                 this.selected_color = None;
                 this.preview_open = false;
+                if this.compact_navigation_open {
+                    this.compact_navigation_open = false;
+                    this.focus_handle.focus(window, cx);
+                }
                 this.save_preferences();
                 cx.notify();
-                let _ = window;
             }))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        return;
+                    }
+                    this.selection = key_selection.clone();
+                    this.selected_color = None;
+                    this.preview_open = false;
+                    if this.compact_navigation_open {
+                        this.compact_navigation_open = false;
+                        this.focus_handle.focus(window, cx);
+                    }
+                    this.save_preferences();
+                    cx.notify();
+                }),
+            )
             .child(div().text_sm().text_ellipsis().child(label))
             .child(
                 div()
@@ -128,6 +152,7 @@ impl Aerie {
         let icon = compact_nav_icon(&selection);
         let click_selection = selection.clone();
         let tooltip_selection = selection.clone();
+        let key_selection = selection.clone();
         v_flex()
             .id(id)
             .w_full()
@@ -153,8 +178,20 @@ impl Aerie {
             } else {
                 rgb(th(0x3d4149, 0xc9ced7))
             })
+            .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
+            .tab_index(0)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selection = click_selection.clone();
+                this.selected_color = None;
+                this.preview_open = false;
+                this.save_preferences();
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    return;
+                }
+                this.selection = key_selection.clone();
                 this.selected_color = None;
                 this.preview_open = false;
                 this.save_preferences();
@@ -231,9 +268,23 @@ impl Aerie {
                     .cursor_pointer()
                     .text_color(rgb(th(0x565c66, 0xc8ced7)))
                     .hover(|row| row.bg(rgb(th(0xf0f1f4, 0x2b2e35))))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
+                    .tab_index(0)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.compact_navigation_open = true;
+                        cx.on_next_frame(window, |this: &mut Self, window, cx| {
+                            this.compact_navigation_focus.focus(window, cx);
+                        });
                         cx.notify();
+                    }))
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.compact_navigation_open = true;
+                            cx.on_next_frame(window, |this: &mut Self, window, cx| {
+                                this.compact_navigation_focus.focus(window, cx);
+                            });
+                            cx.notify();
+                        }
                     }))
                     .tooltip(|_, cx| cx.new(|_| TextTooltip(tr("Library navigation"))).into())
                     .child(svg().data(ICON_MENU).size(px(16.0)))
@@ -1209,6 +1260,7 @@ impl Aerie {
         let selected = self.selection == selection;
         let click_selection = selection.clone();
         let context_selection = selection.clone();
+        let key_selection = selection.clone();
         let row = h_flex()
             .id(id)
             .w_full()
@@ -1236,7 +1288,9 @@ impl Aerie {
             } else {
                 rgb(th(0x4a4e56, 0xc9ced7))
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
+            .tab_index(0)
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if let SidebarSelection::Folder(folder) = &click_selection
                     && this.folder_is_locked(folder)
                 {
@@ -1245,10 +1299,34 @@ impl Aerie {
                 }
                 this.selection = click_selection.clone();
                 this.selected_color = None;
-                this.compact_navigation_open = false;
+                if this.compact_navigation_open {
+                    this.compact_navigation_open = false;
+                    this.focus_handle.focus(window, cx);
+                }
                 this.save_preferences();
                 cx.notify();
             }))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        return;
+                    }
+                    if let SidebarSelection::Folder(folder) = &key_selection
+                        && this.folder_is_locked(folder)
+                    {
+                        this.password_folder = Some(folder.clone());
+                        this.password_status.clear();
+                    }
+                    this.selection = key_selection.clone();
+                    this.selected_color = None;
+                    if this.compact_navigation_open {
+                        this.compact_navigation_open = false;
+                        this.focus_handle.focus(window, cx);
+                    }
+                    this.save_preferences();
+                    cx.notify();
+                }),
+            )
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -3943,13 +4021,22 @@ impl Aerie {
                 .inset_0()
                 .flex()
                 .bg(rgb(0x000000).opacity(0.24))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.compact_navigation_open = false;
+                    this.focus_handle.focus(window, cx);
                     cx.notify();
                 }))
                 .child(
                     v_flex()
                         .id("compact-navigation-panel")
+                        .track_focus(&self.compact_navigation_focus)
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "escape" {
+                                this.compact_navigation_open = false;
+                                this.focus_handle.focus(window, cx);
+                                cx.notify();
+                            }
+                        }))
                         .w(px(264.0))
                         .h_full()
                         .bg(rgb(th(0xf7f7f8, 0x202329)))
@@ -3976,8 +4063,9 @@ impl Aerie {
                                         .ghost()
                                         .xsmall()
                                         .label(tr("Close"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                        .on_click(cx.listener(|this, _, window, cx| {
                                             this.compact_navigation_open = false;
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         })),
                                 ),
@@ -3989,7 +4077,8 @@ impl Aerie {
                                 .min_h(px(0.0))
                                 .overflow_y_scroll()
                                 .child(self.overlay_sidebar(cx)),
-                        ),
+                        )
+                        .focus_trap("compact-navigation-trap", &self.compact_navigation_focus),
                 )
                 .into_any_element(),
         )

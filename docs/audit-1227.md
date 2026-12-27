@@ -267,3 +267,47 @@ The audit started from clean branch `main`, with local `HEAD` and `origin/main` 
 | Known current FAIL items | None in the manually tested paths; before-state compact-navigation and empty-state failures were fixed and verified |
 
 This is not a full Eagle parity declaration. It is a bounded owner full-audit stage with verified fixes and explicit remaining gaps.
+
+## Performance, keyboard focus and Unicode acceptance — 2026-12-27
+
+### Scope and exact implementation
+
+This bounded stage inspected the duplicate-scan render path, compact navigation keyboard focus, and search text input. It did not merge, deploy, force-push, change API capabilities, or rerun destructive tests.
+
+| Area | Exact implementation | Result |
+| --- | --- | --- |
+| Repeated duplicate scan work | Before, exact duplicate filtering recomputed a full-library hash-count scan inside the per-asset predicate. The scan is now shared for one `active_assets` pass at `src/app_library_state.rs:224-235`, `src/app_library_state.rs:350-355` and `src/app_library_state.rs:638-661`. | FIXED |
+| Cache invalidation | `DuplicateHashCache` and `exact_duplicate_hashes` are implemented at `src/model.rs:60-91`; the cache is keyed by duplicate scope plus non-trashed asset ids/hashes/dimensions through `duplicate_cache_signature` at `src/app_library_state.rs:513-538`. Regression coverage: `duplicate_hash_cache_reuses_matching_signature_and_invalidates_new_signature` at `src/model.rs:1395-1417`. | PASS |
+| Reproducible benchmark | `src/bin/duplicate_scan_bench.rs` builds the same deterministic synthetic 10k library for both sides, asserts identical duplicate hash sets and identical matched row counts, and prints machine-readable before/after values. Command: `cargo run --release --locked --bin duplicate_scan_bench -- --assets 10000 --passes 3`. | PASS |
+| Benchmark result on this VM | `assets=10000 passes=3 duplicate_hashes=512`; `before_recompute_per_asset_ms=10739.402`; `after_cached_scan_ms=2.413`; `correctness=PASS matched_rows=30000`. The harness labels itself `algorithmic duplicate-scan render-path harness; not native input-to-paint`. | PASS, algorithmic only |
+| Input-to-paint | No reliable GPUI presentation-timestamp/input-to-paint harness exists in this project. API readiness around 322-359 ms in the captures is startup/API readiness only and is not first-frame or input-to-paint evidence. | BLOCKED/UNSUPPORTED, not fabricated |
+| Platform keybinding preservation | `register_key_bindings` now snapshots the GPUI/gpui-component keybindings before clearing and rebuilding application shortcuts at `src/shortcuts.rs:150-175`. This repairs input editing bindings such as Ctrl+A/C/X/V and root Tab/Shift-Tab navigation that the rebuild had been discarding. | FIXED |
+| Compact drawer focus | Compact navigation now has a real focus handle, deferred initial focus, Escape close/focus restore, focus trap, visible focus style, and Enter/Space row activation at `src/main.rs:347`, `src/main.rs:715`, `src/app_layout.rs:268-290` and `src/app_layout.rs:4017-4082`. Selecting a static or dynamic navigation row closes only the compact drawer and restores focus to the main view. | FIXED |
+| Unicode input | Cyrillic input was verified with a real Russian XKB layout using physical key events in nested Weston/GPUI: Ctrl+A replaced search text and `природа` filtered to 20 assets. Direct synthetic Unicode injection remains a harness limitation, but real layout input works. | PASS for real-layout Unicode; synthetic Unicode injection BLOCKED as harness evidence |
+
+### Native verification evidence
+
+All captures are real nested-Weston GPUI captures of the running application, not browser mocks. The fixture library was the existing synthetic library with 74 non-trash assets.
+
+| Journey/control | Viewport/theme | Result | Evidence |
+| --- | --- | --- | --- |
+| Compact drawer Tab focus | 800x600 dark | PASS — Tab moved visibly from Close to navigation rows; the focused row is visibly highlighted. | `docs/evidence/perf-800-compact-drawer-tab-focus.png` |
+| Compact drawer Enter activation | 800x600 dark | PASS — keyboard activation selected “Без папки”, closed the drawer, restored focus, and showed 23 assets. | `docs/evidence/perf-800-compact-drawer-enter-selected.png` |
+| Search Ctrl+A replacement | 800x600 dark | PASS — Ctrl+F, typed `wave`, Ctrl+A, typed `city`; final query was exactly `city` and four matching assets were shown. | `docs/evidence/perf-800-search-ctrl-a-replace.png` |
+| Unicode search | 800x600 dark | PASS — real Russian-layout key events entered `природа`; 20 matching assets were shown. | `docs/evidence/perf-800-search-unicode-layout.png` |
+| Duplicate view after caching | 1280x800 dark | PASS — duplicate selection showed the expected four duplicate still-life assets; no stale-cache mismatch observed. | `docs/evidence/perf-1280-duplicates-cached.png` |
+| Standard viewport regression | 1280x800 light | PASS — normal wide Eagle-like sidebar/grid composition remained intact. | `docs/evidence/perf-1280-light-standard.png` |
+
+### Automated verification
+
+- `cargo fmt --check`: PASS.
+- `cargo test --locked`: PASS — 109 tests passed, 0 failed.
+- `cargo clippy --locked --all-targets`: exit 0; 22 warnings remain and this is not a zero-warning claim.
+- Release benchmark: PASS with the exact algorithmic-only figures above.
+
+### Remaining limitations
+
+- The benchmark does not measure native input-to-paint, frame presentation, thumbnail decode, rasterization or scrolling latency.
+- Synthetic `xdotool type` Unicode injection is not accepted as evidence either way; the passing Unicode evidence uses a real keyboard layout and physical key events.
+- Compact drawer keyboard interaction was verified manually for Tab, Enter and Escape; it is not a complete accessibility-semantics audit.
+- Continuous native resize and trusted external drag/drop remain unverified in the nested-Weston harness.

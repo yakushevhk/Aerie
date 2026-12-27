@@ -1,4 +1,5 @@
 use gpui_kit::KeyBinding;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -148,7 +149,25 @@ fn binding<A: gpui_kit::Action>(
 
 pub fn register_key_bindings(cx: &mut gpui_kit::App) {
     let overrides = shortcut_overrides();
+    thread_local! {
+        static PLATFORM_KEY_BINDINGS: RefCell<Option<Vec<KeyBinding>>> = const { RefCell::new(None) };
+    }
+    let platform_bindings = PLATFORM_KEY_BINDINGS.with(|stored| {
+        let mut stored = stored.borrow_mut();
+        if let Some(bindings) = stored.as_ref() {
+            return bindings.clone();
+        }
+        let bindings = cx
+            .key_bindings()
+            .borrow()
+            .bindings()
+            .cloned()
+            .collect::<Vec<_>>();
+        *stored = Some(bindings.clone());
+        bindings
+    });
     cx.clear_key_bindings();
+    cx.bind_keys(platform_bindings);
     cx.bind_keys(
         [
             binding(cx, &overrides, "NextAsset", "right", NextAsset),

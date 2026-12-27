@@ -742,6 +742,7 @@ impl Aerie {
             self.slideshow_active = false;
         } else if self.compact_navigation_open {
             self.compact_navigation_open = false;
+            self.focus_handle.focus(window, cx);
         } else if narrow_inspector && self.show_inspector && self.selected().is_some() {
             self.show_inspector = false;
             self.save_preferences();
@@ -764,9 +765,10 @@ impl Aerie {
     pub(crate) fn on_select_all(
         &mut self,
         _: &SelectAllAssets,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _ = window;
         self.selected_assets = self
             .active_assets()
             .into_iter()

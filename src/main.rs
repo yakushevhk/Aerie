@@ -344,6 +344,7 @@ fn smart_rule_builder_row(
 struct Aerie {
     library: Option<Library>,
     focus_handle: FocusHandle,
+    compact_navigation_focus: FocusHandle,
     library_root: Arc<RwLock<PathBuf>>,
     api_port: Option<u16>,
     local_api_enabled: bool,
@@ -493,6 +494,7 @@ struct Aerie {
     duplicate_scan_scope: DuplicateScanScope,
     duplicate_scope_ids: HashSet<String>,
     similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
+    scan_duplicate_hash_cache: aerie::model::DuplicateHashCache,
     card_annotation_counts: RefCell<HashMap<String, (usize, usize)>>,
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
     unlocked_folders: HashSet<String>,
@@ -710,6 +712,7 @@ impl Aerie {
                 .unwrap_or_else(system_language),
         );
         let focus_handle = cx.focus_handle();
+        let compact_navigation_focus = cx.focus_handle().tab_stop(true);
         window.focus(&focus_handle, cx);
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1170,6 +1173,7 @@ impl Aerie {
             local_api_enabled,
             cache_budget_mb,
             focus_handle,
+            compact_navigation_focus,
             assets,
             smart_folders,
             selection: preferences
@@ -1322,6 +1326,7 @@ impl Aerie {
             duplicate_scan_scope: DuplicateScanScope::All,
             duplicate_scope_ids: HashSet::new(),
             similar_duplicate_cache: RefCell::new(None),
+            scan_duplicate_hash_cache: aerie::model::DuplicateHashCache::default(),
             card_annotation_counts: RefCell::new(HashMap::new()),
             auto_import_seen: HashMap::new(),
             unlocked_folders: HashSet::new(),

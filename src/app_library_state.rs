@@ -221,6 +221,12 @@ impl Aerie {
     pub(crate) fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
         let similar_duplicate_ids = self.similar_duplicate_ids();
+        let scan_duplicate_hashes =
+            if self.selection == SidebarSelection::Duplicates && !self.duplicate_scan_similar {
+                self.scan_duplicate_hashes()
+            } else {
+                HashSet::new()
+            };
         let locked_folders = self.locked_folder_names();
         let annotations = self
             .library
@@ -341,7 +347,12 @@ impl Aerie {
             })
             .filter(|asset| {
                 global_search
-                    || self.matches_sidebar(asset, &duplicate_hashes, &similar_duplicate_ids)
+                    || self.matches_sidebar(
+                        asset,
+                        &duplicate_hashes,
+                        &similar_duplicate_ids,
+                        &scan_duplicate_hashes,
+                    )
             })
             .filter(|asset| self.kind_filter.matches(asset))
             .filter(|asset| {
@@ -500,17 +511,14 @@ impl Aerie {
     }
 
     pub(crate) fn scan_duplicate_hashes(&self) -> HashSet<String> {
-        let mut counts = HashMap::new();
-        for asset in &self.assets {
-            if !asset.trashed && self.duplicate_scan_in_scope(&asset.id) {
-                *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
-            }
-        }
-        counts
-            .into_iter()
-            .filter(|(_, count)| *count > 1)
-            .map(|(hash, _)| hash)
-            .collect()
+        let signature = self.duplicate_cache_signature();
+        self.scan_duplicate_hash_cache.hashes(signature, || {
+            aerie::model::exact_duplicate_hashes(
+                self.assets
+                    .iter()
+                    .filter(|asset| self.duplicate_scan_in_scope(&asset.id)),
+            )
+        })
     }
 
     pub(crate) fn duplicate_cache_signature(&self) -> u64 {
@@ -632,6 +640,7 @@ impl Aerie {
         asset: &Asset,
         duplicate_hashes: &HashSet<String>,
         similar_duplicate_ids: &HashSet<String>,
+        scan_duplicate_hashes: &HashSet<String>,
     ) -> bool {
         match &self.selection {
             SidebarSelection::All => !asset.trashed,
@@ -649,7 +658,7 @@ impl Aerie {
                     && if self.duplicate_scan_similar {
                         similar_duplicate_ids.contains(&asset.id)
                     } else {
-                        self.scan_duplicate_hashes().contains(&asset.sha256)
+                        scan_duplicate_hashes.contains(&asset.sha256)
                     }
             }
             SidebarSelection::Folder(folder) => {

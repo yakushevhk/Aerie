@@ -1,7 +1,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
@@ -53,6 +54,42 @@ pub struct Asset {
     pub imported_at: DateTime<Utc>,
     pub modified_at: Option<DateTime<Utc>>,
     pub trashed: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct DuplicateHashCache {
+    cached: RefCell<Option<(u64, HashSet<String>)>>,
+}
+
+impl DuplicateHashCache {
+    pub fn hashes(
+        &self,
+        signature: u64,
+        compute: impl FnOnce() -> HashSet<String>,
+    ) -> HashSet<String> {
+        if let Some((cached_signature, hashes)) = &*self.cached.borrow()
+            && *cached_signature == signature
+        {
+            return hashes.clone();
+        }
+        let hashes = compute();
+        *self.cached.borrow_mut() = Some((signature, hashes.clone()));
+        hashes
+    }
+}
+
+pub fn exact_duplicate_hashes<'a>(assets: impl Iterator<Item = &'a Asset>) -> HashSet<String> {
+    let mut counts = HashMap::new();
+    for asset in assets {
+        if !asset.trashed {
+            *counts.entry(asset.sha256.clone()).or_insert(0usize) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(hash, _)| hash)
+        .collect()
 }
 
 impl Asset {
@@ -1354,6 +1391,31 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_hash_cache_reuses_matching_signature_and_invalidates_new_signature() {
+        let cache = DuplicateHashCache::default();
+        let calls = std::cell::Cell::new(0usize);
+        let compute = || {
+            calls.set(calls.get() + 1);
+            HashSet::from(["sha-a".to_string()])
+        };
+
+        assert_eq!(
+            cache.hashes(7, compute),
+            HashSet::from(["sha-a".to_string()])
+        );
+        assert_eq!(
+            cache.hashes(7, compute),
+            HashSet::from(["sha-a".to_string()])
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            cache.hashes(8, compute),
+            HashSet::from(["sha-a".to_string()])
+        );
+        assert_eq!(calls.get(), 2);
+    }
 
     #[test]
     fn smart_rules_match_core_asset_properties() {
