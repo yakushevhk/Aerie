@@ -702,6 +702,9 @@ struct Aerie {
     waterfall_layout_signature: Cell<u64>,
     layout_mode: LayoutMode,
     query: String,
+    ai_search_results: BTreeMap<String, BTreeMap<String, f32>>,
+    ai_search_pending: HashSet<String>,
+    ai_search_generation: u64,
     quick_search_open: bool,
     quick_query: String,
     quick_search_input: Entity<InputState>,
@@ -856,8 +859,9 @@ impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let search_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search references, tags, formats…"));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search references, tags, formats, ai:query…")
+        });
         let quick_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Quick search all assets…"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
@@ -916,6 +920,21 @@ impl Aerie {
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = input.read(cx).value().trim().to_string();
+                this.ai_search_generation += 1;
+                let generation = this.ai_search_generation;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(700))
+                        .await;
+                    this.update(cx, |app, cx| {
+                        if app.ai_search_generation == generation {
+                            app.spawn_ai_search_tasks(cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
                 cx.notify();
             }
         });
@@ -1146,6 +1165,9 @@ impl Aerie {
             waterfall_layout_signature: Cell::new(0),
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
+            ai_search_results: BTreeMap::new(),
+            ai_search_pending: HashSet::new(),
+            ai_search_generation: 0,
             quick_search_open: false,
             quick_query: String::new(),
             quick_search_input,
@@ -1815,6 +1837,17 @@ impl Aerie {
                 sort_assets_pinned(&mut assets, &entry.id);
             }
         }
+        if let Some(key) = self.ai_search_keys().first().cloned() {
+            if let Some(scores) = self.ai_search_results.get(&key) {
+                assets.sort_by(|left, right| {
+                    let right_score = scores.get(&right.id).copied().unwrap_or(0.0);
+                    let left_score = scores.get(&left.id).copied().unwrap_or(0.0);
+                    right_score
+                        .partial_cmp(&left_score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
+        }
         assets
     }
 
@@ -2062,12 +2095,106 @@ impl Aerie {
         cx.notify();
     }
 
+    fn ai_search_keys(&self) -> Vec<String> {
+        let query = self.query.trim().to_lowercase();
+        if let Some(value) = query.strip_prefix("ai:") {
+            return value
+                .trim()
+                .is_empty()
+                .then(Vec::new)
+                .unwrap_or_else(|| vec![value.trim().to_string()]);
+        }
+        query
+            .split_whitespace()
+            .filter_map(|token| {
+                token
+                    .strip_prefix("ai:")
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .collect()
+    }
+
+    fn spawn_ai_search_tasks(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.library_root.read().ok().map(|root| root.clone()) else {
+            return;
+        };
+        for key in self.ai_search_keys() {
+            if self.ai_search_results.contains_key(&key) || self.ai_search_pending.contains(&key) {
+                continue;
+            }
+            self.ai_search_pending.insert(key.clone());
+            self.status = format!("AI search indexing · {key}");
+            let task_root = root.clone();
+            let task_query = key.clone();
+            let task = cx.background_spawn(async move {
+                let mut library = Library::open(task_root)?;
+                let assets = library.assets()?;
+                anyhow::Ok(library.neural_text_search_scores(&assets, &task_query))
+            });
+            let completed_query = key.clone();
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |app, cx| {
+                    app.ai_search_pending.remove(&completed_query);
+                    match result {
+                        Ok(Some(scores)) => {
+                            let mut ranked = scores.into_iter().collect::<Vec<_>>();
+                            ranked.sort_by(|(_, left), (_, right)| {
+                                right.partial_cmp(left).unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                            let maximum = ranked.first().map(|(_, score)| *score).unwrap_or(0.0);
+                            let cutoff = (maximum - 0.06).max(0.19);
+                            let scores = ranked
+                                .into_iter()
+                                .filter(|(_, score)| *score >= cutoff)
+                                .take(24)
+                                .collect::<BTreeMap<_, _>>();
+                            let matches = scores.len();
+                            app.ai_search_results
+                                .insert(completed_query.clone(), scores);
+                            app.status =
+                                format!("AI search ready · {matches} matches · {completed_query}");
+                        }
+                        Ok(None) => {
+                            app.status = "AI search model unavailable".into();
+                        }
+                        Err(error) => {
+                            app.status = format!("AI search failed: {error:#}");
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    fn ai_query_match(&self, asset: &Asset, key: &str) -> bool {
+        if self.ai_search_pending.contains(key) {
+            return true;
+        }
+        let Some(scores) = self.ai_search_results.get(key) else {
+            return true;
+        };
+        scores.contains_key(&asset.id)
+    }
+
     fn matches_query(&self, asset: &Asset) -> bool {
         let query = self.query.trim().to_lowercase();
         if query.is_empty() {
             return true;
         }
+        if let Some(value) = query.strip_prefix("ai:") {
+            let value = value.trim();
+            return value.is_empty() || self.ai_query_match(asset, value);
+        }
         query.split_whitespace().all(|token| {
+            if let Some(value) = token.strip_prefix("ai:") {
+                return self.ai_query_match(asset, value);
+            }
             if let Some(value) = token.strip_prefix("ext:") {
                 return asset.extension == value;
             }
@@ -4038,6 +4165,8 @@ impl Aerie {
                                         format!("Library switched · {}", library.root.display());
                                     let operation_history = load_operation_history(&library.root);
                                     app.library = Some(library);
+                                    app.ai_search_results.clear();
+                                    app.ai_search_pending.clear();
                                     app.assets = assets;
                                     app.smart_folders = smart_folders;
                                     app.sort_mode =
@@ -6925,6 +7054,32 @@ impl Aerie {
                         div()
                             .flex_1()
                             .child(Input::new(&self.search_input).cleanable(true)),
+                    )
+                    .child(
+                        Button::new("toggle-ai-search")
+                            .outline()
+                            .small()
+                            .label(if !self.ai_search_pending.is_empty() {
+                                "AI…"
+                            } else if self.query.to_lowercase().starts_with("ai:") {
+                                "AI on"
+                            } else {
+                                "AI"
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = if this.query.to_lowercase().starts_with("ai:") {
+                                    this.query.get(3..).unwrap_or_default().trim().to_string()
+                                } else if this.query.trim().is_empty() {
+                                    "ai:".to_string()
+                                } else {
+                                    format!("ai: {}", this.query.trim())
+                                };
+                                this.query = next.clone();
+                                this.search_input
+                                    .update(cx, |input, cx| input.set_value(next, window, cx));
+                                this.spawn_ai_search_tasks(cx);
+                                cx.notify();
+                            })),
                     )
                     .child(
                         Button::new("toggle-url-import")
@@ -10222,6 +10377,7 @@ impl Render for Aerie {
 
         div()
             .id("aerie-root")
+            .key_context("Aerie")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_next_asset))
             .on_action(cx.listener(Self::on_previous_asset))
@@ -10362,7 +10518,7 @@ fn binding<A: gpui::Action>(
     } else {
         default
     };
-    KeyBinding::new(keystrokes, action, None)
+    KeyBinding::new(keystrokes, action, Some("Aerie && !Input"))
 }
 
 fn register_key_bindings(cx: &mut gpui::App) {

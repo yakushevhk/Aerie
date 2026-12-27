@@ -11,7 +11,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Import files and recursive folders without moving the originals, plus a per-library auto-import watch folder
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
-- Search by filename, notes, tags, folders and extension
+- Search by filename, notes, tags, folders and extension, plus neural cross-modal `ai:` search in the desktop search field
 - Filter by kind (including bookmarks), rating, color, shape, duration, file size, dimensions, dates, annotation state, BPM, camera, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and permanent deletion
@@ -23,7 +23,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and exact/perceptual duplicate resolution
 - Playback-timestamped audio comments plus inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
-- Local vector-embedding text/visual similarity search endpoints
+- Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews and legacy Office text extraction plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
@@ -52,6 +52,12 @@ The default library is stored at:
 ```
 
 Files dropped into `~/.local/share/aerie/auto-import/default` are imported after they finish copying and then removed from that watch folder. Use the sidebar “Auto-import folder…” button to open the folder for the active library.
+
+## Neural AI search
+
+Type an `ai:` query in the desktop search field, for example `ai: rainbow stripes video test pattern`, or click the toolbar AI button after entering a query. Results are ranked by local CLIP image/text similarity. The end-to-end search also remains available through `/api/v2/aiSearch/searchByText`, `searchByItemId` and `searchByBase64`.
+
+On first use Aerie downloads the FastEmbed CLIP vision/text ONNX models into `~/.local/share/aerie/models` (roughly 580 MB). Embedding inference and indexing then run locally; image vectors are cached inside the active library. `/api/sync/full` precomputes pending neural embeddings.
 
 ## Custom shortcuts
 

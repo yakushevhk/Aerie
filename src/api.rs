@@ -1,5 +1,6 @@
 use crate::library::Library;
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
+use crate::neural::{neural_image_embedding_bytes, neural_text_embedding};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -1100,11 +1101,11 @@ async function send(){const out=document.getElementById('output');out.textConten
             "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","duration","color","shape","type","createTime","mtime","btime","timestamp","fontActivated","trashed","duplicate","createdWithinDays","modified_within_days"],
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
-        (Method::Get, "/api/v2/aiSearch/isInstalled") => {
-            Ok(json!({ "installed": true, "implementation": "local embedding visual/text search" }))
-        }
+        (Method::Get, "/api/v2/aiSearch/isInstalled") => Ok(
+            json!({ "installed": true, "implementation": "local CLIP neural visual/text search" }),
+        ),
         (Method::Get, "/api/v2/aiSearch/isReady") => {
-            Ok(json!({ "ready": true, "implementation": "local embedding visual/text search" }))
+            Ok(json!({ "ready": true, "implementation": "local CLIP neural visual/text search" }))
         }
         (Method::Get, "/api/v2/aiSearch/isStarting")
         | (Method::Get, "/api/v2/aiSearch/isSyncing") => {
@@ -1113,11 +1114,11 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Get, "/api/v2/aiSearch/getSyncStatus") => Ok(json!({
             "state": "ready",
             "indexed": true,
-            "implementation": "local embedding visual/text search"
+            "implementation": "local CLIP neural visual/text search"
         })),
         (Method::Get, "/api/v2/aiSearch/checkServiceHealth") => Ok(json!({ "healthy": true })),
         (Method::Post, "/api/v2/aiSearch/searchByText") | (Method::Post, "/api/search/text") => {
-            with_library(root, |library| {
+            with_library_mut(root, |library| {
                 let needle = string_arg(&query, &body_json, "query");
                 let needle = if needle.is_empty() {
                     string_arg(&query, &body_json, "text")
@@ -1125,24 +1126,40 @@ async function send(){const out=document.getElementById('output');out.textConten
                     needle
                 };
                 let query_embedding = text_embedding(&needle);
-                let mut ranked = library
+                let neural_query = neural_text_embedding(&needle);
+                let assets = library
                     .assets()?
                     .into_iter()
                     .filter(|asset| !asset.trashed)
+                    .collect::<Vec<_>>();
+                library.ensure_neural_embeddings(&assets);
+                let neural_embeddings = library.neural_embedding_map();
+                let neural_search_active = neural_query.is_some();
+                let mut ranked = assets
+                    .into_iter()
                     .map(|asset| {
                         let semantic = cosine_similarity(
                             &query_embedding,
                             &text_embedding(&asset_embedding_text(&asset)),
                         );
+                        let neural = neural_query
+                            .as_ref()
+                            .and_then(|query| {
+                                neural_embeddings
+                                    .get(&asset.id)
+                                    .map(|embedding| cosine_similarity(query, embedding) * 1.3)
+                            })
+                            .unwrap_or(0.0);
                         let lexical = if asset_matches_text(&asset, &needle) {
                             0.35
                         } else {
                             0.0
                         };
                         let color = color_query_score(&needle, &asset.palette);
-                        (semantic + lexical + color, asset)
+                        let base = if neural > 0.0 { neural } else { semantic };
+                        (base + lexical + color, asset)
                     })
-                    .filter(|(score, _)| *score > 0.08)
+                    .filter(|(score, _)| *score > if neural_search_active { 0.2 } else { 0.08 })
                     .collect::<Vec<_>>();
                 ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 paginate(
@@ -1153,7 +1170,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             })
         }
         (Method::Post, "/api/v2/aiSearch/searchByItemId") | (Method::Post, "/api/search/id") => {
-            with_library(root, |library| {
+            with_library_mut(root, |library| {
                 let id = string_arg(&query, &body_json, "id");
                 let id = if id.is_empty() {
                     string_arg(&query, &body_json, "itemId")
@@ -1170,6 +1187,8 @@ async function send(){const out=document.getElementById('output');out.textConten
                     anyhow::bail!("reference asset not found");
                 };
                 let reference = reference.clone();
+                library.ensure_neural_embeddings(&assets);
+                let neural_embeddings = library.neural_embedding_map();
                 let mut ranked = assets
                     .into_iter()
                     .filter(|asset| !asset.trashed && asset.id != reference.id)
@@ -1188,8 +1207,22 @@ async function send(){const out=document.getElementById('output');out.textConten
                             }
                             _ => palette_distance(&reference.palette, &asset.palette) * 0.45,
                         };
-                        let distance = visual_distance
-                            + text_distance * 45.0
+                        let neural_distance = match (
+                            neural_embeddings.get(&reference.id),
+                            neural_embeddings.get(&asset.id),
+                        ) {
+                            (Some(reference), Some(asset)) => {
+                                Some((1.0 - cosine_similarity(reference, asset)) * 110.0)
+                            }
+                            _ => None,
+                        };
+                        let distance = neural_distance.unwrap_or(visual_distance)
+                            + text_distance
+                                * if neural_distance.is_some() {
+                                    20.0
+                                } else {
+                                    45.0
+                                }
                             + if asset.kind() == reference.kind() {
                                 0.0
                             } else {
@@ -1207,7 +1240,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             })
         }
         (Method::Post, "/api/v2/aiSearch/searchByBase64") | (Method::Post, "/api/search/image") => {
-            with_library(root, |library| {
+            with_library_mut(root, |library| {
                 use base64::Engine as _;
                 let bytes = if let Some(bytes) = multipart_image.clone() {
                     bytes
@@ -1223,20 +1256,31 @@ async function send(){const out=document.getElementById('output');out.textConten
                 };
                 let image = image::load_from_memory(&bytes)?;
                 let query_embedding = visual_embedding(&image);
+                let neural_query = neural_image_embedding_bytes(&bytes);
                 let palette = crate::library::palette_from_image(&image);
                 let assets = library.assets()?;
+                library.ensure_neural_embeddings(&assets);
+                let neural_embeddings = library.neural_embedding_map();
                 let mut ranked = assets
                     .into_iter()
                     .filter(|asset| !asset.trashed)
                     .map(|asset| {
-                        let embedding_distance = library
+                        let fallback_distance = library
                             .visual_embedding_for_asset(&asset)
                             .map(|embedding| {
                                 (1.0 - cosine_similarity(&query_embedding, &embedding)) * 160.0
                             })
                             .unwrap_or(120.0);
+                        let neural_distance = neural_query
+                            .as_ref()
+                            .and_then(|query| {
+                                neural_embeddings.get(&asset.id).map(|embedding| {
+                                    (1.0 - cosine_similarity(query, embedding)) * 130.0
+                                })
+                            })
+                            .unwrap_or(fallback_distance);
                         (
-                            embedding_distance + palette_distance(&palette, &asset.palette) * 0.25,
+                            neural_distance + palette_distance(&palette, &asset.palette) * 0.25,
                             asset,
                         )
                     })
@@ -1252,6 +1296,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Post, "/api/sync/full") => with_library_mut(root, |library| {
             let assets = library.assets()?;
             let embedded = library.ensure_visual_embeddings(&assets);
+            let neural_embedded = library.ensure_neural_embeddings(&assets);
             let asset_count = assets.len();
             library.ensure_perceptual_hashes(&assets);
             Ok(json!({
@@ -1259,6 +1304,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 "state": "ready",
                 "assetCount": asset_count,
                 "embedded": embedded,
+                "neuralEmbedded": neural_embedded,
             }))
         }),
         (Method::Get, "/api/preferences/collect/on")

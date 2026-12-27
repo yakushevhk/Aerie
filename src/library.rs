@@ -2,6 +2,7 @@ use crate::model::{
     Asset, Comment, FolderEntry, QuickAccessItem, SmartCondition, SmartFolder, SmartRule, TagEntry,
     TagGroup, default_smart_folders,
 };
+use crate::neural::{CLIP_MODEL_ID, neural_image_embeddings, neural_text_embedding};
 use anyhow::{Context as _, Result, bail};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
@@ -185,6 +186,11 @@ impl Library {
             CREATE TABLE IF NOT EXISTS visual_embeddings (
                 asset_id TEXT PRIMARY KEY,
                 vector_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS neural_embeddings (
+                asset_id TEXT PRIMARY KEY,
+                vector_json TEXT NOT NULL,
+                model TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS asset_source_metadata (
                 asset_id TEXT PRIMARY KEY,
@@ -2916,10 +2922,164 @@ impl Library {
         Some(embedding)
     }
 
+    pub fn ensure_neural_embeddings(&mut self, assets: &[Asset]) -> usize {
+        let missing = assets
+            .iter()
+            .filter(|asset| {
+                self.conn
+                    .query_row(
+                        "SELECT 1 FROM neural_embeddings WHERE asset_id=?1 AND model=?2",
+                        params![asset.id, CLIP_MODEL_ID],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_none()
+            })
+            .filter_map(|asset| {
+                neural_embedding_input_path(asset).map(|path| (asset.id.clone(), path))
+            })
+            .collect::<Vec<_>>();
+        let mut count = 0;
+        for chunk in missing.chunks(4) {
+            let paths = chunk
+                .iter()
+                .map(|(_, path)| path.clone())
+                .collect::<Vec<_>>();
+            let batch = neural_image_embeddings(&paths)
+                .filter(|embeddings| embeddings.len() == chunk.len());
+            if let Some(embeddings) = batch {
+                for ((asset_id, _), embedding) in chunk.iter().zip(embeddings) {
+                    count += usize::from(self.store_neural_embedding(asset_id, &embedding));
+                }
+            } else {
+                for (asset_id, path) in chunk {
+                    if let Some(embedding) = neural_image_embeddings(std::slice::from_ref(path))
+                        .and_then(|mut embeddings| {
+                            if embeddings.len() == 1 {
+                                embeddings.pop()
+                            } else {
+                                None
+                            }
+                        })
+                    {
+                        count += usize::from(self.store_neural_embedding(asset_id, &embedding));
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    fn store_neural_embedding(&self, asset_id: &str, embedding: &[f32]) -> bool {
+        let Ok(json) = serde_json::to_string(embedding) else {
+            return false;
+        };
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO neural_embeddings (asset_id,vector_json,model) VALUES (?1,?2,?3)",
+                params![asset_id, json, CLIP_MODEL_ID],
+            )
+            .is_ok()
+    }
+
+    pub fn neural_embedding_for_asset(&self, asset: &Asset) -> Option<Vec<f32>> {
+        if let Some(stored) = self
+            .conn
+            .query_row(
+                "SELECT vector_json FROM neural_embeddings WHERE asset_id=?1 AND model=?2",
+                params![asset.id, CLIP_MODEL_ID],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Vec<f32>>(&json).ok())
+        {
+            return Some(stored);
+        }
+        let path = neural_embedding_input_path(asset)?;
+        let embedding = neural_image_embeddings(&[path])?.into_iter().next()?;
+        if let Ok(json) = serde_json::to_string(&embedding) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO neural_embeddings (asset_id,vector_json,model) VALUES (?1,?2,?3)",
+                params![asset.id, json, CLIP_MODEL_ID],
+            );
+        }
+        Some(embedding)
+    }
+
+    pub fn neural_embedding_map(&self) -> std::collections::HashMap<String, Vec<f32>> {
+        let mut statement = match self
+            .conn
+            .prepare("SELECT asset_id,vector_json FROM neural_embeddings WHERE model=?1")
+        {
+            Ok(statement) => statement,
+            Err(_) => return std::collections::HashMap::new(),
+        };
+        let rows = match statement.query_map(params![CLIP_MODEL_ID], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) {
+            Ok(rows) => rows,
+            Err(_) => return std::collections::HashMap::new(),
+        };
+        rows.filter_map(|row| row.ok())
+            .filter_map(|(asset_id, json)| {
+                serde_json::from_str::<Vec<f32>>(&json)
+                    .ok()
+                    .map(|embedding| (asset_id, embedding))
+            })
+            .collect()
+    }
+
+    pub fn neural_text_search_scores(
+        &mut self,
+        assets: &[Asset],
+        query: &str,
+    ) -> Option<std::collections::HashMap<String, f32>> {
+        let query_embedding = neural_text_embedding(query)?;
+        self.ensure_neural_embeddings(assets);
+        Some(
+            self.neural_embedding_map()
+                .into_iter()
+                .map(|(asset_id, embedding)| {
+                    let magnitude_query = query_embedding
+                        .iter()
+                        .map(|value| value * value)
+                        .sum::<f32>()
+                        .sqrt();
+                    let magnitude_embedding = embedding
+                        .iter()
+                        .map(|value| value * value)
+                        .sum::<f32>()
+                        .sqrt();
+                    let dot = query_embedding
+                        .iter()
+                        .zip(embedding.iter())
+                        .map(|(left, right)| left * right)
+                        .sum::<f32>();
+                    let score = if magnitude_query == 0.0 || magnitude_embedding == 0.0 {
+                        0.0
+                    } else {
+                        dot / (magnitude_query * magnitude_embedding)
+                    };
+                    (asset_id, score)
+                })
+                .collect(),
+        )
+    }
+
     fn refresh_visual_embedding(&self, asset: &Asset) {
         self.conn
             .execute(
                 "DELETE FROM visual_embeddings WHERE asset_id=?1",
+                params![asset.id],
+            )
+            .ok();
+        self.conn
+            .execute(
+                "DELETE FROM neural_embeddings WHERE asset_id=?1",
                 params![asset.id],
             )
             .ok();
@@ -4820,6 +4980,16 @@ fn calculate_perceptual_hash(asset: &Asset) -> Option<String> {
             .map(|value| if *value >= average { '1' } else { '0' })
             .collect(),
     )
+}
+
+fn neural_embedding_input_path(asset: &Asset) -> Option<PathBuf> {
+    if let Some(thumbnail) = asset.thumbnail_path.as_ref().filter(|path| path.exists()) {
+        return Some(thumbnail.clone());
+    }
+    if asset.is_image() && asset.managed_path.exists() {
+        return Some(asset.managed_path.clone());
+    }
+    None
 }
 
 fn calculate_visual_embedding(asset: &Asset) -> Option<Vec<f32>> {
