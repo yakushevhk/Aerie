@@ -397,6 +397,8 @@ fn smart_rule_builder_row(
     }
 }
 
+type TextPreviewCache = Rc<RefCell<Option<(String, Rc<String>)>>>;
+
 struct Aerie {
     library: Option<Library>,
     focus_handle: FocusHandle,
@@ -469,7 +471,7 @@ struct Aerie {
     gif_preview_state: Rc<RefCell<GifPreviewState>>,
     gif_preview_pending: Rc<RefCell<HashSet<String>>>,
     animated_probe_cache: Rc<RefCell<HashMap<String, bool>>>,
-    text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
+    text_preview_cache: TextPreviewCache,
     random_seed: u64,
     show_sidebar: bool,
     show_inspector: bool,

@@ -43,26 +43,26 @@ pub fn security_path() -> PathBuf {
 
 pub fn load_or_create() -> ApiSecurityConfig {
     let path = security_path();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        if let Ok(mut config) = serde_json::from_str::<ApiSecurityConfig>(&text) {
-            if config.read_token.len() >= 32 && config.mutate_token.len() >= 32 {
-                config.extension_tokens.retain(|origin, token| {
-                    (origin.starts_with("chrome-extension://")
-                        || origin.starts_with("moz-extension://"))
-                        && token.len() >= 32
-                });
-                config.plugin_tokens.retain(|label, token| {
-                    label.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-                    }) && token.len() >= 32
-                });
-                if config.pairing_code.len() < 12 {
-                    config.pairing_code = pairing_code();
-                    let _ = save(&config);
-                }
-                return config;
-            }
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(mut config) = serde_json::from_str::<ApiSecurityConfig>(&text)
+        && config.read_token.len() >= 32
+        && config.mutate_token.len() >= 32
+    {
+        config.extension_tokens.retain(|origin, token| {
+            (origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://"))
+                && token.len() >= 32
+        });
+        config.plugin_tokens.retain(|label, token| {
+            label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                && token.len() >= 32
+        });
+        if config.pairing_code.len() < 12 {
+            config.pairing_code = pairing_code();
+            let _ = save(&config);
         }
+        return config;
     }
     let config = ApiSecurityConfig {
         enabled: false,

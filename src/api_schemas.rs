@@ -134,10 +134,10 @@ pub(crate) fn validate_payload_schema(path: &str, body: &Value) -> Result<(), St
             if let Some(error) = reject_unknown(&["jsonrpc", "id", "method", "params"]) {
                 return Err(error);
             }
-            if let Some(jsonrpc) = object.get("jsonrpc") {
-                if jsonrpc.as_str() != Some("2.0") {
-                    return Err("`jsonrpc` must be `2.0`".into());
-                }
+            if let Some(jsonrpc) = object.get("jsonrpc")
+                && jsonrpc.as_str() != Some("2.0")
+            {
+                return Err("`jsonrpc` must be `2.0`".into());
             }
             valid_string("method", 128, true)?;
             if object.get("id").is_some_and(|id| {

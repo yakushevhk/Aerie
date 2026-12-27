@@ -56,9 +56,7 @@ impl Aerie {
         if !animated {
             return None;
         }
-        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
-            return None;
-        };
+        let root = self.library.as_ref().map(|library| library.root.clone())?;
         let directory = root.join("cache").join("gif-frames").join(&asset.id);
         {
             let mut state = self.gif_preview_state.borrow_mut();

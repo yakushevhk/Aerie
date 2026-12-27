@@ -1,5 +1,7 @@
 use crate::*;
 
+type ContextMenuAction = std::rc::Rc<dyn Fn(&mut Aerie, &mut Window, &mut Context<Aerie>)>;
+
 impl Aerie {
     pub(crate) fn catalog_context_menu_overlay(
         &self,
@@ -9,7 +11,7 @@ impl Aerie {
         let (target, x, y) = self.catalog_context_menu.clone()?;
         let item = |key: &'static str,
                     label: &'static str,
-                    action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+                    action: ContextMenuAction,
                     cx: &mut Context<Self>| {
             div()
                 .id(key)
@@ -213,7 +215,7 @@ impl Aerie {
         let in_trash = asset.trashed;
         let item = |key: &'static str,
                     label: &'static str,
-                    action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+                    action: ContextMenuAction,
                     cx: &mut Context<Self>| {
             div()
                 .id(key)

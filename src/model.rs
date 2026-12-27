@@ -503,14 +503,14 @@ impl SmartFolder {
                 let matched = if condition.rules.is_empty() {
                     false
                 } else {
-                    let matches = condition
+                    let mut matches = condition
                         .rules
                         .iter()
                         .map(|rule| rule.matches(asset, duplicate_hashes));
                     if condition.match_mode.eq_ignore_ascii_case("AND") {
-                        matches.fold(true, |acc, value| acc && value)
+                        matches.all(|value| value)
                     } else {
-                        matches.fold(false, |acc, value| acc || value)
+                        matches.any(|value| value)
                     }
                 };
                 if condition.boolean.eq_ignore_ascii_case("FALSE") {
@@ -523,14 +523,14 @@ impl SmartFolder {
         if self.rules.is_empty() {
             return false;
         }
-        let matches = self
+        let mut matches = self
             .rules
             .iter()
             .map(|rule| rule.matches(asset, duplicate_hashes));
         if self.match_any {
-            matches.fold(false, |acc, value| acc || value)
+            matches.any(|value| value)
         } else {
-            matches.fold(true, |acc, value| acc && value)
+            matches.all(|value| value)
         }
     }
 
@@ -1256,9 +1256,7 @@ pub fn sort_assets_by_order_direction(
     let descending_input = order_by.starts_with('-');
     let order = order_by.trim_start_matches('-').to_uppercase();
     match order.as_str() {
-        "NAME" | "TITLE" => {
-            assets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        }
+        "NAME" | "TITLE" => assets.sort_by_key(|a| a.name.to_lowercase()),
         "TAGS" => assets.sort_by(|a, b| {
             a.tags
                 .first()
@@ -1272,14 +1270,14 @@ pub fn sort_assets_by_order_direction(
                 )
         }),
         "EXT" | "EXTENSION" => assets.sort_by(|a, b| a.extension.cmp(&b.extension)),
-        "FILESIZE" | "SIZE" => assets.sort_by(|a, b| a.size_bytes.cmp(&b.size_bytes)),
+        "FILESIZE" | "SIZE" => assets.sort_by_key(|a| a.size_bytes),
         "RESOLUTION" => assets.sort_by(|a, b| {
             let area = |asset: &Asset| {
                 u64::from(asset.width.unwrap_or(0)) * u64::from(asset.height.unwrap_or(0))
             };
             area(a).cmp(&area(b))
         }),
-        "RATING" => assets.sort_by(|a, b| a.rating.cmp(&b.rating)),
+        "RATING" => assets.sort_by_key(|a| a.rating),
         "DURATION" => assets.sort_by(|a, b| {
             a.duration_seconds
                 .unwrap_or(0.0)
@@ -1294,7 +1292,7 @@ pub fn sort_assets_by_order_direction(
         }),
         "IMPORT" | "CREATEDATE" | "MTIME" | "BTIME" | "MANUAL" => {
             let timestamp = |asset: &Asset| asset.modified_at.unwrap_or(asset.imported_at);
-            assets.sort_by(|a, b| timestamp(b).cmp(&timestamp(a)))
+            assets.sort_by_key(|asset| std::cmp::Reverse(timestamp(asset)))
         }
         _ => {}
     }

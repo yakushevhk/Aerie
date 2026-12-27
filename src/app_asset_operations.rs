@@ -555,6 +555,7 @@ impl Aerie {
         let ids = self.selected_ids();
         let before = self.snapshot_assets(&ids);
         let mut changed = Vec::new();
+        let numbered_pattern = regex::Regex::new(r"\{n(?::(\d+))?\}").unwrap();
         for (index, id) in ids.iter().enumerate() {
             if let Some(asset_index) = self.assets.iter().position(|asset| &asset.id == id) {
                 let asset = &mut self.assets[asset_index];
@@ -566,8 +567,7 @@ impl Aerie {
                     .replace("{name}", original_stem)
                     .replace("{ext}", &asset.extension)
                     .replace("{index}", &(index + 1).to_string());
-                let numbered = regex::Regex::new(r"\{n(?::(\d+))?\}")
-                    .unwrap()
+                let numbered = numbered_pattern
                     .replace_all(&name, |captures: &regex::Captures<'_>| {
                         let width = captures
                             .get(1)
@@ -1599,9 +1599,7 @@ impl Aerie {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(Asset, PathBuf)> {
-        let Some(asset) = self.selected().cloned() else {
-            return None;
-        };
+        let asset = self.selected().cloned()?;
         if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
             self.status = "Start video playback before capturing a frame".into();
             cx.notify();

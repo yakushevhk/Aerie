@@ -446,7 +446,7 @@ impl Aerie {
                         app.status = if control.is_cancelled() {
                             format!("{} · {}", tr("Bundle export cancelled"), tr("Retry export"))
                         } else {
-                            format!("{} · {}", tr("Bundle export failed"), format!("{error:#}"))
+                            format!("{} · {error:#}", tr("Bundle export failed"))
                         };
                     }
                 }
@@ -581,11 +581,7 @@ impl Aerie {
                                 tr("Retry export")
                             )
                         } else {
-                            format!(
-                                "{} · {}",
-                                tr("Eaglepack export failed"),
-                                format!("{error:#}")
-                            )
+                            format!("{} · {error:#}", tr("Eaglepack export failed"))
                         };
                     }
                 }

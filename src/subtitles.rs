@@ -11,7 +11,7 @@ pub struct SubtitleCue {
 }
 
 fn parse_timestamp(input: &str) -> Option<f64> {
-    let token = input.trim().split_whitespace().next()?.replace(',', ".");
+    let token = input.split_whitespace().next()?.replace(',', ".");
     let parts = token.split('.').collect::<Vec<_>>();
     if parts.len() > 2 {
         return None;

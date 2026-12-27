@@ -131,8 +131,10 @@ fn migrate_legacy_policy_identities_in_root(settings: &mut PluginSettings, root:
             continue;
         }
         if let Some(policy) = settings.plugins.get(&manifest_identity).copied() {
-            if !settings.plugins.contains_key(&directory_name) {
-                settings.plugins.insert(directory_name, policy);
+            if let std::collections::btree_map::Entry::Vacant(e) =
+                settings.plugins.entry(directory_name)
+            {
+                e.insert(policy);
                 migrated = true;
             }
             legacy_identities.push(manifest_identity);

@@ -378,7 +378,7 @@ pub fn parse_export_dimension_spec(input: &str) -> Result<(Option<u32>, Option<u
     if trimmed.is_empty() {
         return Ok((None, None));
     }
-    let normalized = trimmed.replace('×', "x").replace('X', "x");
+    let normalized = trimmed.replace(['×', 'X'], "x");
     let parse_dimension = |value: &str| -> Result<Option<u32>> {
         let value = value.trim();
         if value.is_empty() {
@@ -925,7 +925,7 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs initialized the storage when it returned success.
     let stats = unsafe { stats.assume_init() };
-    u64::from(stats.f_bavail).checked_mul(u64::from(stats.f_frsize))
+    stats.f_bavail.checked_mul(stats.f_frsize)
 }
 
 #[cfg(not(unix))]
@@ -2652,10 +2652,9 @@ impl Library {
             .get("folders")
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
+            && let Some(folders) = pack.get("folders").cloned()
         {
-            if let Some(folders) = pack.get("folders").cloned() {
-                library_metadata["folders"] = folders;
-            }
+            library_metadata["folders"] = folders;
         }
         fs::write(
             staging.join("metadata.json"),
@@ -3125,21 +3124,21 @@ impl Library {
                     &bytes_written,
                 )?;
             }
-            if let Some(thumbnail) = &asset.thumbnail_path {
-                if thumbnail.is_file() {
-                    zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
-                    let mut thumbnail_file = fs::File::open(thumbnail)?;
-                    copy_stream_with_cancellation(
-                        &mut thumbnail_file,
-                        &mut zip,
-                        &|| {
-                            control
-                                .as_ref()
-                                .is_some_and(|control| control.is_cancelled())
-                        },
-                        &bytes_written,
-                    )?;
-                }
+            if let Some(thumbnail) = &asset.thumbnail_path
+                && thumbnail.is_file()
+            {
+                zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
+                let mut thumbnail_file = fs::File::open(thumbnail)?;
+                copy_stream_with_cancellation(
+                    &mut thumbnail_file,
+                    &mut zip,
+                    &|| {
+                        control
+                            .as_ref()
+                            .is_some_and(|control| control.is_cancelled())
+                    },
+                    &bytes_written,
+                )?;
             }
             if count_progress && let Some(control) = control.as_ref() {
                 control.complete_one();
@@ -3240,17 +3239,17 @@ impl Library {
             let _ = self.save_quick_access(&items);
         }
         let tags_json_path = root.join("tags.json");
-        if tags_json_path.is_file() {
-            if let Ok(tags_json) = serde_json::from_slice::<Value>(&fs::read(&tags_json_path)?) {
-                if let Some(history) = tags_json.get("historyTags").and_then(Value::as_array) {
-                    for tag in history.iter().filter_map(Value::as_str) {
-                        let _ = self.upsert_tag(tag, false);
-                    }
+        if tags_json_path.is_file()
+            && let Ok(tags_json) = serde_json::from_slice::<Value>(&fs::read(&tags_json_path)?)
+        {
+            if let Some(history) = tags_json.get("historyTags").and_then(Value::as_array) {
+                for tag in history.iter().filter_map(Value::as_str) {
+                    let _ = self.upsert_tag(tag, false);
                 }
-                if let Some(starred) = tags_json.get("starredTags").and_then(Value::as_array) {
-                    for tag in starred.iter().filter_map(Value::as_str) {
-                        let _ = self.upsert_tag(tag, true);
-                    }
+            }
+            if let Some(starred) = tags_json.get("starredTags").and_then(Value::as_array) {
+                for tag in starred.iter().filter_map(Value::as_str) {
+                    let _ = self.upsert_tag(tag, true);
                 }
             }
         }
@@ -3437,7 +3436,7 @@ impl Library {
             asset.camera = raw
                 .get("camera")
                 .and_then(Value::as_str)
-                .map(|value| normalize_camera_value(value))
+                .map(normalize_camera_value)
                 .or(asset.camera);
             asset.iso = raw
                 .get("isoSpeed")
@@ -3488,12 +3487,12 @@ impl Library {
                 .join("thumbnails")
                 .join(format!("{}.png", asset.id));
             fs::copy(&eagle_thumbnail, &thumbnail_path)?;
-            if asset.palette.is_empty() {
-                if let Ok(image) = image::open(&thumbnail_path) {
-                    let details = palette_details_from_image(&image);
-                    asset.palette = details.0;
-                    asset.palette_ratios = details.1;
-                }
+            if asset.palette.is_empty()
+                && let Ok(image) = image::open(&thumbnail_path)
+            {
+                let details = palette_details_from_image(&image);
+                asset.palette = details.0;
+                asset.palette_ratios = details.1;
             }
             asset.thumbnail_path = Some(thumbnail_path);
         }
@@ -4422,19 +4421,19 @@ impl Library {
                 snapshot.backup_path.display()
             )
         })?;
-        if let Some(current) = current {
-            if current.managed_path != restored.managed_path {
-                let _ = fs::remove_file(current.managed_path);
-            }
+        if let Some(current) = current
+            && current.managed_path != restored.managed_path
+        {
+            let _ = fs::remove_file(current.managed_path);
         }
-        if is_raster_extension(&restored.extension) {
-            if let Ok(image) = open_image_guessed(&restored.managed_path) {
-                let thumbnail_path = raster_thumbnail_path(&self.root, &restored.id, &image);
-                if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
-                    restored.palette = colors;
-                    restored.palette_ratios = ratios;
-                    restored.thumbnail_path = Some(thumbnail_path);
-                }
+        if is_raster_extension(&restored.extension)
+            && let Ok(image) = open_image_guessed(&restored.managed_path)
+        {
+            let thumbnail_path = raster_thumbnail_path(&self.root, &restored.id, &image);
+            if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
+                restored.palette = colors;
+                restored.palette_ratios = ratios;
+                restored.thumbnail_path = Some(thumbnail_path);
             }
         }
         restored.modified_at = Some(Utc::now());
@@ -4817,12 +4816,12 @@ impl Library {
         } else if matches!(asset.extension.as_str(), "sketch" | "xd") {
             design_archive_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if is_model_extension(&asset.extension) {
-            if asset.extension == "obj" {
-                if let Some(original_path) = &asset.original_path {
-                    let original = Path::new(original_path);
-                    if original.is_file() {
-                        let _ = manage_obj_sidecars(original, &asset.managed_path, &asset.id);
-                    }
+            if asset.extension == "obj"
+                && let Some(original_path) = &asset.original_path
+            {
+                let original = Path::new(original_path);
+                if original.is_file() {
+                    let _ = manage_obj_sidecars(original, &asset.managed_path, &asset.id);
                 }
             }
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -5241,10 +5240,10 @@ impl Library {
         if bytes.len() > 128 * 1024 * 1024 {
             bail!("URL download is larger than 128 MiB");
         }
-        if content_type.starts_with("text/html") {
-            if let Ok(report) = self.import_webpage_capture(current.as_str()) {
-                return Ok(report);
-            }
+        if content_type.starts_with("text/html")
+            && let Ok(report) = self.import_webpage_capture(current.as_str())
+        {
+            return Ok(report);
         }
         let extension = mime_guess::get_mime_extensions_str(&content_type)
             .and_then(|values| values.first().map(|value| value.to_string()))
@@ -5259,7 +5258,7 @@ impl Library {
             .unwrap_or_else(|| "bin".into());
         let temp = std::env::temp_dir().join(format!("aerie-url-{}.{}", Uuid::new_v4(), extension));
         fs::write(&temp, bytes)?;
-        let mut report = self.import_paths(&[temp.clone()])?;
+        let mut report = self.import_paths(std::slice::from_ref(&temp))?;
         let _ = fs::remove_file(temp);
         for asset in &mut report.assets {
             asset.url = current.to_string();
@@ -5499,43 +5498,43 @@ impl Library {
             }
         } else if is_audio_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if audio_waveform_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if audio_waveform_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if is_font_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if font_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if font_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if extension == "pdf" {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if pdf_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if pdf_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if extension == "epub" {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if epub_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if epub_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if matches!(
             extension.as_str(),
@@ -5565,62 +5564,60 @@ impl Library {
                 | "number"
         ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if design_archive_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if is_model_extension(&extension) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if model_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if matches!(extension.as_str(), "doc" | "xls" | "ppt") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if office_layout_preview_thumbnail(&managed_path, &thumb_path)
                 .or_else(|_| legacy_office_preview_thumbnail(&managed_path, &thumb_path))
                 .is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
             {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if office_layout_preview_thumbnail(&managed_path, &thumb_path)
                 .or_else(|_| office_preview_thumbnail(&managed_path, &thumb_path))
                 .is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
             {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         } else if matches!(
             extension.as_str(),
             "txt" | "md" | "csv" | "url" | "html" | "mhtml"
         ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if text_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                }
+            if text_preview_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
             }
         }
         if thumbnail_path.is_none() {
@@ -5630,23 +5627,22 @@ impl Library {
                 &thumb_path,
                 &extension,
                 &name,
-            ) {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path.clone());
-                    width = result
-                        .width
-                        .filter(|width| *width > 0)
-                        .or(width)
-                        .or(Some(image.width()));
-                    height = result
-                        .height
-                        .filter(|height| *height > 0)
-                        .or(height)
-                        .or(Some(image.height()));
-                }
+            ) && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path.clone());
+                width = result
+                    .width
+                    .filter(|width| *width > 0)
+                    .or(width)
+                    .or(Some(image.width()));
+                height = result
+                    .height
+                    .filter(|height| *height > 0)
+                    .or(height)
+                    .or(Some(image.height()));
             }
         }
         if thumbnail_path.is_none()
@@ -5692,19 +5688,19 @@ impl Library {
             )
         {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
-            if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok() {
-                if let Ok(image) = open_image_guessed(&thumb_path) {
-                    let details = palette_details_from_image(&image);
-                    palette = details.0;
-                    palette_ratios = details.1;
-                    thumbnail_path = Some(thumb_path);
-                    if let Ok((w, h)) = image::image_dimensions(&managed_path) {
-                        width = Some(w);
-                        height = Some(h);
-                    } else if let Some((w, h)) = imagemagick_dimensions(&managed_path) {
-                        width = Some(w);
-                        height = Some(h);
-                    }
+            if imagemagick_thumbnail(&managed_path, &thumb_path).is_ok()
+                && let Ok(image) = open_image_guessed(&thumb_path)
+            {
+                let details = palette_details_from_image(&image);
+                palette = details.0;
+                palette_ratios = details.1;
+                thumbnail_path = Some(thumb_path);
+                if let Ok((w, h)) = image::image_dimensions(&managed_path) {
+                    width = Some(w);
+                    height = Some(h);
+                } else if let Some((w, h)) = imagemagick_dimensions(&managed_path) {
+                    width = Some(w);
+                    height = Some(h);
                 }
             }
         }
@@ -6490,13 +6486,14 @@ fn pdf_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    if poppler_status.is_ok_and(|status| status.success()) && generated.exists() {
-        if let Ok(image) = image::open(&generated) {
-            let result = write_thumbnail_and_palette(&image, destination).map(|_| ());
-            let _ = fs::remove_file(&generated);
-            if result.is_ok() {
-                return Ok(());
-            }
+    if poppler_status.is_ok_and(|status| status.success())
+        && generated.exists()
+        && let Ok(image) = image::open(&generated)
+    {
+        let result = write_thumbnail_and_palette(&image, destination).map(|_| ());
+        let _ = fs::remove_file(&generated);
+        if result.is_ok() {
+            return Ok(());
         }
     }
     let _ = fs::remove_file(&generated);
@@ -6652,41 +6649,39 @@ fn rewrite_obj_material_archive(
             .first()
             .is_some_and(|part| part.eq_ignore_ascii_case("map_Kd"))
             && parts.len() > 1
-        {
-            if let Some(reference) = parts
+            && let Some(reference) = parts
                 .last()
                 .and_then(|part| safe_model_dependency_reference(part))
+        {
+            let texture_path = material_root.join(&reference);
+            if texture_path.is_file()
+                && fs::metadata(&texture_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0)
+                    <= 100 * 1024 * 1024
             {
-                let texture_path = material_root.join(&reference);
-                if texture_path.is_file()
-                    && fs::metadata(&texture_path)
-                        .map(|meta| meta.len())
-                        .unwrap_or(0)
-                        <= 100 * 1024 * 1024
-                {
-                    *texture_index += 1;
-                    let original_name = texture_path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("texture");
-                    let extension = texture_path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .map(sanitize_dependency_component)
-                        .unwrap_or_else(|| "img".into());
-                    let stem = sanitize_dependency_component(
-                        original_name
-                            .strip_suffix(&format!(".{extension}"))
-                            .unwrap_or(original_name),
-                    );
-                    let managed_name = format!(
-                        "{id}-mtl{material_index}-texture{}-{stem}.{extension}",
-                        *texture_index
-                    );
-                    fs::copy(&texture_path, objects_root.join(&managed_name))?;
-                    output.push_str(&format!("map_Kd {managed_name}\n"));
-                    continue;
-                }
+                *texture_index += 1;
+                let original_name = texture_path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("texture");
+                let extension = texture_path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(sanitize_dependency_component)
+                    .unwrap_or_else(|| "img".into());
+                let stem = sanitize_dependency_component(
+                    original_name
+                        .strip_suffix(&format!(".{extension}"))
+                        .unwrap_or(original_name),
+                );
+                let managed_name = format!(
+                    "{id}-mtl{material_index}-texture{}-{stem}.{extension}",
+                    *texture_index
+                );
+                fs::copy(&texture_path, objects_root.join(&managed_name))?;
+                output.push_str(&format!("map_Kd {managed_name}\n"));
+                continue;
             }
         }
         output.push_str(line);
@@ -6779,29 +6774,30 @@ fn parse_obj_materials(path: &Path) -> Result<std::collections::HashMap<String, 
         if parts.first() == Some(&"newmtl") && parts.len() > 1 {
             current = Some(parts[1..].join(" "));
         } else if parts.first() == Some(&"Kd") && parts.len() >= 4 {
-            if let Some(name) = &current {
-                if let (Ok(red), Ok(green), Ok(blue)) = (
+            if let Some(name) = &current
+                && let (Ok(red), Ok(green), Ok(blue)) = (
                     parts[1].parse::<f32>(),
                     parts[2].parse::<f32>(),
                     parts[3].parse::<f32>(),
-                ) {
-                    materials.entry(name.clone()).or_default().color = [
-                        (red.clamp(0.0, 1.0) * 255.0) as u8,
-                        (green.clamp(0.0, 1.0) * 255.0) as u8,
-                        (blue.clamp(0.0, 1.0) * 255.0) as u8,
-                    ];
-                }
+                )
+            {
+                materials.entry(name.clone()).or_default().color = [
+                    (red.clamp(0.0, 1.0) * 255.0) as u8,
+                    (green.clamp(0.0, 1.0) * 255.0) as u8,
+                    (blue.clamp(0.0, 1.0) * 255.0) as u8,
+                ];
             }
-        } else if parts.first() == Some(&"map_Kd") && parts.len() > 1 {
-            if let Some(name) = &current {
-                let texture_name = parts.last().copied().unwrap_or_default();
-                if !texture_name.is_empty() {
-                    let texture_path = path
-                        .parent()
-                        .unwrap_or_else(|| Path::new("."))
-                        .join(texture_name);
-                    materials.entry(name.clone()).or_default().texture = Some(texture_path);
-                }
+        } else if parts.first() == Some(&"map_Kd")
+            && parts.len() > 1
+            && let Some(name) = &current
+        {
+            let texture_name = parts.last().copied().unwrap_or_default();
+            if !texture_name.is_empty() {
+                let texture_path = path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(texture_name);
+                materials.entry(name.clone()).or_default().texture = Some(texture_path);
             }
         }
     }
@@ -7061,7 +7057,9 @@ fn parse_dae_shaded(source: &Path) -> Result<ShadedModel> {
         bail!("COLLADA positions are incomplete");
     }
     let vertices = numbers
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .take(100_000)
         .map(|chunk| [chunk[0], chunk[1], chunk[2]])
         .collect::<Vec<_>>();
@@ -7160,10 +7158,12 @@ fn parse_3mf_shaded(source: &Path) -> Result<ShadedModel> {
                 .get(3)
                 .and_then(|value| value.as_str().parse::<usize>().ok()),
         ];
-        if let [Some(a), Some(b), Some(c)] = triangle {
-            if a < vertices.len() && b < vertices.len() && c < vertices.len() {
-                faces.push(shaded_face([a, b, c], [126, 150, 184]));
-            }
+        if let [Some(a), Some(b), Some(c)] = triangle
+            && a < vertices.len()
+            && b < vertices.len()
+            && c < vertices.len()
+        {
+            faces.push(shaded_face([a, b, c], [126, 150, 184]));
         }
     }
     if faces.is_empty() {
@@ -7209,7 +7209,9 @@ fn collect_binary_fbx_shaded_geometry(
                 let base = vertices.len();
                 vertices.extend(
                     positions
-                        .chunks_exact(3)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
                         .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32]),
                 );
                 let mut polygon = Vec::new();
@@ -7271,7 +7273,9 @@ fn parse_fbx_shaded(source: &Path) -> Result<ShadedModel> {
     };
     let positions = array("Vertices")?;
     let vertices = positions
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .take(100_000)
         .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32])
         .collect::<Vec<_>>();
@@ -7360,7 +7364,7 @@ fn parse_ifc_shaded(source: &Path) -> Result<ShadedModel> {
 fn parse_3ds_shaded(source: &Path) -> Result<ShadedModel> {
     let (vertices, edges) = parse_3ds_wireframe(source)?;
     let mut faces = Vec::new();
-    for chunk in edges.chunks_exact(3) {
+    for chunk in edges.as_chunks::<3>().0 {
         if faces.len() >= 30_000 {
             break;
         }
@@ -7382,9 +7386,11 @@ fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
     let mut vertices = Vec::new();
     let mut faces = Vec::new();
     let color = [126, 150, 184];
-    let binary_count = (bytes.len() >= 84)
-        .then(|| u32::from_le_bytes(bytes[80..84].try_into().unwrap_or([0; 4])) as usize)
-        .unwrap_or_default();
+    let binary_count = if bytes.len() >= 84 {
+        u32::from_le_bytes(bytes[80..84].try_into().unwrap_or([0; 4])) as usize
+    } else {
+        Default::default()
+    };
     if binary_count > 0 && 84 + binary_count.saturating_mul(50) <= bytes.len() {
         for triangle in 0..binary_count.min(30_000) {
             let offset = 84 + triangle * 50;
@@ -7392,9 +7398,9 @@ fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
             for vertex in 0..3 {
                 let start = offset + 12 + vertex * 12;
                 let mut values = [0.0; 3];
-                for axis in 0..3 {
+                for (axis, value) in values.iter_mut().enumerate() {
                     let at = start + axis * 4;
-                    values[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
+                    *value = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
                 }
                 vertices.push(values);
             }
@@ -7409,18 +7415,17 @@ fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
                 .first()
                 .is_some_and(|part| part.eq_ignore_ascii_case("vertex"))
                 && parts.len() >= 4
-            {
-                if let (Ok(x), Ok(y), Ok(z)) = (
+                && let (Ok(x), Ok(y), Ok(z)) = (
                     parts[1].parse::<f32>(),
                     parts[2].parse::<f32>(),
                     parts[3].parse::<f32>(),
-                ) {
-                    vertices.push([x, y, z]);
-                    triangle.push(vertices.len() - 1);
-                    if triangle.len() == 3 && faces.len() < 30_000 {
-                        faces.push(shaded_face([triangle[0], triangle[1], triangle[2]], color));
-                        triangle.clear();
-                    }
+                )
+            {
+                vertices.push([x, y, z]);
+                triangle.push(vertices.len() - 1);
+                if triangle.len() == 3 && faces.len() < 30_000 {
+                    faces.push(shaded_face([triangle[0], triangle[1], triangle[2]], color));
+                    triangle.clear();
                 }
             }
         }
@@ -7455,16 +7460,16 @@ fn gltf_matrix_multiply(left: GltfMatrix, right: GltfMatrix) -> GltfMatrix {
 }
 
 fn gltf_node_matrix(node: &Value) -> GltfMatrix {
-    if let Some(values) = node.get("matrix").and_then(Value::as_array) {
-        if values.len() == 16 {
-            let mut output = [[0.0; 4]; 4];
-            for column in 0..4 {
-                for row in 0..4 {
-                    output[row][column] = values[column * 4 + row].as_f64().unwrap_or(0.0) as f32;
-                }
+    if let Some(values) = node.get("matrix").and_then(Value::as_array)
+        && values.len() == 16
+    {
+        let mut output = [[0.0; 4]; 4];
+        for column in 0..4 {
+            for row in 0..4 {
+                output[row][column] = values[column * 4 + row].as_f64().unwrap_or(0.0) as f32;
             }
-            return output;
         }
+        return output;
     }
     let translation = node
         .get("translation")
@@ -7692,6 +7697,7 @@ fn load_glb_texture(json: &Value, bin: &[u8], texture_index: u64) -> Option<Shad
     load_shaded_texture(&bytes).ok()
 }
 
+#[expect(clippy::too_many_arguments)]
 fn append_glb_mesh(
     json: &Value,
     bin: &[u8],
@@ -7716,7 +7722,7 @@ fn append_glb_mesh(
         else {
             continue;
         };
-        let positions = glb_vec3_accessor(&json, bin, position_index as usize)?;
+        let positions = glb_vec3_accessor(json, bin, position_index as usize)?;
         let texcoords = primitive
             .get("attributes")
             .and_then(|attributes| attributes.get("TEXCOORD_0"))
@@ -7752,7 +7758,7 @@ fn append_glb_mesh(
         );
         let color = glb_primitive_color(json, primitive);
         if let Some(indices_index) = primitive.get("indices").and_then(Value::as_u64) {
-            let indices = glb_index_accessor(&json, bin, indices_index as usize)?;
+            let indices = glb_index_accessor(json, bin, indices_index as usize)?;
             for triangle in indices.chunks(3) {
                 if faces.len() >= 30_000 {
                     break;
@@ -7806,6 +7812,7 @@ fn append_glb_mesh(
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments)]
 fn append_glb_node(
     json: &Value,
     bin: &[u8],
@@ -7827,23 +7834,22 @@ fn append_glb_node(
         return Ok(());
     };
     let transform = gltf_matrix_multiply(parent_transform, gltf_node_matrix(node));
-    if let Some(mesh_index) = node.get("mesh").and_then(Value::as_u64) {
-        if let Some(mesh) = json
+    if let Some(mesh_index) = node.get("mesh").and_then(Value::as_u64)
+        && let Some(mesh) = json
             .get("meshes")
             .and_then(Value::as_array)
             .and_then(|meshes| meshes.get(mesh_index as usize))
-        {
-            append_glb_mesh(
-                json,
-                bin,
-                mesh,
-                transform,
-                vertices,
-                faces,
-                textures,
-                texture_cache,
-            )?;
-        }
+    {
+        append_glb_mesh(
+            json,
+            bin,
+            mesh,
+            transform,
+            vertices,
+            faces,
+            textures,
+            texture_cache,
+        )?;
     }
     if let Some(children) = node.get("children").and_then(Value::as_array) {
         for child in children.iter().filter_map(Value::as_u64) {
@@ -8079,17 +8085,17 @@ fn shaded_model_preview(model: &ShadedModel, destination: &Path) -> Result<()> {
                         .abs();
                     let brightness = 0.34 + diffuse * 0.66;
                     let mut base_color = face.color;
-                    if let (Some(texture_index), Some(uvs)) = (face.texture, face.uvs) {
-                        if let Some(texture) = model.textures.get(texture_index) {
-                            let u = uvs[0][0] * wa + uvs[1][0] * wb + uvs[2][0] * wc;
-                            let v = uvs[0][1] * wa + uvs[1][1] * wb + uvs[2][1] * wc;
-                            let sampled = sample_shaded_texture(texture, u, v);
-                            base_color = [
-                                (sampled[0] as u16 * face.color[0] as u16 / 255) as u8,
-                                (sampled[1] as u16 * face.color[1] as u16 / 255) as u8,
-                                (sampled[2] as u16 * face.color[2] as u16 / 255) as u8,
-                            ];
-                        }
+                    if let (Some(texture_index), Some(uvs)) = (face.texture, face.uvs)
+                        && let Some(texture) = model.textures.get(texture_index)
+                    {
+                        let u = uvs[0][0] * wa + uvs[1][0] * wb + uvs[2][0] * wc;
+                        let v = uvs[0][1] * wa + uvs[1][1] * wb + uvs[2][1] * wc;
+                        let sampled = sample_shaded_texture(texture, u, v);
+                        base_color = [
+                            (sampled[0] as u16 * face.color[0] as u16 / 255) as u8,
+                            (sampled[1] as u16 * face.color[1] as u16 / 255) as u8,
+                            (sampled[2] as u16 * face.color[2] as u16 / 255) as u8,
+                        ];
                     }
                     let shaded = image::Rgb([
                         (base_color[0] as f32 * brightness).clamp(0.0, 255.0) as u8,
@@ -8196,7 +8202,9 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn parse_obj_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+type Wireframe = (Vec<[f32; 3]>, Vec<(usize, usize)>);
+
+fn parse_obj_wireframe(source: &Path) -> Result<Wireframe> {
     let text = fs::read_to_string(source)?;
     let mut vertices = Vec::new();
     let mut edges = Vec::new();
@@ -8231,7 +8239,7 @@ fn parse_obj_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_stl_wireframe(source: &Path) -> Result<Wireframe> {
     let bytes = fs::read(source)?;
     let mut vertices = Vec::new();
     let mut edges = Vec::new();
@@ -8246,9 +8254,9 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
             for vertex in 0..3 {
                 let start = offset + 12 + vertex * 12;
                 let mut values = [0.0; 3];
-                for axis in 0..3 {
+                for (axis, value) in values.iter_mut().enumerate() {
                     let at = start + axis * 4;
-                    values[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
+                    *value = f32::from_le_bytes(bytes[at..at + 4].try_into()?);
                 }
                 vertices.push(values);
             }
@@ -8263,22 +8271,21 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                 .first()
                 .is_some_and(|part| part.eq_ignore_ascii_case("vertex"))
                 && parts.len() >= 4
-            {
-                if let (Ok(x), Ok(y), Ok(z)) = (
+                && let (Ok(x), Ok(y), Ok(z)) = (
                     parts[1].parse::<f32>(),
                     parts[2].parse::<f32>(),
                     parts[3].parse::<f32>(),
-                ) {
-                    vertices.push([x, y, z]);
-                    triangle.push(vertices.len() - 1);
-                    if triangle.len() == 3 {
-                        edges.extend([
-                            (triangle[0], triangle[1]),
-                            (triangle[1], triangle[2]),
-                            (triangle[2], triangle[0]),
-                        ]);
-                        triangle.clear();
-                    }
+                )
+            {
+                vertices.push([x, y, z]);
+                triangle.push(vertices.len() - 1);
+                if triangle.len() == 3 {
+                    edges.extend([
+                        (triangle[0], triangle[1]),
+                        (triangle[1], triangle[2]),
+                        (triangle[2], triangle[0]),
+                    ]);
+                    triangle.clear();
                 }
             }
         }
@@ -8286,7 +8293,7 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_ifc_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_ifc_wireframe(source: &Path) -> Result<Wireframe> {
     let text = fs::read_to_string(source)?;
     let point_pattern =
         regex::Regex::new(r"(?is)#(\d+)\s*=\s*IFCCARTESIANPOINT\s*\(\s*\(([^)]*)\)\s*\)")?;
@@ -8350,7 +8357,7 @@ fn parse_ifc_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_3ds_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_3ds_wireframe(source: &Path) -> Result<Wireframe> {
     fn chunk_vertices(bytes: &[u8], start: usize, end: usize) -> Vec<[f32; 3]> {
         let mut output = Vec::new();
         if start + 2 > end {
@@ -8364,9 +8371,9 @@ fn parse_3ds_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                 break;
             }
             let mut vertex = [0.0; 3];
-            for axis in 0..3 {
+            for (axis, value) in vertex.iter_mut().enumerate() {
                 let at = offset + axis * 4;
-                vertex[axis] = f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
+                *value = f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
             }
             output.push(vertex);
             offset += 12;
@@ -8474,7 +8481,7 @@ fn parse_3ds_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_3mf_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_3mf_wireframe(source: &Path) -> Result<Wireframe> {
     let file = fs::File::open(source)?;
     let mut archive = zip::ZipArchive::new(file)?;
     let mut model_name = None;
@@ -8527,7 +8534,7 @@ fn parse_3mf_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_ply_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_ply_wireframe(source: &Path) -> Result<Wireframe> {
     let text = fs::read_to_string(source)?;
     let mut lines = text.lines();
     let mut vertex_count = 0_usize;
@@ -8619,8 +8626,8 @@ fn binary_fbx_u64(bytes: &[u8], offset: &mut usize) -> Result<u64> {
     Ok(value)
 }
 
-fn binary_fbx_array_payload<'a>(
-    bytes: &'a [u8],
+fn binary_fbx_array_payload(
+    bytes: &[u8],
     offset: &mut usize,
     element_size: usize,
 ) -> Result<(usize, Vec<u8>)> {
@@ -8687,30 +8694,38 @@ fn binary_fbx_property(bytes: &[u8], offset: &mut usize) -> Result<FbxProperty> 
             Ok(match kind {
                 b'i' => FbxProperty::I32Array(
                     payload
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .take(count)
-                        .map(|chunk| i32::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .map(|chunk| i32::from_le_bytes(*chunk))
                         .collect(),
                 ),
                 b'l' => FbxProperty::I64Array(
                     payload
-                        .chunks_exact(8)
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
                         .take(count)
-                        .map(|chunk| i64::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .map(|chunk| i64::from_le_bytes(*chunk))
                         .collect(),
                 ),
                 b'f' => FbxProperty::F32Array(
                     payload
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .take(count)
-                        .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .map(|chunk| f32::from_le_bytes(*chunk))
                         .collect(),
                 ),
                 b'd' => FbxProperty::F64Array(
                     payload
-                        .chunks_exact(8)
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
                         .take(count)
-                        .map(|chunk| f64::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .map(|chunk| f64::from_le_bytes(*chunk))
                         .collect(),
                 ),
                 _ => FbxProperty::Other,
@@ -8814,7 +8829,9 @@ fn collect_binary_fbx_geometry(
                 let base = vertices.len();
                 vertices.extend(
                     positions
-                        .chunks_exact(3)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
                         .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32]),
                 );
                 let mut polygon = Vec::new();
@@ -8838,7 +8855,7 @@ fn collect_binary_fbx_geometry(
     }
 }
 
-fn parse_binary_fbx_wireframe(bytes: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_binary_fbx_wireframe(bytes: &[u8]) -> Result<Wireframe> {
     if bytes.len() < 27 || !bytes.starts_with(b"Kaydara FBX Binary") {
         bail!("invalid binary FBX header");
     }
@@ -8881,7 +8898,7 @@ struct BinaryFbxNode {
     children: Vec<BinaryFbxNode>,
 }
 
-fn parse_fbx_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_fbx_wireframe(source: &Path) -> Result<Wireframe> {
     let bytes = fs::read(source)?;
     if bytes.starts_with(b"Kaydara FBX Binary") {
         return parse_binary_fbx_wireframe(&bytes);
@@ -8901,7 +8918,9 @@ fn parse_fbx_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     };
     let positions = array("Vertices")?;
     let vertices = positions
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32])
         .collect::<Vec<_>>();
     let indices = array("PolygonVertexIndex")?
@@ -8930,7 +8949,7 @@ fn parse_fbx_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_dae_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_dae_wireframe(source: &Path) -> Result<Wireframe> {
     let text = fs::read_to_string(source)?;
     let source_block = regex::Regex::new(
         r##"(?s)<source[^>]+id=["'][^"']*(?:position|positions)[^"']*["'][^>]*>.*?</source>"##,
@@ -8951,7 +8970,9 @@ fn parse_dae_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
         bail!("COLLADA positions are incomplete");
     }
     let vertices = numbers
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|chunk| [chunk[0], chunk[1], chunk[2]])
         .collect::<Vec<_>>();
     let primitive = regex::Regex::new(
@@ -9002,7 +9023,7 @@ fn parse_dae_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
-fn parse_glb_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+fn parse_glb_wireframe(source: &Path) -> Result<Wireframe> {
     let bytes = fs::read(source)?;
     if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
         bail!("invalid GLB header");
@@ -9078,9 +9099,9 @@ fn parse_glb_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((positions, edges.into_iter().collect()))
 }
 
-fn glb_buffer_view_slice<'a>(
+fn glb_buffer_view_slice(
     json: &Value,
-    bin: &'a [u8],
+    bin: &[u8],
     accessor_index: usize,
     component_size: usize,
     components: usize,
@@ -9940,7 +9961,7 @@ pub fn combine_raster_image_files(
     if width > u64::from(MAX_DIMENSION) || height > u64::from(MAX_DIMENSION) {
         bail!("combined image exceeds the supported dimension limit");
     }
-    if width.checked_mul(height).unwrap_or(u64::MAX) > MAX_OUTPUT_PIXELS {
+    if width.saturating_mul(height) > MAX_OUTPUT_PIXELS {
         bail!("combined image exceeds the supported pixel limit");
     }
     let width = u32::try_from(width).context("combined image width is too large")?;
@@ -12038,9 +12059,15 @@ mod tests {
         let mut library = Library::open(root.clone()).unwrap();
         let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
         let pack = seed_dir.join("selection.eaglepack");
-        library.export_eaglepack(&[asset.clone()], &pack).unwrap();
+        library
+            .export_eaglepack(std::slice::from_ref(&asset), &pack)
+            .unwrap();
         let original = fs::read(&pack).unwrap();
-        assert!(library.export_eaglepack(&[asset.clone()], &pack).is_err());
+        assert!(
+            library
+                .export_eaglepack(std::slice::from_ref(&asset), &pack)
+                .is_err()
+        );
         assert_eq!(fs::read(&pack).unwrap(), original);
         let collision_recovery = unique_export_path(&seed_dir, "selection.eaglepack");
         assert_eq!(
@@ -12050,7 +12077,7 @@ mod tests {
             Some("selection-2.eaglepack")
         );
         library
-            .export_eaglepack(&[asset.clone()], &collision_recovery)
+            .export_eaglepack(std::slice::from_ref(&asset), &collision_recovery)
             .unwrap();
         assert!(collision_recovery.is_file());
         assert_eq!(fs::read(&pack).unwrap(), original);
@@ -12089,7 +12116,11 @@ mod tests {
             .save(&seed)
             .unwrap();
         let mut library = Library::open(root.clone()).unwrap();
-        let asset = library.import_paths(&[seed.clone()]).unwrap().assets[0].clone();
+        let asset = library
+            .import_paths(std::slice::from_ref(&seed))
+            .unwrap()
+            .assets[0]
+            .clone();
         let read_only = Library::open_read_only(root.clone()).unwrap();
         let pack = output.join("readonly.eaglepack");
         read_only.export_eaglepack(&[asset], &pack).unwrap();
@@ -12137,7 +12168,7 @@ mod tests {
         };
         let error = library
             .export_eaglepack_with_control_and_write_progress(
-                &[asset.clone()],
+                std::slice::from_ref(&asset),
                 &pack,
                 Some(control.clone()),
                 Some(&cancel_during_write),
@@ -12162,7 +12193,11 @@ mod tests {
 
         let retry_control = Arc::new(ImportControl::default());
         library
-            .export_eaglepack_with_control(&[asset.clone()], &pack, Some(retry_control.clone()))
+            .export_eaglepack_with_control(
+                std::slice::from_ref(&asset),
+                &pack,
+                Some(retry_control.clone()),
+            )
             .unwrap();
         assert!(pack.is_file());
         assert_eq!(retry_control.progress(), (1, 1));
@@ -12223,7 +12258,7 @@ mod tests {
         assert!(
             library
                 .export_eaglepack_with_control(
-                    &[asset.clone()],
+                    std::slice::from_ref(&asset),
                     &pack,
                     Some(Arc::new(ImportControl::default())),
                 )
@@ -12234,7 +12269,7 @@ mod tests {
         fs::write(&asset.managed_path, &original_bytes).unwrap();
         library
             .export_eaglepack_with_control(
-                &[asset.clone()],
+                std::slice::from_ref(&asset),
                 &pack,
                 Some(Arc::new(ImportControl::default())),
             )
@@ -12695,12 +12730,14 @@ mod tests {
         let report = source.import_paths(&[seed]).unwrap();
         let asset = report.assets[0].clone();
         let pack = seed_dir.join("idempotent.eaglepack");
-        source.export_eaglepack(&[asset.clone()], &pack).unwrap();
+        source
+            .export_eaglepack(std::slice::from_ref(&asset), &pack)
+            .unwrap();
 
         let mut target = Library::open(target_root.clone()).unwrap();
         let control = Arc::new(ImportControl::default());
         let first = target
-            .import_paths_with_control(&[pack.clone()], Some(control.clone()))
+            .import_paths_with_control(std::slice::from_ref(&pack), Some(control.clone()))
             .unwrap();
         assert_eq!(first.failed, 0, "{:?}", first.errors);
         assert_eq!(target.assets().unwrap().len(), 1);
@@ -13114,12 +13151,7 @@ mod tests {
     }
 
     fn binary_fbx_fixture() -> Vec<u8> {
-        fn finish_node(
-            output: &mut Vec<u8>,
-            start: usize,
-            property_count: u32,
-            property_length: u32,
-        ) {
+        fn finish_node(output: &mut [u8], start: usize, property_count: u32, property_length: u32) {
             let end = output.len() as u32;
             output[start..start + 4].copy_from_slice(&end.to_le_bytes());
             output[start + 4..start + 8].copy_from_slice(&property_count.to_le_bytes());
@@ -13166,9 +13198,9 @@ mod tests {
 
         let mut positions = Vec::new();
         for value in [
-            -1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0,
+            -1.0_f64, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0,
         ] {
-            positions.extend((value as f64).to_le_bytes());
+            positions.extend(value.to_le_bytes());
         }
         let mut indices = Vec::new();
         for value in [0_i32, 1, -3, 0, 2, -4] {
@@ -13594,7 +13626,7 @@ mod tests {
         let second = seed_dir.join("second.png");
         let paint = |path: &Path, offset: u32| {
             image::RgbImage::from_fn(64, 64, |x, y| {
-                if x >= 8 + offset && x < 40 + offset && y >= 10 && y < 46 {
+                if x >= 8 + offset && x < 40 + offset && (10..46).contains(&y) {
                     image::Rgb([220, 40, 60])
                 } else {
                     image::Rgb([240, 240, 235])

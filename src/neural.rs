@@ -312,10 +312,10 @@ fn clip_text_embedding(text: &str) -> Option<Vec<f32>> {
 }
 
 pub fn neural_text_embedding(text: &str) -> Option<Vec<f32>> {
-    if !neural_uses_mock() {
-        if let Some(embedding) = clip_text_embedding(text) {
-            return Some(embedding);
-        }
+    if !neural_uses_mock()
+        && let Some(embedding) = clip_text_embedding(text)
+    {
+        return Some(embedding);
     }
     Some(mock_text_embedding(text))
 }
@@ -349,10 +349,10 @@ pub fn neural_image_embeddings(paths: &[PathBuf]) -> Option<Vec<Vec<f32>>> {
     if paths.is_empty() {
         return Some(Vec::new());
     }
-    if !neural_uses_mock() {
-        if let Some(embeddings) = clip_image_embeddings(paths) {
-            return Some(embeddings);
-        }
+    if !neural_uses_mock()
+        && let Some(embeddings) = clip_image_embeddings(paths)
+    {
+        return Some(embeddings);
     }
     Some(
         paths
@@ -391,10 +391,10 @@ fn clip_image_embedding_bytes(bytes: &[u8]) -> Option<Vec<f32>> {
 }
 
 pub fn neural_image_embedding_bytes(bytes: &[u8]) -> Option<Vec<f32>> {
-    if !neural_uses_mock() {
-        if let Some(embedding) = clip_image_embedding_bytes(bytes) {
-            return Some(embedding);
-        }
+    if !neural_uses_mock()
+        && let Some(embedding) = clip_image_embedding_bytes(bytes)
+    {
+        return Some(embedding);
     }
     let mut embedding = mock_image_embedding(Path::new("embedded-image"), Some(bytes));
     if let Ok(decoded) = image::load_from_memory(bytes) {

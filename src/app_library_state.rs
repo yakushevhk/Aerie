@@ -375,11 +375,11 @@ impl Aerie {
             .cloned()
             .collect();
         match self.sort_mode {
-            SortMode::Newest => assets.sort_by(|a, b| b.imported_at.cmp(&a.imported_at)),
+            SortMode::Newest => assets.sort_by_key(|asset| std::cmp::Reverse(asset.imported_at)),
             SortMode::Oldest => assets.sort_by_key(|a| a.imported_at),
             SortMode::Name => assets.sort_by_key(|a| a.name.to_lowercase()),
-            SortMode::Size => assets.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes)),
-            SortMode::Rating => assets.sort_by(|a, b| b.rating.cmp(&a.rating)),
+            SortMode::Size => assets.sort_by_key(|asset| std::cmp::Reverse(asset.size_bytes)),
+            SortMode::Rating => assets.sort_by_key(|asset| std::cmp::Reverse(asset.rating)),
             SortMode::Duration => assets.sort_by(|a, b| {
                 b.duration_seconds
                     .unwrap_or(0.0)
@@ -574,8 +574,9 @@ impl Aerie {
                     return matches;
                 }
                 let ratio = width as f64 / height as f64;
-                for other_index in index + 1..assets.len() {
-                    let (other, other_fingerprint) = &assets[other_index];
+                for (other_index, (other, other_fingerprint)) in
+                    assets.iter().enumerate().skip(index + 1)
+                {
                     let Some((other_width, other_height)) = other.width.zip(other.height) else {
                         continue;
                     };
@@ -613,12 +614,9 @@ impl Aerie {
             }
         }
         let mut grouped = BTreeMap::<usize, Vec<String>>::new();
-        for index in 0..assets.len() {
+        for (index, (asset, _)) in assets.iter().enumerate() {
             let root = find(&mut parents, index);
-            grouped
-                .entry(root)
-                .or_default()
-                .push(assets[index].0.id.clone());
+            grouped.entry(root).or_default().push(asset.id.clone());
         }
         let groups = grouped
             .into_values()

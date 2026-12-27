@@ -9,6 +9,8 @@ const ICON_TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18"
 
 const ICON_MENU: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h12M3 9h12M3 13h12"/></svg>"#;
 
+type WaterfallRows = Vec<Vec<(usize, Asset, usize, f32, f32)>>;
+
 fn compact_nav_icon(selection: &SidebarSelection) -> &'static [u8] {
     match selection {
         SidebarSelection::All => ICON_GRID,
@@ -1246,6 +1248,7 @@ impl Aerie {
             })
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn nav_row_dynamic(
         &self,
         id: SharedString,
@@ -2258,7 +2261,10 @@ impl Aerie {
                         .outline()
                         .xsmall()
                         .label(format!("{} ×", $label))
-                        .on_click(cx.listener(move |$this, _, $window, $cx_inner| $body))
+                        .on_click(cx.listener(move |$this, _, $window, $cx_inner| {
+                            let _ = &$window;
+                            $body
+                        }))
                         .into_any_element(),
                 );
             };
@@ -2498,8 +2504,8 @@ impl Aerie {
                 detail.push_str(&format!(" · {bpm:.0} BPM"));
             }
             detail
-        } else if asset.width.is_some() && asset.height.is_some() {
-            format!("{}×{}", asset.width.unwrap(), asset.height.unwrap())
+        } else if let (Some(width), Some(height)) = (asset.width, asset.height) {
+            format!("{width}×{height}")
         } else {
             format_size(asset.size_bytes)
         };
@@ -2769,8 +2775,7 @@ impl Aerie {
                 }
                 let content_height = column_heights.iter().copied().fold(0.0, f32::max);
                 let row_count = ((content_height / band_height).ceil() as usize).max(1);
-                let mut rows: Vec<Vec<(usize, Asset, usize, f32, f32)>> =
-                    vec![Vec::new(); row_count];
+                let mut rows: WaterfallRows = vec![Vec::new(); row_count];
                 for item in positioned {
                     let band = ((item.3 / band_height).floor() as usize).min(row_count - 1);
                     rows[band].push(item);

@@ -15,7 +15,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
@@ -270,13 +270,13 @@ fn read_http_request(
             .find(|header| header.field.equiv(name))
             .map(|header| header.value.as_str().to_string())
     }
-    if let Some(encoding) = header_value(&headers, "Content-Encoding") {
-        if !encoding.eq_ignore_ascii_case("identity") {
-            return Err(HttpRequestFailure::new(
-                415,
-                "compressed request bodies are not supported",
-            ));
-        }
+    if let Some(encoding) = header_value(&headers, "Content-Encoding")
+        && !encoding.eq_ignore_ascii_case("identity")
+    {
+        return Err(HttpRequestFailure::new(
+            415,
+            "compressed request bodies are not supported",
+        ));
     }
     if headers
         .iter()
@@ -2332,7 +2332,7 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 }
 
-fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
+fn handle_mcp(root: &Path, request: &Value) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     if method.starts_with("notifications/") {
@@ -2440,7 +2440,7 @@ fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
     }
 }
 
-fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Result<Value> {
+fn call_mcp_tool(root: &Path, name: &str, arguments: &Value) -> anyhow::Result<Value> {
     match name {
         "aerie_search_assets" => with_library(root, |library| {
             let query = arguments
@@ -2535,18 +2535,18 @@ fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Resul
 }
 
 fn with_library<T>(
-    root: &PathBuf,
+    root: &Path,
     f: impl FnOnce(&Library) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let library = Library::open(root.clone())?;
+    let library = Library::open(root.to_path_buf())?;
     f(&library)
 }
 
 fn with_library_mut<T>(
-    root: &PathBuf,
+    root: &Path,
     f: impl FnOnce(&mut Library) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let mut library = Library::open(root.clone())?;
+    let mut library = Library::open(root.to_path_buf())?;
     f(&mut library)
 }
 
@@ -2958,8 +2958,8 @@ fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
         .collect())
 }
 
-fn read_thumbnail(root: &PathBuf, id: &str) -> anyhow::Result<(Vec<u8>, String)> {
-    let library = Library::open(root.clone())?;
+fn read_thumbnail(root: &Path, id: &str) -> anyhow::Result<(Vec<u8>, String)> {
+    let library = Library::open(root.to_path_buf())?;
     let asset = library
         .assets()?
         .into_iter()
@@ -3259,12 +3259,11 @@ fn plugin_directory(id_or_directory: &str) -> Option<PathBuf> {
         if entry.file_name().to_string_lossy() == id_or_directory {
             return Some(directory);
         }
-        if let Ok(manifest_text) = std::fs::read_to_string(directory.join("manifest.json")) {
-            if let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text) {
-                if manifest.get("id").and_then(Value::as_str) == Some(id_or_directory) {
-                    return Some(directory);
-                }
-            }
+        if let Ok(manifest_text) = std::fs::read_to_string(directory.join("manifest.json"))
+            && let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text)
+            && manifest.get("id").and_then(Value::as_str) == Some(id_or_directory)
+        {
+            return Some(directory);
         }
     }
     None
@@ -3369,26 +3368,25 @@ fn serve_plugin_file(
     if file_path
         .extension()
         .is_some_and(|extension| extension == "html")
+        && let Ok(mut html) = String::from_utf8(bytes.clone())
     {
-        if let Ok(mut html) = String::from_utf8(bytes.clone()) {
-            let injection = r#"<script src="/plugin-host.js"></script>"#;
-            if !html.contains("/plugin-host.js") {
-                let lowercase = html.to_lowercase();
-                if let Some(start) = lowercase.find("<head") {
-                    if let Some(offset) = lowercase[start..].find('>') {
-                        html.insert_str(start + offset + 1, injection);
-                    } else {
-                        html = format!("{injection}{html}");
-                    }
+        let injection = r#"<script src="/plugin-host.js"></script>"#;
+        if !html.contains("/plugin-host.js") {
+            let lowercase = html.to_lowercase();
+            if let Some(start) = lowercase.find("<head") {
+                if let Some(offset) = lowercase[start..].find('>') {
+                    html.insert_str(start + offset + 1, injection);
                 } else {
                     html = format!("{injection}{html}");
                 }
+            } else {
+                html = format!("{injection}{html}");
             }
-            return Some(with_plugin_security_headers(
-                text_response(html, "text/html; charset=utf-8"),
-                port,
-            ));
         }
+        return Some(with_plugin_security_headers(
+            text_response(html, "text/html; charset=utf-8"),
+            port,
+        ));
     }
     Some(with_plugin_security_headers(
         Response::from_data(bytes).with_header(
@@ -3798,12 +3796,13 @@ fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(hex) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                output.push(hex);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(hex) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+        {
+            output.push(hex);
+            index += 3;
+            continue;
         }
         output.push(if bytes[index] == b'+' {
             b' '
