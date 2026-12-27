@@ -179,6 +179,8 @@ actions!(
         FlipImageShortcut,
         ExportSelectionShortcut,
         OpenSelectedAsset,
+        OpenAssetLink,
+        RevealSelectedFile,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
         ToggleAllPanels,
@@ -663,6 +665,16 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         action: "OpenSelectedAsset",
         label: "Open externally",
         default: "shift-enter",
+    },
+    ShortcutSpec {
+        action: "OpenAssetLink",
+        label: "Open source link",
+        default: "ctrl-shift-o",
+    },
+    ShortcutSpec {
+        action: "RevealSelectedFile",
+        label: "Open containing folder",
+        default: "ctrl-enter",
     },
     ShortcutSpec {
         action: "ToggleSidebarPanel",
@@ -4147,8 +4159,31 @@ impl Aerie {
 
     fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(asset) = self.selected().cloned() {
-            open_asset_externally(&asset, cx);
+            cx.open_with_system(&asset.managed_path);
+            self.status = format!("Opened externally · {}", asset.name);
+            cx.notify();
         }
+    }
+
+    fn on_open_asset_link(&mut self, _: &OpenAssetLink, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(asset) = self.selected().cloned() {
+            if let Some(url) = asset_bookmark_url(&asset) {
+                cx.open_url(&url);
+                self.status = format!("Opened source link · {}", asset.name);
+            } else {
+                self.status = format!("No source link · {}", asset.name);
+            }
+            cx.notify();
+        }
+    }
+
+    fn on_reveal_selected_file(
+        &mut self,
+        _: &RevealSelectedFile,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal_selected_file(cx);
     }
 
     fn on_undo_image_edit(&mut self, _: &UndoImageEdit, _: &mut Window, cx: &mut Context<Self>) {
@@ -13513,6 +13548,8 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_flip_image_shortcut))
             .on_action(cx.listener(Self::on_export_selection_shortcut))
             .on_action(cx.listener(Self::on_open_selected))
+            .on_action(cx.listener(Self::on_open_asset_link))
+            .on_action(cx.listener(Self::on_reveal_selected_file))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
             .on_action(cx.listener(Self::on_toggle_all_panels))
@@ -13892,6 +13929,20 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "OpenSelectedAsset",
                 "shift-enter",
                 OpenSelectedAsset,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "OpenAssetLink",
+                "ctrl-shift-o",
+                OpenAssetLink,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "RevealSelectedFile",
+                "ctrl-enter",
+                RevealSelectedFile,
             ),
             binding(
                 cx,
