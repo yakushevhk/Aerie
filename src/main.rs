@@ -2979,7 +2979,17 @@ impl Aerie {
             let result = if let Some(comment_id) = self.editing_comment.clone() {
                 library.update_comment(&comment_id, &text).map(|_| ())
             } else {
-                library.add_comment(&asset.id, &text).map(|_| ())
+                library.add_comment(&asset.id, &text).and_then(|comment| {
+                    if asset.is_audio() && self.playback_asset.as_deref() == Some(asset.id.as_str())
+                    {
+                        if let Some(sink) = &self.audio_sink {
+                            let mut timed = comment;
+                            timed.duration = Some(sink.get_pos().as_secs_f64());
+                            library.save_comment(&timed)?;
+                        }
+                    }
+                    Ok(())
+                })
             };
             match result {
                 Ok(()) => {
@@ -5336,14 +5346,19 @@ impl Aerie {
                                         h_flex()
                                             .items_center()
                                             .justify_between()
-                                            .child(
-                                                div().text_xs().text_color(rgb(0x878d98)).child(
-                                                    comment
-                                                        .created_at
-                                                        .format("%Y/%m/%d %H:%M")
-                                                        .to_string(),
-                                                ),
-                                            )
+                                            .child(div().text_xs().text_color(rgb(0x878d98)).child(
+                                                format!(
+                                                        "{}{}",
+                                                        comment
+                                                            .duration
+                                                            .map(|duration| format!(
+                                                                "{} · ",
+                                                                format_duration(duration)
+                                                            ))
+                                                            .unwrap_or_default(),
+                                                        comment.created_at.format("%Y/%m/%d %H:%M")
+                                                    ),
+                                            ))
                                             .child(
                                                 h_flex()
                                                     .gap_1()
