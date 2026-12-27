@@ -272,7 +272,9 @@ This is not a full Eagle parity declaration. It is a bounded owner full-audit st
 
 ### Scope and exact implementation
 
-This bounded stage inspected the duplicate-scan render path, compact navigation keyboard focus, and search text input. It did not merge, deploy, force-push, change API capabilities, or rerun destructive tests.
+This bounded stage inspected the duplicate-scan render path, compact navigation keyboard focus, search text input, and the exact thumbnail call path. It did not merge, deploy, force-push, change API capabilities, or rerun destructive tests. The implementation commit is `c7cdcc44e2d30a1cb03e3c4875375ee0d93433f3`; hosted CI for that exact commit is PASS: [run 52147010749](https://github.com/yakushevhk/Aerie/actions/runs/52147010749).
+
+Thumbnail inspection result: normal grid/list/inspector artwork calls `artwork` in `src/ui_helpers.rs:36-93`; non-large image cards prefer existing `thumbnail_path` and fall back to the managed original, while `large` previews intentionally use the managed original for images. No additional application-level thumbnail re-encode or thumbnail regeneration loop was found in this render path. GPUI image decode/cache behavior was not benchmarked here, so no thumbnail performance claim is made.
 
 | Area | Exact implementation | Result |
 | --- | --- | --- |
