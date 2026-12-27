@@ -10549,6 +10549,12 @@ impl Aerie {
                     } else {
                         vec![meta_row("URL", asset.url.clone()).into_any_element()]
                     })
+                    .children(asset.attribution.as_ref().map(|value| {
+                        meta_row("Attribution", value.clone()).into_any_element()
+                    }))
+                    .children(asset.license.as_ref().map(|value| {
+                        meta_row("License", value.clone()).into_any_element()
+                    }))
                     .child(meta_row(
                         "Imported",
                         asset.imported_at.format("%Y/%m/%d %H:%M").to_string(),

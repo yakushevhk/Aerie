@@ -365,6 +365,14 @@ fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
                 {
                     return Err("`items[].id` must be a bounded string".into());
                 }
+                for key in ["attribution", "license"] {
+                    if item
+                        .get(key)
+                        .is_some_and(|value| value.as_str().is_none_or(|text| text.len() > 1024))
+                    {
+                        return Err(format!("`items[].{key}` must be a bounded string"));
+                    }
+                }
             }
             Ok(())
         }
@@ -985,6 +993,13 @@ async function send(){const out=document.getElementById('output');out.textConten
                     .and_then(Value::as_str)
                 {
                     asset.notes = notes.to_string();
+                }
+                if let Some(attribution) = item.get("attribution").and_then(Value::as_str) {
+                    asset.attribution =
+                        (!attribution.trim().is_empty()).then(|| attribution.to_string());
+                }
+                if let Some(license) = item.get("license").and_then(Value::as_str) {
+                    asset.license = (!license.trim().is_empty()).then(|| license.to_string());
                 }
                 if let Some(tags) = item.get("tags").and_then(Value::as_array) {
                     asset.tags = tags

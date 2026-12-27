@@ -1009,6 +1009,8 @@ impl Library {
                 thumbnail_path TEXT,
                 original_path TEXT,
                 url TEXT NOT NULL DEFAULT '',
+                attribution TEXT,
+                license TEXT,
                 extension TEXT NOT NULL,
                 mime TEXT NOT NULL,
                 size_bytes INTEGER NOT NULL,
@@ -1147,6 +1149,8 @@ impl Library {
             )?;
         }
         for (column, definition) in [
+            ("attribution", "TEXT"),
+            ("license", "TEXT"),
             ("camera", "TEXT"),
             ("iso", "REAL"),
             ("aperture", "REAL"),
@@ -1584,6 +1588,12 @@ impl Library {
                 )?,
             );
             metadata.insert("url".into(), Value::from(asset.url.clone()));
+            if let Some(attribution) = &asset.attribution {
+                metadata.insert("attribution".into(), Value::from(attribution.clone()));
+            }
+            if let Some(license) = &asset.license {
+                metadata.insert("license".into(), Value::from(license.clone()));
+            }
             metadata.insert("annotation".into(), Value::from(asset.notes.clone()));
             metadata.insert("star".into(), Value::from(asset.rating));
             metadata.insert("isDeleted".into(), Value::from(asset.trashed));
@@ -1850,6 +1860,14 @@ impl Library {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        asset.attribution = ["attribution", "author", "creator", "copyright"]
+            .iter()
+            .find_map(|key| metadata.get(key).and_then(Value::as_str))
+            .map(str::to_string);
+        asset.license = ["license", "licence", "copyrightLicense"]
+            .iter()
+            .find_map(|key| metadata.get(key).and_then(Value::as_str))
+            .map(str::to_string);
         asset.rating = metadata
             .get("star")
             .and_then(Value::as_u64)
@@ -2018,7 +2036,7 @@ impl Library {
 
     pub fn assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,palette_ratios_json FROM assets ORDER BY imported_at DESC",
+            "SELECT id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,palette_ratios_json,attribution,license FROM assets ORDER BY imported_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(AssetRow {
@@ -2053,6 +2071,8 @@ impl Library {
                 captured_at: row.get(28)?,
                 bpm: row.get(29)?,
                 palette_ratios_json: row.get(30)?,
+                attribution: row.get(31)?,
+                license: row.get(32)?,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
@@ -3979,6 +3999,8 @@ impl Library {
             thumbnail_path,
             original_path: Some(source.display().to_string()),
             url: String::new(),
+            attribution: None,
+            license: None,
             extension: extension.clone(),
             mime,
             size_bytes: bytes.len() as u64,
@@ -4302,7 +4324,7 @@ impl Library {
 
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,palette_ratios_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
+            "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,attribution,license,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,palette_ratios_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33)",
             params![
                 asset.id,
                 asset.name,
@@ -4310,6 +4332,8 @@ impl Library {
                 asset.thumbnail_path.as_ref().map(|p| p.display().to_string()),
                 asset.original_path,
                 asset.url,
+                asset.attribution,
+                asset.license,
                 asset.extension,
                 asset.mime,
                 asset.size_bytes as i64,
@@ -4355,7 +4379,7 @@ impl Library {
 
     pub fn update_asset(&mut self, asset: &Asset) -> Result<()> {
         self.conn.execute(
-            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,pinned_json=?29,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,palette_ratios_json=?30,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27 WHERE id=?1",
+            "UPDATE assets SET name=?2,rating=?3,notes=?4,tags_json=?5,folders_json=?6,order_json=?28,pinned_json=?29,trashed=?7,url=?8,thumbnail_path=?9,palette_json=?10,palette_ratios_json=?30,width=?11,height=?12,duration_seconds=?13,camera=?14,iso=?15,aperture=?16,focal_length=?17,shutter_speed=?18,captured_at=?19,bpm=?20,modified_at=?21,original_path=?22,managed_path=?23,extension=?24,mime=?25,size_bytes=?26,sha256=?27,attribution=?31,license=?32 WHERE id=?1",
             params![
                 asset.id,
                 asset.name,
@@ -4387,6 +4411,8 @@ impl Library {
                 serde_json::to_string(&asset.order)?,
                 serde_json::to_string(&asset.pinned)?,
                 serde_json::to_string(&asset.palette_ratios)?,
+                asset.attribution,
+                asset.license,
             ],
         )?;
         self.conn
@@ -8910,6 +8936,8 @@ struct AssetRow {
     thumbnail_path: Option<String>,
     original_path: Option<String>,
     url: String,
+    attribution: Option<String>,
+    license: Option<String>,
     extension: String,
     mime: String,
     size_bytes: u64,
@@ -8946,6 +8974,8 @@ impl AssetRow {
             thumbnail_path: self.thumbnail_path.map(PathBuf::from),
             original_path: self.original_path,
             url: self.url,
+            attribution: self.attribution,
+            license: self.license,
             extension: self.extension,
             mime: self.mime,
             size_bytes: self.size_bytes,
@@ -9131,7 +9161,7 @@ mod tests {
             .unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"palettes":[{"color":[200,40,60],"ratio":72.5}],"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000,"cameraSerial":"XYZ"},"orientation":6,"thumbnailBG":"dark","customVendorField":{"nested":true}}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","attribution":"Synthetic Example Author","license":"CC0-1.0","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"palettes":[{"color":[200,40,60],"ratio":72.5}],"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000,"cameraSerial":"XYZ"},"orientation":6,"thumbnailBG":"dark","customVendorField":{"nested":true}}"#,
         )
         .unwrap();
 
@@ -9166,6 +9196,11 @@ mod tests {
         assert_eq!(comments[0].width, Some(8.0));
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
+        assert_eq!(
+            persisted[0].attribution.as_deref(),
+            Some("Synthetic Example Author")
+        );
+        assert_eq!(persisted[0].license.as_deref(), Some("CC0-1.0"));
         let source = library.source_metadata(&asset.id).unwrap();
         assert_eq!(source.get("orientation").and_then(Value::as_i64), Some(6));
         assert_eq!(
@@ -9188,6 +9223,14 @@ mod tests {
         .unwrap();
         let exported: Value = serde_json::from_str(&exported_metadata).unwrap();
         assert_eq!(exported.get("orientation").and_then(Value::as_i64), Some(6));
+        assert_eq!(
+            exported.get("attribution").and_then(Value::as_str),
+            Some("Synthetic Example Author")
+        );
+        assert_eq!(
+            exported.get("license").and_then(Value::as_str),
+            Some("CC0-1.0")
+        );
         assert_eq!(
             exported
                 .get("customVendorField")

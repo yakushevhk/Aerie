@@ -40,7 +40,7 @@ fastembed = { version = "8.1.2", default-features = false, features = ["image-mo
 
 [profile.release]
 lto = "thin"
-strip = "debuginfo"
+strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
