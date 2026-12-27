@@ -135,6 +135,17 @@ actions!(
         ZoomActualSize,
         ZoomFitShortcut,
         ToggleGrayscalePreview,
+        PlaybackStepForward,
+        PlaybackStepBackward,
+        PlaybackVolumeUp,
+        PlaybackVolumeDown,
+        PlaybackSpeedUp,
+        PlaybackSpeedDown,
+        PreviousVideoFrame,
+        NextVideoFrame,
+        PreviousTenVideoFrames,
+        NextTenVideoFrames,
+        CopyCurrentVideoFrame,
         OpenSelectedAsset,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
@@ -455,6 +466,61 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         action: "ToggleGrayscalePreview",
         label: "Grayscale preview",
         default: "ctrl-alt-g",
+    },
+    ShortcutSpec {
+        action: "PlaybackStepForward",
+        label: "Playback forward 5s",
+        default: "ctrl-right",
+    },
+    ShortcutSpec {
+        action: "PlaybackStepBackward",
+        label: "Playback backward 5s",
+        default: "ctrl-left",
+    },
+    ShortcutSpec {
+        action: "PlaybackVolumeUp",
+        label: "Playback volume up",
+        default: "ctrl-up",
+    },
+    ShortcutSpec {
+        action: "PlaybackVolumeDown",
+        label: "Playback volume down",
+        default: "ctrl-down",
+    },
+    ShortcutSpec {
+        action: "PlaybackSpeedUp",
+        label: "Playback speed up",
+        default: "shift-.",
+    },
+    ShortcutSpec {
+        action: "PlaybackSpeedDown",
+        label: "Playback speed down",
+        default: "shift-,",
+    },
+    ShortcutSpec {
+        action: "PreviousVideoFrame",
+        label: "Previous video frame",
+        default: "[",
+    },
+    ShortcutSpec {
+        action: "NextVideoFrame",
+        label: "Next video frame",
+        default: "]",
+    },
+    ShortcutSpec {
+        action: "PreviousTenVideoFrames",
+        label: "Previous ten video frames",
+        default: "shift-[",
+    },
+    ShortcutSpec {
+        action: "NextTenVideoFrames",
+        label: "Next ten video frames",
+        default: "shift-]",
+    },
+    ShortcutSpec {
+        action: "CopyCurrentVideoFrame",
+        label: "Copy current video frame",
+        default: "shift-c",
     },
     ShortcutSpec {
         action: "OpenSelectedAsset",
@@ -3627,6 +3693,108 @@ impl Aerie {
         }
     }
 
+    fn on_playback_step_forward(
+        &mut self,
+        _: &PlaybackStepForward,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected().is_some_and(|asset| asset.is_video()) {
+            self.seek_video(5.0, cx);
+        } else if self.selected().is_some_and(|asset| asset.is_audio()) {
+            self.seek_audio(5.0, cx);
+        }
+    }
+
+    fn on_playback_step_backward(
+        &mut self,
+        _: &PlaybackStepBackward,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected().is_some_and(|asset| asset.is_video()) {
+            self.seek_video(-5.0, cx);
+        } else if self.selected().is_some_and(|asset| asset.is_audio()) {
+            self.seek_audio(-5.0, cx);
+        }
+    }
+
+    fn on_playback_volume_up(
+        &mut self,
+        _: &PlaybackVolumeUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adjust_audio_volume(0.1, cx);
+    }
+
+    fn on_playback_volume_down(
+        &mut self,
+        _: &PlaybackVolumeDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adjust_audio_volume(-0.1, cx);
+    }
+
+    fn on_playback_speed_up(
+        &mut self,
+        _: &PlaybackSpeedUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adjust_playback_speed(0.25, cx);
+    }
+
+    fn on_playback_speed_down(
+        &mut self,
+        _: &PlaybackSpeedDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adjust_playback_speed(-0.25, cx);
+    }
+
+    fn on_previous_video_frame(
+        &mut self,
+        _: &PreviousVideoFrame,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_frames(-1, cx);
+    }
+
+    fn on_next_video_frame(&mut self, _: &NextVideoFrame, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_video_frames(1, cx);
+    }
+
+    fn on_previous_ten_video_frames(
+        &mut self,
+        _: &PreviousTenVideoFrames,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_frames(-10, cx);
+    }
+
+    fn on_next_ten_video_frames(
+        &mut self,
+        _: &NextTenVideoFrames,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_frames(10, cx);
+    }
+
+    fn on_copy_current_video_frame(
+        &mut self,
+        _: &CopyCurrentVideoFrame,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_current_video_frame(cx);
+    }
+
     fn on_open_selected(&mut self, _: &OpenSelectedAsset, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(asset) = self.selected().cloned() {
             open_asset_externally(&asset, cx);
@@ -3793,6 +3961,14 @@ impl Aerie {
     }
 
     fn on_toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_open
+            && self
+                .selected()
+                .is_some_and(|asset| asset.is_audio() || asset.is_video())
+        {
+            self.toggle_playback(cx);
+            return;
+        }
         if self.selected_asset.is_some() {
             self.preview_open = !self.preview_open;
             if self.preview_open {
@@ -5733,13 +5909,51 @@ impl Aerie {
         cx.notify();
     }
 
-    fn adjust_audio_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let Some(sink) = &self.audio_sink else {
+    fn adjust_playback_speed(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.playback_speed = (self.playback_speed + delta).clamp(0.25, 4.0);
+        if let Some(sink) = &self.audio_sink {
+            sink.set_speed(self.playback_speed);
+        }
+        self.status = format!("Playback speed · {:.2}×", self.playback_speed);
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn step_video_frames(&mut self, frames: isize, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
             return;
         };
-        let volume = (sink.volume() + delta).clamp(0.0, 1.5);
-        sink.set_volume(volume);
+        if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+            return;
+        }
+        if self.video_frames.is_empty() {
+            return;
+        }
+        self.video_playing = false;
+        if let Some(sink) = &self.audio_sink {
+            sink.pause();
+        }
+        let last = self.video_frames.len().saturating_sub(1) as isize;
+        let index = (self.video_frame_index as isize + frames).clamp(0, last) as usize;
+        self.video_frame_index = index;
+        self.video_position_seconds =
+            self.video_stream_offset + index as f64 / self.video_fps.max(1.0);
+        if let Some(sink) = &self.audio_sink {
+            let _ = sink.try_seek(std::time::Duration::from_secs_f64(
+                self.video_position_seconds.max(0.0),
+            ));
+        }
+        self.status = format!("Video frame {} · {}", index + 1, asset.name);
+        cx.notify();
+    }
+
+    fn adjust_audio_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let volume = (self.playback_volume + delta).clamp(0.0, 1.5);
+        if let Some(sink) = &self.audio_sink {
+            sink.set_volume(volume);
+        }
         self.playback_volume = volume;
+        self.status = format!("Playback volume · {:.0}%", volume * 100.0);
         self.save_preferences();
         cx.notify();
     }
@@ -12510,6 +12724,17 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_zoom_actual))
             .on_action(cx.listener(Self::on_zoom_fit))
             .on_action(cx.listener(Self::on_toggle_grayscale_preview))
+            .on_action(cx.listener(Self::on_playback_step_forward))
+            .on_action(cx.listener(Self::on_playback_step_backward))
+            .on_action(cx.listener(Self::on_playback_volume_up))
+            .on_action(cx.listener(Self::on_playback_volume_down))
+            .on_action(cx.listener(Self::on_playback_speed_up))
+            .on_action(cx.listener(Self::on_playback_speed_down))
+            .on_action(cx.listener(Self::on_previous_video_frame))
+            .on_action(cx.listener(Self::on_next_video_frame))
+            .on_action(cx.listener(Self::on_previous_ten_video_frames))
+            .on_action(cx.listener(Self::on_next_ten_video_frames))
+            .on_action(cx.listener(Self::on_copy_current_video_frame))
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
@@ -12712,6 +12937,77 @@ fn register_key_bindings(cx: &mut gpui::App) {
             "ToggleGrayscalePreview",
             "ctrl-alt-g",
             ToggleGrayscalePreview,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackStepForward",
+            "ctrl-right",
+            PlaybackStepForward,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackStepBackward",
+            "ctrl-left",
+            PlaybackStepBackward,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackVolumeUp",
+            "ctrl-up",
+            PlaybackVolumeUp,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackVolumeDown",
+            "ctrl-down",
+            PlaybackVolumeDown,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackSpeedUp",
+            "shift-.",
+            PlaybackSpeedUp,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PlaybackSpeedDown",
+            "shift-,",
+            PlaybackSpeedDown,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PreviousVideoFrame",
+            "[",
+            PreviousVideoFrame,
+        ),
+        binding(cx, &overrides, "NextVideoFrame", "]", NextVideoFrame),
+        binding(
+            cx,
+            &overrides,
+            "PreviousTenVideoFrames",
+            "shift-[",
+            PreviousTenVideoFrames,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "NextTenVideoFrames",
+            "shift-]",
+            NextTenVideoFrames,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "CopyCurrentVideoFrame",
+            "shift-c",
+            CopyCurrentVideoFrame,
         ),
         binding(
             cx,
