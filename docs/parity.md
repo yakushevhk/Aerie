@@ -16,15 +16,16 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
 | Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design/Office/3D thumbnails where renderers exist; large libraries render incrementally rather than true virtualization |
+| Advanced quick filters | Partial | Visual shape/duration/size/BPM/camera filters plus structured tokens; annotation/date/resolution panels and exclude-mode selection remain partial |
 | Grid sizing/sorting/type filters | Implemented | Zoom slider, newest/oldest/name/size/rating/duration sorting, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Broad v2/legacy item, folder, tag, smart-folder, comments, thumbnail, library and AI-search surface on 41595 |
 | Import Eagle `.library` | Partial | Originals, core metadata, folder hierarchy, nested smart conditions, EXIF/audio metadata and trash state imported; original IDs and some application-specific ordering/state are not preserved exactly |
-| Smart folders | Implemented | Visual field/operator/value builder, nested Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
+| Smart folders | Implemented | Visual nested-condition editor with TRUE/FALSE groups, parent selection/editing, Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
 | List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and list layouts implemented |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Minimal unpacked Chromium extension, page screenshot capture, image/link capture, visible-tab screenshot and clipboard URLs |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
-| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus external `ffplay` playback control; no embedded transport yet |
+| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume through `rodio`; video still uses external `ffplay` and there is no seek/volume transport yet |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |
 | 3D model previews | Partial | Pure-Rust OBJ, STL and indexed GLB wireframe thumbnails; FBX/COLLADA and material rendering remain missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |

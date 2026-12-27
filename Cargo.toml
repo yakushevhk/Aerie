@@ -24,6 +24,7 @@ mime_guess = "2"
 base64 = "0.22"
 regex = "1"
 kamadak-exif = "0.6"
+rodio = "0.21"
 zip = { version = "6", default-features = false, features = ["deflate"] }
 
 tiny_http = "0.12"

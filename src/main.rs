@@ -63,10 +63,80 @@ impl LayoutMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShapeFilter {
+    Any,
+    Landscape,
+    Portrait,
+    Square,
+    Panoramic,
+}
+
+impl ShapeFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Shape",
+            Self::Landscape => "Landscape",
+            Self::Portrait => "Portrait",
+            Self::Square => "Square",
+            Self::Panoramic => "Panoramic",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Any => Self::Landscape,
+            Self::Landscape => Self::Portrait,
+            Self::Portrait => Self::Square,
+            Self::Square => Self::Panoramic,
+            Self::Panoramic => Self::Any,
+        }
+    }
+
+    fn matches(self, asset: &Asset) -> bool {
+        let (Some(width), Some(height)) = (asset.width, asset.height) else {
+            return self == Self::Any;
+        };
+        if width == 0 || height == 0 {
+            return self == Self::Any;
+        }
+        match self {
+            Self::Any => true,
+            Self::Landscape => width > height && (width as f64) / (height as f64) < 2.5,
+            Self::Portrait => height > width && (height as f64) / (width as f64) < 2.5,
+            Self::Square => width == height,
+            Self::Panoramic => {
+                (width as f64) / (height as f64) >= 2.5 || (height as f64) / (width as f64) >= 2.5
+            }
+        }
+    }
+}
+
 struct SmartRuleBuilderRow {
     value_input: Entity<InputState>,
     field_index: usize,
     op_index: usize,
+}
+
+struct SmartConditionBuilder {
+    rows: Vec<SmartRuleBuilderRow>,
+    match_any: bool,
+    boolean_true: bool,
+}
+
+fn smart_rule_builder_row(
+    window: &mut Window,
+    cx: &mut Context<Aerie>,
+    field_index: usize,
+) -> SmartRuleBuilderRow {
+    let value_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(smart_rule_fields()[field_index].placeholder)
+    });
+    SmartRuleBuilderRow {
+        value_input,
+        field_index,
+        op_index: 0,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -257,10 +327,20 @@ struct Aerie {
     layout_mode: LayoutMode,
     query: String,
     selected_color: Option<String>,
+    filter_panel_open: bool,
+    shape_filter: ShapeFilter,
+    duration_filter: String,
+    size_filter: String,
+    bpm_filter: String,
+    camera_filter: String,
     preview_open: bool,
     playback_process: Option<Child>,
+    audio_stream: Option<rodio::OutputStream>,
+    audio_sink: Option<rodio::Sink>,
+    playback_asset: Option<String>,
     smart_builder_open: bool,
-    smart_match_any: bool,
+    smart_parent_index: usize,
+    editing_smart_folder: Option<String>,
     url_import_open: bool,
     status: String,
     search_input: Entity<InputState>,
@@ -268,12 +348,16 @@ struct Aerie {
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
     smart_name_input: Entity<InputState>,
-    smart_rule_rows: Vec<SmartRuleBuilderRow>,
+    smart_conditions: Vec<SmartConditionBuilder>,
     url_input: Entity<InputState>,
     rename_input: Entity<InputState>,
     new_folder_input: Entity<InputState>,
     new_tag_input: Entity<InputState>,
     comment_input: Entity<InputState>,
+    duration_filter_input: Entity<InputState>,
+    size_filter_input: Entity<InputState>,
+    bpm_filter_input: Entity<InputState>,
+    camera_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -290,19 +374,14 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("Annotation or note"));
         let smart_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Smart folder name"));
-        let smart_rule_rows = [0_usize, 3, 6]
-            .into_iter()
-            .map(|index| {
-                let value_input = cx.new(|cx| {
-                    InputState::new(window, cx).placeholder(smart_rule_fields()[index].placeholder)
-                });
-                SmartRuleBuilderRow {
-                    value_input,
-                    field_index: index,
-                    op_index: 0,
-                }
-            })
-            .collect::<Vec<_>>();
+        let smart_conditions = vec![SmartConditionBuilder {
+            rows: [0_usize, 3, 6]
+                .into_iter()
+                .map(|index| smart_rule_builder_row(window, cx, index))
+                .collect(),
+            match_any: false,
+            boolean_true: true,
+        }];
         let url_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
         let rename_input = cx
@@ -312,10 +391,43 @@ impl Aerie {
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
+        let duration_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
+        let size_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("File size · >10MB or 1-50MB"));
+        let bpm_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("BPM · exact, >120 or 90-140"));
+        let camera_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Camera make or model"));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = input.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        let duration_filter_events =
+            cx.subscribe(&duration_filter_input, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.duration_filter = input.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+            });
+        let size_filter_events = cx.subscribe(&size_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.size_filter = input.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        let bpm_filter_events = cx.subscribe(&bpm_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.bpm_filter = input.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        let camera_filter_events = cx.subscribe(&camera_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.camera_filter = input.read(cx).value().trim().to_string();
                 cx.notify();
             }
         });
@@ -383,10 +495,20 @@ impl Aerie {
             layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
             query: String::new(),
             selected_color: None,
+            filter_panel_open: false,
+            shape_filter: ShapeFilter::Any,
+            duration_filter: String::new(),
+            size_filter: String::new(),
+            bpm_filter: String::new(),
+            camera_filter: String::new(),
             preview_open: false,
             playback_process: None,
+            audio_stream: None,
+            audio_sink: None,
+            playback_asset: None,
             smart_builder_open: false,
-            smart_match_any: false,
+            smart_parent_index: 0,
+            editing_smart_folder: None,
             url_import_open: false,
             status,
             search_input,
@@ -394,14 +516,24 @@ impl Aerie {
             folder_input,
             notes_input,
             smart_name_input,
-            smart_rule_rows,
+            smart_conditions,
             url_input,
             rename_input,
             new_folder_input,
             new_tag_input,
             comment_input,
+            duration_filter_input,
+            size_filter_input,
+            bpm_filter_input,
+            camera_filter_input,
             editing_comment: None,
-            _subscriptions: vec![search_events],
+            _subscriptions: vec![
+                search_events,
+                duration_filter_events,
+                size_filter_events,
+                bpm_filter_events,
+                camera_filter_events,
+            ],
         }
     }
 
@@ -418,6 +550,27 @@ impl Aerie {
                 self.selected_color
                     .as_ref()
                     .is_none_or(|color| asset.palette.iter().any(|candidate| candidate == color))
+            })
+            .filter(|asset| self.shape_filter.matches(asset))
+            .filter(|asset| {
+                self.duration_filter.is_empty()
+                    || numeric_query_match(asset.duration_seconds, &self.duration_filter)
+            })
+            .filter(|asset| {
+                self.bpm_filter.is_empty() || numeric_query_match(asset.bpm, &self.bpm_filter)
+            })
+            .filter(|asset| {
+                self.size_filter.is_empty()
+                    || scaled_size_query_match(asset.size_bytes as f64, &self.size_filter)
+            })
+            .filter(|asset| {
+                self.camera_filter.is_empty()
+                    || asset
+                        .camera
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_lowercase()
+                        .contains(&self.camera_filter.to_lowercase())
             })
             .cloned()
             .collect();
@@ -553,11 +706,11 @@ impl Aerie {
             }
             if let Some(value) = token.strip_prefix("shape:") {
                 let shape = match (asset.width, asset.height) {
-                    (Some(width), Some(height)) if width as f64 / height as f64 >= 2.5 => {
+                    (Some(width), Some(height)) if (width as f64) / (height as f64) >= 2.5 => {
                         "panoramic-landscape"
                     }
                     (Some(width), Some(height)) if width > height => "landscape",
-                    (Some(width), Some(height)) if height as f64 / width as f64 >= 2.5 => {
+                    (Some(width), Some(height)) if (height as f64) / (width as f64) >= 2.5 => {
                         "panoramic-portrait"
                     }
                     (Some(width), Some(height)) if height > width => "portrait",
@@ -1403,6 +1556,44 @@ impl Aerie {
     }
 
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if asset.is_audio() {
+            if self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+                self.stop_playback();
+            }
+            if let Some(sink) = &self.audio_sink {
+                if sink.is_paused() {
+                    sink.play();
+                    self.status = format!("Playing · {}", asset.name);
+                } else {
+                    sink.pause();
+                    self.status = format!("Paused · {}", asset.name);
+                }
+                cx.notify();
+                return;
+            }
+            let result = (|| -> anyhow::Result<(rodio::OutputStream, rodio::Sink)> {
+                let stream = rodio::OutputStreamBuilder::open_default_stream()?;
+                let sink = rodio::Sink::connect_new(stream.mixer());
+                let file = std::fs::File::open(&asset.managed_path)?;
+                sink.append(rodio::Decoder::try_from(file)?);
+                sink.play();
+                Ok((stream, sink))
+            })();
+            match result {
+                Ok((stream, sink)) => {
+                    self.audio_stream = Some(stream);
+                    self.audio_sink = Some(sink);
+                    self.playback_asset = Some(asset.id.clone());
+                    self.status = format!("Playing embedded audio · {}", asset.name);
+                }
+                Err(error) => self.status = format!("Audio playback failed: {error:#}"),
+            }
+            cx.notify();
+            return;
+        }
         if let Some(mut child) = self.playback_process.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -1410,17 +1601,11 @@ impl Aerie {
             cx.notify();
             return;
         }
-        let Some(asset) = self.selected().cloned() else {
-            return;
-        };
-        if !asset.is_audio() && !asset.is_video() {
+        if !asset.is_video() {
             return;
         }
         let mut command = Command::new("ffplay");
         command.args(["-v", "error", "-autoexit"]);
-        if asset.is_audio() {
-            command.arg("-nodisp");
-        }
         command.arg(&asset.managed_path);
         command
             .stdin(Stdio::null())
@@ -1441,6 +1626,11 @@ impl Aerie {
             let _ = child.kill();
             let _ = child.wait();
         }
+        if let Some(sink) = self.audio_sink.take() {
+            sink.stop();
+        }
+        self.audio_stream = None;
+        self.playback_asset = None;
     }
 
     fn add_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1736,39 +1926,63 @@ impl Aerie {
             return;
         }
         let fields = smart_rule_fields();
-        let mut rules = Vec::new();
-        for row in &self.smart_rule_rows {
-            let value = row.value_input.read(cx).value().trim().to_string();
-            let spec = fields[row.field_index.min(fields.len() - 1)];
-            let op = spec.operators[row.op_index.min(spec.operators.len() - 1)];
-            let requires_value = !matches!(
-                op,
-                "empty" | "not-empty" | "activate" | "deactivate" | "grayscale"
-            );
-            if value.is_empty() && requires_value {
-                continue;
+        let mut conditions = Vec::new();
+        for condition_builder in &self.smart_conditions {
+            let mut rules = Vec::new();
+            for row in &condition_builder.rows {
+                let value = row.value_input.read(cx).value().trim().to_string();
+                let spec = fields[row.field_index.min(fields.len() - 1)];
+                let op = spec.operators[row.op_index.min(spec.operators.len() - 1)];
+                let requires_value = !matches!(
+                    op,
+                    "empty" | "not-empty" | "activate" | "deactivate" | "grayscale"
+                );
+                if value.is_empty() && requires_value {
+                    continue;
+                }
+                rules.push(builder_smart_rule(spec.field, op, &value));
             }
-            rules.push(builder_smart_rule(spec.field, op, &value));
+            if !rules.is_empty() {
+                conditions.push(SmartCondition {
+                    rules,
+                    match_mode: if condition_builder.match_any {
+                        "OR".into()
+                    } else {
+                        "AND".into()
+                    },
+                    boolean: if condition_builder.boolean_true {
+                        "TRUE".into()
+                    } else {
+                        "FALSE".into()
+                    },
+                });
+            }
         }
-        if rules.is_empty() {
+        if conditions.is_empty() {
             self.status = "Smart folder needs at least one complete rule".into();
             cx.notify();
             return;
         }
-        let conditions = vec![SmartCondition {
-            rules: rules.clone(),
-            match_mode: if self.smart_match_any {
-                "OR".into()
-            } else {
-                "AND".into()
-            },
-            boolean: "TRUE".into(),
-        }];
+        let rules = conditions
+            .iter()
+            .flat_map(|condition| condition.rules.clone())
+            .collect::<Vec<_>>();
         let folder = SmartFolder {
-            id: uuid::Uuid::new_v4().simple().to_string(),
+            id: self
+                .editing_smart_folder
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
             name,
-            parent: None,
-            match_any: self.smart_match_any,
+            parent: if self.smart_parent_index == 0 {
+                None
+            } else {
+                self.smart_folders
+                    .get(self.smart_parent_index - 1)
+                    .map(|folder| folder.id.clone())
+            },
+            match_any: conditions
+                .first()
+                .is_some_and(|condition| condition.match_mode == "OR"),
             rules,
             conditions,
         };
@@ -1777,6 +1991,7 @@ impl Aerie {
                 Ok(()) => {
                     self.status = format!("Smart folder saved · {}", folder.name);
                     self.smart_builder_open = false;
+                    self.editing_smart_folder = None;
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Smart folder failed: {error:#}"),
@@ -1851,18 +2066,216 @@ impl Aerie {
         cx.notify();
     }
 
-    fn add_smart_rule_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value_input = cx.new(|cx| InputState::new(window, cx).placeholder("value"));
-        self.smart_rule_rows.push(SmartRuleBuilderRow {
-            value_input,
-            field_index: 0,
-            op_index: 0,
+    fn edit_selected_smart_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SidebarSelection::SmartFolder(id) = &self.selection else {
+            return;
+        };
+        let Some(folder) = self
+            .smart_folders
+            .iter()
+            .find(|folder| folder.id == *id)
+            .cloned()
+        else {
+            return;
+        };
+        self.smart_name_input.update(cx, |input, cx| {
+            input.set_value(folder.name.clone(), window, cx)
+        });
+        self.smart_parent_index = folder
+            .parent
+            .as_ref()
+            .and_then(|parent| {
+                self.smart_folders
+                    .iter()
+                    .position(|candidate| candidate.id == *parent)
+            })
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let fields = smart_rule_fields();
+        let source_conditions = if folder.conditions.is_empty() {
+            vec![SmartCondition {
+                rules: folder.rules.clone(),
+                match_mode: if folder.match_any { "OR" } else { "AND" }.into(),
+                boolean: "TRUE".into(),
+            }]
+        } else {
+            folder.conditions.clone()
+        };
+        self.smart_conditions = source_conditions
+            .into_iter()
+            .map(|condition| {
+                let rows = condition
+                    .rules
+                    .iter()
+                    .map(|rule| {
+                        let builder_field = match rule.field.as_str() {
+                            "notes" => "annotation",
+                            "size" => "fileSize",
+                            other => other,
+                        };
+                        let field_index = fields
+                            .iter()
+                            .position(|spec| spec.field == builder_field)
+                            .unwrap_or(0);
+                        let mut row = smart_rule_builder_row(window, cx, field_index);
+                        let operators = fields[field_index].operators;
+                        row.op_index = operators
+                            .iter()
+                            .position(|operator| *operator == rule.op)
+                            .unwrap_or(0);
+                        row.value_input.update(cx, |input, cx| {
+                            input.set_value(rule.value.clone(), window, cx)
+                        });
+                        row
+                    })
+                    .collect::<Vec<_>>();
+                SmartConditionBuilder {
+                    rows: if rows.is_empty() {
+                        vec![smart_rule_builder_row(window, cx, 0)]
+                    } else {
+                        rows
+                    },
+                    match_any: condition.match_mode == "OR",
+                    boolean_true: condition.boolean != "FALSE",
+                }
+            })
+            .collect();
+        if self.smart_conditions.is_empty() {
+            self.smart_conditions.push(SmartConditionBuilder {
+                rows: vec![smart_rule_builder_row(window, cx, 0)],
+                match_any: false,
+                boolean_true: true,
+            });
+        }
+        self.editing_smart_folder = Some(id.clone());
+        self.smart_builder_open = true;
+        self.status = format!("Editing smart folder · {}", folder.name);
+        cx.notify();
+    }
+
+    fn add_smart_condition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.smart_conditions.push(SmartConditionBuilder {
+            rows: vec![smart_rule_builder_row(window, cx, 0)],
+            match_any: false,
+            boolean_true: true,
         });
         cx.notify();
     }
 
-    fn smart_rule_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.smart_rule_rows.get(index) else {
+    fn add_smart_rule_row(
+        &mut self,
+        condition_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(condition) = self.smart_conditions.get_mut(condition_index) {
+            condition.rows.push(smart_rule_builder_row(window, cx, 0));
+        }
+        cx.notify();
+    }
+
+    fn smart_condition_editor(&self, condition_index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(condition) = self.smart_conditions.get(condition_index) else {
+            return div().into_any_element();
+        };
+        v_flex()
+            .w_full()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(0xf7f8fb))
+            .border_1()
+            .border_color(rgb(0xe4e6ec))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(rgb(0x6d7280))
+                            .child(format!("Condition group {}", condition_index + 1)),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "smart-condition-boolean-{condition_index}"
+                        )))
+                        .outline()
+                        .xsmall()
+                        .label(if condition.boolean_true {
+                            "TRUE"
+                        } else {
+                            "FALSE"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(condition) = this.smart_conditions.get_mut(condition_index)
+                            {
+                                condition.boolean_true = !condition.boolean_true;
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "smart-condition-match-{condition_index}"
+                        )))
+                        .outline()
+                        .xsmall()
+                        .label(if condition.match_any { "ANY" } else { "ALL" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(condition) = this.smart_conditions.get_mut(condition_index)
+                            {
+                                condition.match_any = !condition.match_any;
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "smart-condition-remove-{condition_index}"
+                        )))
+                        .ghost()
+                        .xsmall()
+                        .label("×")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.smart_conditions.len() > 1 {
+                                this.smart_conditions.remove(condition_index);
+                            }
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .children(
+                (0..condition.rows.len())
+                    .map(|row_index| self.smart_rule_row(condition_index, row_index, cx)),
+            )
+            .child(
+                Button::new(SharedString::from(format!(
+                    "smart-add-rule-{condition_index}"
+                )))
+                .ghost()
+                .xsmall()
+                .label("Add rule")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.add_smart_rule_row(condition_index, window, cx)
+                })),
+            )
+            .into_any_element()
+    }
+
+    fn smart_rule_row(
+        &self,
+        condition_index: usize,
+        row_index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self
+            .smart_conditions
+            .get(condition_index)
+            .and_then(|condition| condition.rows.get(row_index))
+        else {
             return div().into_any_element();
         };
         let fields = smart_rule_fields();
@@ -1873,52 +2286,73 @@ impl Aerie {
             .items_center()
             .gap_1()
             .child(
-                Button::new(SharedString::from(format!("smart-field-{index}")))
-                    .outline()
-                    .xsmall()
-                    .label(spec.label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(row) = this.smart_rule_rows.get_mut(index) {
-                            row.field_index = (row.field_index + 1) % smart_rule_fields().len();
-                            row.op_index = 0;
-                            let spec = smart_rule_fields()[row.field_index];
-                            row.value_input.update(cx, |input, cx| {
-                                input.set_placeholder(spec.placeholder, window, cx)
-                            });
-                        }
-                        cx.notify();
-                    })),
+                Button::new(SharedString::from(format!(
+                    "smart-field-{condition_index}-{row_index}"
+                )))
+                .outline()
+                .xsmall()
+                .label(spec.label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(row) = this
+                        .smart_conditions
+                        .get_mut(condition_index)
+                        .and_then(|condition| condition.rows.get_mut(row_index))
+                    {
+                        row.field_index = (row.field_index + 1) % smart_rule_fields().len();
+                        row.op_index = 0;
+                        let spec = smart_rule_fields()[row.field_index];
+                        row.value_input.update(cx, |input, cx| {
+                            input.set_placeholder(spec.placeholder, window, cx)
+                        });
+                    }
+                    cx.notify();
+                })),
             )
             .child(
-                Button::new(SharedString::from(format!("smart-op-{index}")))
-                    .outline()
-                    .xsmall()
-                    .label(op)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(row) = this.smart_rule_rows.get_mut(index) {
-                            let spec = smart_rule_fields()
-                                [row.field_index.min(smart_rule_fields().len() - 1)];
-                            row.op_index = (row.op_index + 1) % spec.operators.len();
-                        }
-                        cx.notify();
-                    })),
+                Button::new(SharedString::from(format!(
+                    "smart-op-{condition_index}-{row_index}"
+                )))
+                .outline()
+                .xsmall()
+                .label(op)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(row) = this
+                        .smart_conditions
+                        .get_mut(condition_index)
+                        .and_then(|condition| condition.rows.get_mut(row_index))
+                    {
+                        let spec =
+                            smart_rule_fields()[row.field_index.min(smart_rule_fields().len() - 1)];
+                        row.op_index = (row.op_index + 1) % spec.operators.len();
+                    }
+                    cx.notify();
+                })),
             )
             .child(div().flex_1().child(Input::new(&row.value_input).small()))
             .child(
-                Button::new(SharedString::from(format!("smart-remove-{index}")))
-                    .ghost()
-                    .xsmall()
-                    .label("×")
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.remove_smart_rule_row(index, cx)),
-                    ),
+                Button::new(SharedString::from(format!(
+                    "smart-remove-{condition_index}-{row_index}"
+                )))
+                .ghost()
+                .xsmall()
+                .label("×")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.remove_smart_rule_row(condition_index, row_index, cx)
+                })),
             )
             .into_any_element()
     }
 
-    fn remove_smart_rule_row(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.smart_rule_rows.len() > 1 && index < self.smart_rule_rows.len() {
-            self.smart_rule_rows.remove(index);
+    fn remove_smart_rule_row(
+        &mut self,
+        condition_index: usize,
+        row_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(condition) = self.smart_conditions.get_mut(condition_index) {
+            if condition.rows.len() > 1 && row_index < condition.rows.len() {
+                condition.rows.remove(row_index);
+            }
         }
         cx.notify();
     }
@@ -2104,6 +2538,22 @@ impl Aerie {
                                 cx.notify();
                             })),
                     )
+                    .children(
+                        if matches!(self.selection, SidebarSelection::SmartFolder(_)) {
+                            vec![
+                                Button::new("edit-smart-folder")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Edit selected smart folder")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.edit_selected_smart_folder(window, cx)
+                                    }))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
                     .children(if self.smart_builder_open {
                         vec![
                             v_flex()
@@ -2115,37 +2565,48 @@ impl Aerie {
                                 .border_color(rgb(0xe0e2e8))
                                 .child(Input::new(&self.smart_name_input).small())
                                 .children(
-                                    (0..self.smart_rule_rows.len())
-                                        .map(|index| self.smart_rule_row(index, cx)),
+                                    (0..self.smart_conditions.len())
+                                        .map(|index| self.smart_condition_editor(index, cx)),
                                 )
                                 .child(
-                                    Button::new("add-smart-rule")
-                                        .ghost()
+                                    Button::new("smart-parent")
+                                        .outline()
                                         .xsmall()
-                                        .label("Add rule")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.add_smart_rule_row(window, cx)
+                                        .label(if self.smart_parent_index == 0 {
+                                            "Parent: none".to_string()
+                                        } else {
+                                            format!(
+                                                "Parent: {}",
+                                                self.smart_folders
+                                                    .get(self.smart_parent_index - 1)
+                                                    .map(|folder| folder.name.as_str())
+                                                    .unwrap_or("missing")
+                                            )
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_parent_index = (this.smart_parent_index + 1)
+                                                % (this.smart_folders.len() + 1);
+                                            cx.notify();
                                         })),
                                 )
                                 .child(
-                                    Button::new("smart-match-mode")
-                                        .outline()
+                                    Button::new("add-smart-condition")
+                                        .ghost()
                                         .xsmall()
-                                        .label(if self.smart_match_any {
-                                            "Match: any rule"
-                                        } else {
-                                            "Match: all rules"
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.smart_match_any = !this.smart_match_any;
-                                            cx.notify();
+                                        .label("Add condition group")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_smart_condition(window, cx)
                                         })),
                                 )
                                 .child(
                                     Button::new("save-smart-folder")
                                         .primary()
                                         .xsmall()
-                                        .label("Save smart folder")
+                                        .label(if self.editing_smart_folder.is_some() {
+                                            "Update smart folder"
+                                        } else {
+                                            "Save smart folder"
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.create_smart_folder(cx)
                                         })),
@@ -2456,6 +2917,20 @@ impl Aerie {
                             })),
                     )
                     .child(
+                        Button::new("toggle-filter-panel")
+                            .outline()
+                            .xsmall()
+                            .label(if self.filter_panel_open {
+                                "Hide filters"
+                            } else {
+                                "Filters"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.filter_panel_open = !this.filter_panel_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         Button::new("zoom-out")
                             .ghost()
                             .xsmall()
@@ -2484,6 +2959,71 @@ impl Aerie {
                             })),
                     ),
             )
+            .children(if self.filter_panel_open {
+                vec![
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("cycle-shape-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.shape_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shape_filter = this.shape_filter.next();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .w(px(170.0))
+                                .child(Input::new(&self.duration_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.size_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(150.0))
+                                .child(Input::new(&self.bpm_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&self.camera_filter_input).small()),
+                        )
+                        .child(
+                            Button::new("clear-advanced-filters")
+                                .ghost()
+                                .xsmall()
+                                .label("Clear filters")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.shape_filter = ShapeFilter::Any;
+                                    this.duration_filter.clear();
+                                    this.size_filter.clear();
+                                    this.bpm_filter.clear();
+                                    this.camera_filter.clear();
+                                    for input in [
+                                        &this.duration_filter_input,
+                                        &this.size_filter_input,
+                                        &this.bpm_filter_input,
+                                        &this.camera_filter_input,
+                                    ] {
+                                        input.update(cx, |input, cx| {
+                                            input.set_value("", window, cx)
+                                        });
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                ]
+            } else {
+                Vec::new()
+            })
             .into_any_element()
     }
 
@@ -3156,6 +3696,17 @@ impl Aerie {
                                 .xsmall()
                                 .label(if self.playback_process.is_some() {
                                     "Stop"
+                                } else if self.playback_asset.as_deref() == Some(asset.id.as_str())
+                                {
+                                    if self
+                                        .audio_sink
+                                        .as_ref()
+                                        .is_some_and(|sink| sink.is_paused())
+                                    {
+                                        "Resume"
+                                    } else {
+                                        "Pause"
+                                    }
                                 } else {
                                     "Play"
                                 })
@@ -3542,6 +4093,47 @@ fn parse_hex(color: &str) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn parse_scaled_size(value: &str) -> Option<f64> {
+    let lower = value.trim().to_lowercase();
+    let multiplier = if lower.ends_with("gb") {
+        1_000_000_000.0
+    } else if lower.ends_with("mb") {
+        1_000_000.0
+    } else if lower.ends_with("kb") {
+        1_000.0
+    } else if lower.ends_with('g') {
+        1_000_000_000.0
+    } else if lower.ends_with('m') {
+        1_000_000.0
+    } else if lower.ends_with('k') {
+        1_000.0
+    } else {
+        1.0
+    };
+    let numeric = lower
+        .trim_end_matches("gb")
+        .trim_end_matches("mb")
+        .trim_end_matches("kb")
+        .trim_end_matches(['g', 'm', 'k', 'b'])
+        .trim();
+    numeric.parse::<f64>().ok().map(|value| value * multiplier)
+}
+
+fn scaled_size_query_match(actual: f64, query: &str) -> bool {
+    if let Some(value) = query.strip_prefix('>') {
+        return parse_scaled_size(value).is_some_and(|value| actual > value);
+    }
+    if let Some(value) = query.strip_prefix('<') {
+        return parse_scaled_size(value).is_some_and(|value| actual < value);
+    }
+    let separator = if query.contains("..") { ".." } else { "-" };
+    if let Some((minimum, maximum)) = query.split_once(separator) {
+        return parse_scaled_size(minimum).is_some_and(|minimum| actual >= minimum)
+            && parse_scaled_size(maximum).is_some_and(|maximum| actual <= maximum);
+    }
+    parse_scaled_size(query).is_some_and(|value| actual >= value)
 }
 
 fn numeric_query_match(actual: Option<f64>, query: &str) -> bool {

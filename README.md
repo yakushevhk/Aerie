@@ -12,19 +12,19 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
 - Search by filename, notes, tags, folders and extension
-- Filter by kind, rating, color, folder, tag, trash and duplicates
+- Filter by kind, rating, color, shape, duration, file size, BPM, camera, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, trash/restore and permanent deletion
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall, justified and list layouts with persistent view preferences
 - Keyboard navigation, quick preview, clipboard import and drag-and-drop import
 - Batch export and removable tag/folder badges
-- Visual smart-folder builder with field/operator/value rows, any/all matching, regex/date/between/set rules and Eagle nested-condition import
+- Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, batch rename and duplicate resolution
 - Comments with inspector add/edit/delete UI, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension
 - Library backup, `.aerielib` merge import, CSV metadata export and Eaglepack export/import roundtrip
 - Local heuristic text/visual similarity search endpoints
-- Audio waveform/BPM metadata/playback and font preview/activation; PDF/RAW/design/Office text previews plus OBJ/STL/GLB wireframe thumbnails
+- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/Office text previews plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals, tags, folder hierarchy, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
 - Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface plus a streamable-HTTP MCP endpoint at `/mcp`
