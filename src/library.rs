@@ -3986,6 +3986,207 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
     })
 }
 
+fn parse_ply_shaded(source: &Path) -> Result<ShadedModel> {
+    let text = fs::read_to_string(source)?;
+    let mut lines = text.lines();
+    let mut vertex_count = 0_usize;
+    let mut face_count = 0_usize;
+    for line in &mut lines {
+        if line == "end_header" {
+            break;
+        }
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.len() == 3 && parts[0] == "element" && parts[1] == "vertex" {
+            vertex_count = parts[2].parse().unwrap_or(0);
+        }
+        if parts.len() == 3 && parts[0] == "element" && parts[1] == "face" {
+            face_count = parts[2].parse().unwrap_or(0);
+        }
+    }
+    if vertex_count == 0 {
+        bail!("PLY vertex count missing");
+    }
+    let mut vertices = Vec::new();
+    for _ in 0..vertex_count.min(100_000) {
+        let Some(line) = lines.next() else {
+            bail!("PLY vertices truncated");
+        };
+        let values = line
+            .split_whitespace()
+            .filter_map(|value| value.parse::<f32>().ok())
+            .collect::<Vec<_>>();
+        if values.len() < 3 {
+            bail!("PLY vertex is incomplete");
+        }
+        vertices.push([values[0], values[1], values[2]]);
+    }
+    let mut faces = Vec::new();
+    for _ in 0..face_count {
+        let Some(line) = lines.next() else {
+            break;
+        };
+        let values = line
+            .split_whitespace()
+            .filter_map(|value| value.parse::<usize>().ok())
+            .collect::<Vec<_>>();
+        let Some(count) = values.first().copied() else {
+            continue;
+        };
+        let indexes = values
+            .iter()
+            .skip(1)
+            .take(count)
+            .copied()
+            .filter(|index| *index < vertices.len())
+            .collect::<Vec<_>>();
+        for triangle in 1..indexes.len().saturating_sub(1) {
+            if faces.len() >= 30_000 {
+                break;
+            }
+            faces.push(shaded_face(
+                [indexes[0], indexes[triangle], indexes[triangle + 1]],
+                [126, 150, 184],
+            ));
+        }
+    }
+    if faces.is_empty() {
+        bail!("PLY has no shaded faces");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
+fn parse_dae_shaded(source: &Path) -> Result<ShadedModel> {
+    let text = fs::read_to_string(source)?;
+    let source_block = regex::Regex::new(
+        r##"(?s)<source[^>]+id=["'][^"']*(?:position|positions)[^"']*["'][^>]*>.*?</source>"##,
+    )?
+    .find(&text)
+    .map(|capture| capture.as_str())
+    .unwrap_or(&text);
+    let float_array = regex::Regex::new(r"(?s)<float_array[^>]*>(.*?)</float_array>")?
+        .captures(source_block)
+        .and_then(|captures| captures.get(1))
+        .ok_or_else(|| anyhow::anyhow!("COLLADA positions not found"))?
+        .as_str();
+    let numbers = float_array
+        .split_whitespace()
+        .filter_map(|value| value.parse::<f32>().ok())
+        .collect::<Vec<_>>();
+    if numbers.len() < 9 {
+        bail!("COLLADA positions are incomplete");
+    }
+    let vertices = numbers
+        .chunks_exact(3)
+        .take(100_000)
+        .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+        .collect::<Vec<_>>();
+    let primitive = regex::Regex::new(
+        r"(?s)<(?:triangles|polylist|polygons)[^>]*>(.*?)</(?:triangles|polylist|polygons)>",
+    )?
+    .captures(&text)
+    .and_then(|captures| captures.get(1))
+    .map(|capture| capture.as_str())
+    .unwrap_or_default();
+    let stride = regex::Regex::new(r#"offset=["'](\d+)["']"#)?
+        .captures_iter(primitive)
+        .filter_map(|captures| captures.get(1)?.as_str().parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let indices_text = regex::Regex::new(r"(?s)<p[^>]*>(.*?)</p>")?
+        .captures(primitive)
+        .and_then(|captures| captures.get(1))
+        .map(|capture| capture.as_str())
+        .unwrap_or_default();
+    let indices = indices_text
+        .split_whitespace()
+        .filter_map(|value| value.parse::<usize>().ok())
+        .collect::<Vec<_>>();
+    let vertex_indices = if indices.is_empty() {
+        (0..vertices.len()).collect::<Vec<_>>()
+    } else {
+        indices
+            .chunks_exact(stride)
+            .filter_map(|chunk| chunk.first().copied())
+            .collect::<Vec<_>>()
+    };
+    let mut faces = Vec::new();
+    for triangle in vertex_indices.chunks(3) {
+        if faces.len() >= 30_000 {
+            break;
+        }
+        if triangle.len() == 3 && triangle.iter().all(|index| *index < vertices.len()) {
+            faces.push(shaded_face(
+                [triangle[0], triangle[1], triangle[2]],
+                [126, 150, 184],
+            ));
+        }
+    }
+    if faces.is_empty() {
+        bail!("COLLADA has no shaded triangles");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
+fn parse_3mf_shaded(source: &Path) -> Result<ShadedModel> {
+    let file = fs::File::open(source)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut model_name = None;
+    for index in 0..archive.len() {
+        let name = archive.by_index(index)?.name().to_string();
+        if name.ends_with(".model") {
+            model_name = Some(name);
+            break;
+        }
+    }
+    let model_name = model_name.ok_or_else(|| anyhow::anyhow!("3MF model XML not found"))?;
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name(&model_name)?, &mut xml)?;
+    let vertex_pattern = regex::Regex::new(
+        r##"<vertex[^>]+x=["']([^"']+)["'][^>]+y=["']([^"']+)["'][^>]+z=["']([^"']+)["'][^>]*/?>"##,
+    )?;
+    let vertices = vertex_pattern
+        .captures_iter(&xml)
+        .take(100_000)
+        .filter_map(|captures| {
+            Some([
+                captures.get(1)?.as_str().parse::<f32>().ok()?,
+                captures.get(2)?.as_str().parse::<f32>().ok()?,
+                captures.get(3)?.as_str().parse::<f32>().ok()?,
+            ])
+        })
+        .collect::<Vec<_>>();
+    let triangle_pattern = regex::Regex::new(
+        r##"<triangle[^>]+v1=["'](\d+)["'][^>]+v2=["'](\d+)["'][^>]+v3=["'](\d+)["'][^>]*/?>"##,
+    )?;
+    let mut faces = Vec::new();
+    for captures in triangle_pattern.captures_iter(&xml) {
+        if faces.len() >= 30_000 {
+            break;
+        }
+        let triangle = [
+            captures
+                .get(1)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+            captures
+                .get(2)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+            captures
+                .get(3)
+                .and_then(|value| value.as_str().parse::<usize>().ok()),
+        ];
+        if let [Some(a), Some(b), Some(c)] = triangle {
+            if a < vertices.len() && b < vertices.len() && c < vertices.len() {
+                faces.push(shaded_face([a, b, c], [126, 150, 184]));
+            }
+        }
+    }
+    if faces.is_empty() {
+        bail!("3MF mesh has no shaded triangles");
+    }
+    Ok(shaded_model(vertices, faces))
+}
+
 fn parse_stl_shaded(source: &Path) -> Result<ShadedModel> {
     let bytes = fs::read(source)?;
     let mut vertices = Vec::new();
@@ -4728,6 +4929,9 @@ fn shaded_model_preview_thumbnail(source: &Path, destination: &Path) -> Result<(
         "obj" => parse_obj_shaded(source)?,
         "glb" => parse_glb_shaded(source)?,
         "stl" => parse_stl_shaded(source)?,
+        "ply" => parse_ply_shaded(source)?,
+        "dae" => parse_dae_shaded(source)?,
+        "3mf" => parse_3mf_shaded(source)?,
         _ => bail!("no shaded parser for this model format"),
     };
     shaded_model_preview(&model, destination)
