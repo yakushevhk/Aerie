@@ -193,6 +193,8 @@ actions!(
         ToggleAllPanels,
         ToggleCardNames,
         ToggleCardMetadata,
+        OpenPreferences,
+        ToggleSubfolderItems,
         UndoImageEdit,
         RedoImageEdit
     ]
@@ -746,6 +748,16 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-5",
     },
     ShortcutSpec {
+        action: "OpenPreferences",
+        label: "Open preferences",
+        default: "ctrl-,",
+    },
+    ShortcutSpec {
+        action: "ToggleSubfolderItems",
+        label: "Toggle subfolder items",
+        default: "ctrl-alt-7",
+    },
+    ShortcutSpec {
         action: "UndoImageEdit",
         label: "Undo operation",
         default: "ctrl-z",
@@ -769,6 +781,7 @@ struct Preferences {
     show_inspector: Option<bool>,
     show_card_names: Option<bool>,
     show_card_metadata: Option<bool>,
+    include_subfolders: Option<bool>,
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
@@ -1259,6 +1272,7 @@ struct Aerie {
     show_inspector: bool,
     show_card_names: bool,
     show_card_metadata: bool,
+    include_subfolders: bool,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -2055,6 +2069,7 @@ impl Aerie {
             show_inspector: preferences.show_inspector.unwrap_or(true),
             show_card_names: preferences.show_card_names.unwrap_or(true),
             show_card_metadata: preferences.show_card_metadata.unwrap_or(true),
+            include_subfolders: preferences.include_subfolders.unwrap_or(true),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -2913,10 +2928,10 @@ impl Aerie {
             }
             SidebarSelection::Folder(folder) => {
                 !asset.trashed
-                    && asset
-                        .folders
-                        .iter()
-                        .any(|f| f == folder || f.starts_with(&format!("{folder}/")))
+                    && asset.folders.iter().any(|f| {
+                        f == folder
+                            || (self.include_subfolders && f.starts_with(&format!("{folder}/")))
+                    })
             }
             SidebarSelection::Tag(tag) => !asset.trashed && asset.tags.iter().any(|t| t == tag),
             SidebarSelection::TagGroup(id) => {
@@ -3545,6 +3560,7 @@ impl Aerie {
                         self.show_inspector = preferences.show_inspector.unwrap_or(true);
                         self.show_card_names = preferences.show_card_names.unwrap_or(true);
                         self.show_card_metadata = preferences.show_card_metadata.unwrap_or(true);
+                        self.include_subfolders = preferences.include_subfolders.unwrap_or(true);
                         self.selected_color = preferences.selected_color.clone();
                         self.color_accuracy =
                             preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -3769,6 +3785,7 @@ impl Aerie {
                 show_inspector: Some(self.show_inspector),
                 show_card_names: Some(self.show_card_names),
                 show_card_metadata: Some(self.show_card_metadata),
+                include_subfolders: Some(self.include_subfolders),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
@@ -4423,6 +4440,31 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.show_card_metadata = !self.show_card_metadata;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_open_preferences(
+        &mut self,
+        _: &OpenPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_shortcut_editor(window, cx);
+    }
+
+    fn on_toggle_subfolder_items(
+        &mut self,
+        _: &ToggleSubfolderItems,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.include_subfolders = !self.include_subfolders;
+        self.status = if self.include_subfolders {
+            "Subfolder items shown".into()
+        } else {
+            "Subfolder items hidden".into()
+        };
         self.save_preferences();
         cx.notify();
     }
@@ -5963,6 +6005,8 @@ impl Aerie {
                                         preferences.show_card_names.unwrap_or(true);
                                     app.show_card_metadata =
                                         preferences.show_card_metadata.unwrap_or(true);
+                                    app.include_subfolders =
+                                        preferences.include_subfolders.unwrap_or(true);
                                     app.selected_color = preferences.selected_color.clone();
                                     app.color_accuracy =
                                         preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -13860,6 +13904,8 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_all_panels))
             .on_action(cx.listener(Self::on_toggle_card_names))
             .on_action(cx.listener(Self::on_toggle_card_metadata))
+            .on_action(cx.listener(Self::on_open_preferences))
+            .on_action(cx.listener(Self::on_toggle_subfolder_items))
             .on_action(cx.listener(Self::on_undo_image_edit))
             .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -14322,6 +14368,14 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ToggleCardMetadata",
                 "ctrl-alt-5",
                 ToggleCardMetadata,
+            ),
+            binding(cx, &overrides, "OpenPreferences", "ctrl-,", OpenPreferences),
+            binding(
+                cx,
+                &overrides,
+                "ToggleSubfolderItems",
+                "ctrl-alt-7",
+                ToggleSubfolderItems,
             ),
             binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
             binding(
