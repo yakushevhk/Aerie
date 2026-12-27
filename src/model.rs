@@ -790,6 +790,9 @@ fn parse_hex_rgb(color: &str) -> Option<[u8; 3]> {
 
 pub fn date_query_match(date: DateTime<Utc>, query: &str) -> bool {
     let query = query.trim().to_lowercase();
+    if let Some(negated) = query.strip_prefix('!') {
+        return !date_query_match(date, negated);
+    }
     if query.is_empty() {
         return true;
     }

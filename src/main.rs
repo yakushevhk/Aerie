@@ -591,10 +591,12 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("BPM · exact, >120 or 90-140"));
         let camera_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Camera make or model"));
-        let width_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Width px · >=1920 or 800-2000"));
-        let height_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Height px · >=1080 or 600-2000"));
+        let width_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Width px · >=1920, 800-2000 or !>=1920")
+        });
+        let height_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Height px · >=1080, 600-2000 or !>=1080")
+        });
         let imported_date_filter_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("Imported · 7d or after:2024-01-01"));
         let modified_date_filter_input = cx.new(|cx| {
@@ -1281,15 +1283,19 @@ impl Aerie {
             ) && matches_filter(
                 !self.size_filter.is_empty(),
                 scaled_size_query_match(asset.size_bytes as f64, &self.size_filter),
-            ) && matches_filter(
-                !self.camera_filter.is_empty(),
+            ) && matches_filter(!self.camera_filter.is_empty(), {
+                let query = self.camera_filter.trim().to_lowercase();
+                let (negated, query) = query
+                    .strip_prefix('!')
+                    .map_or((false, query.as_str()), |query| (true, query));
                 asset
                     .camera
                     .as_deref()
                     .unwrap_or_default()
                     .to_lowercase()
-                    .contains(&self.camera_filter.to_lowercase()),
-            ) && matches_filter(
+                    .contains(query)
+                    != negated
+            }) && matches_filter(
                 !self.width_filter.is_empty(),
                 asset.width.is_some_and(|width| {
                     numeric_query_match(Some(width as f64), &self.width_filter)
@@ -7485,6 +7491,16 @@ fn parse_scaled_size(value: &str) -> Option<f64> {
 }
 
 fn scaled_size_query_match(actual: f64, query: &str) -> bool {
+    let query = query.trim();
+    if let Some(negated) = query.strip_prefix('!') {
+        return !scaled_size_query_match(actual, negated);
+    }
+    if let Some(value) = query.strip_prefix(">=") {
+        return parse_scaled_size(value).is_some_and(|value| actual >= value);
+    }
+    if let Some(value) = query.strip_prefix("<=") {
+        return parse_scaled_size(value).is_some_and(|value| actual <= value);
+    }
     if let Some(value) = query.strip_prefix('>') {
         return parse_scaled_size(value).is_some_and(|value| actual > value);
     }
@@ -7500,9 +7516,19 @@ fn scaled_size_query_match(actual: f64, query: &str) -> bool {
 }
 
 fn numeric_query_match(actual: Option<f64>, query: &str) -> bool {
+    let query = query.trim();
+    if let Some(negated) = query.strip_prefix('!') {
+        return actual.is_some() && !numeric_query_match(actual, negated);
+    }
     let Some(actual) = actual else {
         return false;
     };
+    if let Some(value) = query.strip_prefix(">=") {
+        return value.parse::<f64>().is_ok_and(|value| actual >= value);
+    }
+    if let Some(value) = query.strip_prefix("<=") {
+        return value.parse::<f64>().is_ok_and(|value| actual <= value);
+    }
     if let Some(value) = query.strip_prefix('>') {
         return value.parse::<f64>().is_ok_and(|value| actual > value);
     }
