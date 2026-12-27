@@ -98,7 +98,7 @@ pub(crate) fn artwork(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(th(0x777d88, 0x9aa1ad)))
+                .text_color(rgb(th(0x68707c, 0x9aa1ad)))
                 .child(crate::tr(asset.kind())),
         )
         .into_any_element()

@@ -1351,7 +1351,7 @@ impl Aerie {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(th(0x777d88, 0x9aa1ad)))
+                        .text_color(rgb(th(0x68707c, 0x9aa1ad)))
                         .child(tr(
                             "Quick preview for this file type is not implemented yet.",
                         )),
