@@ -4816,7 +4816,7 @@ impl Aerie {
         card.into_any_element()
     }
 
-    fn grid(&self, assets: &[Asset], cx: &mut Context<Self>) -> AnyElement {
+    fn grid(&self, assets: &[Asset], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if assets.is_empty() {
             return v_flex()
                 .size_full()
@@ -4837,22 +4837,54 @@ impl Aerie {
         let visible_count = assets.len().min(self.visible_limit);
         let visible_assets = &assets[..visible_count];
         let hidden_count = assets.len().saturating_sub(visible_count);
+        let panel_width = 42.0
+            + if self.show_sidebar { 252.0 } else { 0.0 }
+            + if self.show_inspector { 322.0 } else { 0.0 };
+        let available_width = (window.viewport_size().width.as_f32() - panel_width).max(420.0);
         let scroll = div().id("asset-grid").size_full().overflow_y_scroll().p_5();
         match self.layout_mode {
-            LayoutMode::Grid => scroll
-                .child(
-                    div().flex().flex_wrap().gap_4().children(
-                        visible_assets
-                            .iter()
-                            .cloned()
-                            .enumerate()
-                            .map(|(index, asset)| self.asset_card(asset, index, cx)),
-                    ),
-                )
-                .children(self.load_more_button(hidden_count, cx))
-                .into_any_element(),
+            LayoutMode::Grid => {
+                let column_count = ((available_width - 40.0) / (self.card_width + 16.0))
+                    .floor()
+                    .max(1.0) as usize;
+                let row_height = self.card_width * 0.727 + 108.0;
+                let grid_assets = assets.to_vec();
+                let row_count = grid_assets.len().div_ceil(column_count);
+                div()
+                    .size_full()
+                    .p_5()
+                    .child(
+                        uniform_list(
+                            "asset-grid-rows",
+                            row_count,
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|row_index| {
+                                        let start = row_index * column_count;
+                                        let end =
+                                            ((row_index + 1) * column_count).min(grid_assets.len());
+                                        h_flex()
+                                            .id(("asset-grid-row", row_index))
+                                            .h(px(row_height))
+                                            .gap_4()
+                                            .children((start..end).filter_map(|index| {
+                                                grid_assets
+                                                    .get(index)
+                                                    .cloned()
+                                                    .map(|asset| this.asset_card(asset, index, cx))
+                                            }))
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
             LayoutMode::Waterfall => {
-                let column_count = ((850.0 / (self.card_width + 16.0)).floor() as usize).max(2);
+                let column_count =
+                    (((available_width - 40.0) / (self.card_width + 16.0)).floor() as usize).max(2);
                 let mut columns: Vec<Vec<(usize, Asset)>> = vec![Vec::new(); column_count];
                 let mut heights = vec![0.0_f32; column_count];
                 for (index, asset) in visible_assets.iter().cloned().enumerate() {
@@ -4901,7 +4933,7 @@ impl Aerie {
                         }
                         _ => 1.375,
                     };
-                    if row_ratio * target_art_height > 790.0
+                    if row_ratio * target_art_height > available_width - 60.0
                         && !rows.last().is_none_or(|row| row.is_empty())
                     {
                         rows.push(Vec::new());
@@ -6370,7 +6402,7 @@ impl Render for Aerie {
         let count = assets.len();
         let sidebar = self.sidebar(cx);
         let toolbar = self.toolbar(cx);
-        let grid = self.grid(&assets, cx);
+        let grid = self.grid(&assets, window, cx);
         let duplicate_bar = self.duplicate_resolution_bar(cx);
         let inspector = self.inspector(cx);
 

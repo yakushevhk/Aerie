@@ -16,7 +16,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and permanent deletion
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
-- Grid, waterfall, justified and truly virtualized list layouts with global/per-folder/smart-folder ordering and direction, multi-select drag-based manual ordering, folder-scoped pinning and persistent view preferences
+- Grid, waterfall, justified and row-virtualized grid/list layouts with global/per-folder/smart-folder ordering and direction, multi-select drag-based manual ordering, folder-scoped pinning and persistent view preferences
 - Eagle-inspired keyboard shortcuts for navigation, layouts, panels, filters, zoom and organization, plus quick preview, Ctrl+J quick-search palette, clipboard import and drag-and-drop import
 - Batch export, image-to-WebP conversion, rotate/flip, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import

@@ -17,13 +17,13 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
-| Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design/Office/3D thumbnails where renderers exist; list mode uses GPUI uniform-list virtualization; masonry/grid modes still render incrementally rather than true virtualization |
+| Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design/Office/3D thumbnails where renderers exist; grid and list modes use GPUI uniform-list row virtualization; masonry/justified modes still render incrementally rather than true virtualization |
 | Advanced quick filters | Partial | Visual shape/duration/size/BPM/camera filters plus structured tokens; annotation/date/resolution panels and exclude-mode selection remain partial |
 | Grid sizing/sorting/type filters | Implemented | Zoom slider, global sorting, per-folder/smart-folder Eagle `orderBy`/`sortIncrease` modes, single and multi-select drag-based manual item ordering, folder-scoped pin/unpin priority ordering, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Broad v2/legacy item, folder, tag, smart-folder, comments, thumbnail, library and AI-search surface on 41595 |
 | Import Eagle `.library` | Partial | Originals, original item IDs/thumbnails, core metadata, folder hierarchy/password/cover/order/direction metadata with visible sidebar covers, nested smart conditions, EXIF/audio metadata and trash state imported; manual item order values and folder-scoped pinned ordering are preserved, while unrelated application state is not complete |
 | Smart folders | Implemented | Visual nested-condition editor with TRUE/FALSE groups, parent selection/editing, Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
-| List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and virtualized list layouts implemented |
+| List/waterfall/justified layouts | Implemented | Grid/list row-virtualized layouts plus incremental waterfall/justified layouts implemented |
 | Keyboard shortcuts | Partial | Eagle-inspired navigation, layout, panel, filter, zoom, random/view and organization shortcuts; customizable shortcut editor remains missing; Ctrl+J quick-search palette with keyboard/click result selection is implemented |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
