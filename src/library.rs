@@ -124,7 +124,8 @@ impl Library {
             CREATE TABLE IF NOT EXISTS tag_groups (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
-                tags_json TEXT NOT NULL
+                tags_json TEXT NOT NULL,
+                color TEXT
             );
             CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
                 id UNINDEXED,
@@ -201,6 +202,9 @@ impl Library {
                     [],
                 )?;
             }
+        }
+        if !column_exists(&conn, "tag_groups", "color")? {
+            conn.execute("ALTER TABLE tag_groups ADD COLUMN color TEXT", [])?;
         }
         Ok(Self { root, conn })
     }
@@ -283,6 +287,9 @@ impl Library {
         )?;
         let folder = pack.get("folder").cloned();
         let mut library_metadata = json_object_with_folder(folder);
+        if let Some(tag_groups) = pack.get("tagsGroups").cloned() {
+            library_metadata["tagsGroups"] = tag_groups;
+        }
         if library_metadata
             .get("folders")
             .and_then(Value::as_array)
@@ -423,9 +430,23 @@ impl Library {
             }
         }
         let folders = eagle_folder_tree(&folder_ids, &entries);
+        let tag_groups = self
+            .tag_groups()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|group| {
+                json!({
+                    "id": group.id,
+                    "name": group.name,
+                    "tags": group.tags,
+                    "color": group.color,
+                })
+            })
+            .collect::<Vec<_>>();
         let pack = json!({
             "images": images,
             "folders": folders,
+            "tagsGroups": tag_groups,
         });
         zip.start_file("pack.json", options)?;
         zip.write_all(serde_json::to_string_pretty(&pack)?.as_bytes())?;
@@ -455,6 +476,21 @@ impl Library {
         {
             for folder in eagle_smart_folders(smart_folders) {
                 let _ = self.save_smart_folder(&folder);
+            }
+        }
+        if let Some(tag_groups) = library_metadata.get("tagsGroups").and_then(Value::as_array) {
+            for group in tag_groups.iter().filter_map(parse_eagle_tag_group) {
+                let _ = self.save_tag_group(&group);
+            }
+        }
+        let tags_json_path = root.join("tags.json");
+        if tags_json_path.is_file() {
+            if let Ok(tags_json) = serde_json::from_slice::<Value>(&fs::read(&tags_json_path)?) {
+                if let Some(starred) = tags_json.get("starredTags").and_then(Value::as_array) {
+                    for tag in starred.iter().filter_map(Value::as_str) {
+                        let _ = self.upsert_tag(tag, true);
+                    }
+                }
             }
         }
         let images = root.join("images");
@@ -1010,12 +1046,13 @@ impl Library {
     pub fn tag_groups(&self) -> Result<Vec<TagGroup>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,tags_json FROM tag_groups ORDER BY name")?;
+            .prepare("SELECT id,name,tags_json,color FROM tag_groups ORDER BY name")?;
         let rows = stmt.query_map([], |row| {
             Ok(TagGroup {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 tags: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+                color: row.get(3)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -1023,8 +1060,13 @@ impl Library {
 
     pub fn save_tag_group(&mut self, group: &TagGroup) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO tag_groups (id,name,tags_json) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name,tags_json=excluded.tags_json",
-            params![group.id, group.name, serde_json::to_string(&group.tags)?],
+            "INSERT INTO tag_groups (id,name,tags_json,color) VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,tags_json=excluded.tags_json,color=excluded.color",
+            params![
+                group.id,
+                group.name,
+                serde_json::to_string(&group.tags)?,
+                group.color
+            ],
         )?;
         Ok(())
     }
@@ -3383,6 +3425,37 @@ fn eagle_folder_tree(
     children_at(folder_ids, entries, None)
 }
 
+fn parse_eagle_tag_group(value: &Value) -> Option<TagGroup> {
+    let object = value.as_object()?;
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
+    let name = object.get("name").and_then(Value::as_str)?.to_string();
+    let tags = object
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|tags| {
+            tags.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(TagGroup {
+        id,
+        name,
+        tags,
+        color: object
+            .get("color")
+            .and_then(Value::as_str)
+            .filter(|color| !color.is_empty())
+            .map(str::to_string),
+    })
+}
+
 fn json_object_with_folder(folder: Option<Value>) -> Value {
     let folders = folder.map(|folder| vec![folder]).unwrap_or_default();
     json!({
@@ -3605,9 +3678,10 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","sortIncrease":false,"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","sortIncrease":false,"conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","sortIncrease":false,"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","sortIncrease":false,"conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}],"tagsGroups":[{"id":"TG1","name":"Print groups","tags":["print","print-ready"],"color":"purple"}]}"#,
         )
         .unwrap();
+        fs::write(eagle.join("tags.json"), r#"{"starredTags":["print"]}"#).unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
         image.save(info.join("reference.png")).unwrap();
         image::RgbImage::from_fn(4, 4, |_x, _y| image::Rgb([20, 200, 90]))
@@ -3675,6 +3749,20 @@ mod tests {
         assert_eq!(child.parent.as_deref(), Some("SMART1"));
         let duplicates = std::collections::HashSet::new();
         assert!(child.matches_in_catalog(asset, &duplicates, &smart_folders));
+        let group = library
+            .tag_groups()
+            .unwrap()
+            .into_iter()
+            .find(|group| group.id == "TG1")
+            .expect("tag group");
+        assert_eq!(group.color.as_deref(), Some("purple"));
+        assert!(
+            library
+                .tag_entries()
+                .unwrap()
+                .into_iter()
+                .any(|entry| entry.name == "print" && entry.starred)
+        );
         assert_eq!(asset.duration_seconds, Some(12.5));
         assert_eq!(asset.bpm, Some(128.0));
         assert_eq!(asset.camera.as_deref(), Some("Test Camera"));
@@ -3720,6 +3808,14 @@ mod tests {
                 sort_increase: Some(true),
             })
             .unwrap();
+        source
+            .save_tag_group(&TagGroup {
+                id: "TGPRINT".into(),
+                name: "Print production".into(),
+                tags: vec!["print-ready".into()],
+                color: Some("purple".into()),
+            })
+            .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
         source.export_eaglepack(&[asset.clone()], &pack).unwrap();
         let archive_file = fs::File::open(&pack).unwrap();
@@ -3753,6 +3849,13 @@ mod tests {
             .unwrap();
         assert_eq!(print_entry.cover_id.as_deref(), Some(asset.id.as_str()));
         assert_eq!(print_entry.order_by.as_deref(), Some("MANUAL"));
+        let print_group = target
+            .tag_groups()
+            .unwrap()
+            .into_iter()
+            .find(|group| group.id == "TGPRINT")
+            .expect("roundtripped tag group");
+        assert_eq!(print_group.color.as_deref(), Some("purple"));
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(seed_dir);

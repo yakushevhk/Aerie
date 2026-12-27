@@ -515,6 +515,23 @@ struct Aerie {
     _subscriptions: Vec<Subscription>,
 }
 
+fn tag_color_value(color: Option<&str>) -> Option<u32> {
+    match color?.to_lowercase().as_str() {
+        "red" => Some(0xe35d6a),
+        "orange" => Some(0xf08a3c),
+        "yellow" => Some(0xe8bd42),
+        "green" => Some(0x43aa68),
+        "aqua" | "cyan" => Some(0x38a8ad),
+        "blue" => Some(0x3975f5),
+        "purple" => Some(0x8c5bd6),
+        "pink" => Some(0xe46cae),
+        "gray" | "grey" => Some(0x8d939e),
+        value => value
+            .strip_prefix('#')
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok()),
+    }
+}
+
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
@@ -547,7 +564,7 @@ impl Aerie {
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
         let tag_group_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Group :: tag1, tag2"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Group :: tag1, tag2 :: purple"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
         let password_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Current folder password"));
@@ -3576,11 +3593,21 @@ impl Aerie {
 
     fn create_tag_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.tag_group_input.read(cx).value().trim().to_string();
-        let Some((name, tag_text)) = text.split_once("::") else {
-            self.status = "Use Group :: tag1, tag2".into();
+        let mut parts = text.split("::");
+        let Some(name) = parts.next() else {
+            self.status = "Use Group :: tag1, tag2 :: color".into();
             cx.notify();
             return;
         };
+        let Some(tag_text) = parts.next() else {
+            self.status = "Use Group :: tag1, tag2 :: color".into();
+            cx.notify();
+            return;
+        };
+        let color = parts
+            .next()
+            .map(str::trim)
+            .filter(|color| !color.is_empty());
         let name = name.trim();
         if name.is_empty() {
             return;
@@ -3597,12 +3624,16 @@ impl Aerie {
         let mut groups = library.tag_groups().unwrap_or_default();
         let group = if let Some(existing) = groups.iter_mut().find(|group| group.name == name) {
             existing.tags = tags;
+            if let Some(color) = color {
+                existing.color = Some(color.to_string());
+            }
             existing.clone()
         } else {
             TagGroup {
                 id: uuid::Uuid::new_v4().simple().to_string(),
                 name: name.to_string(),
                 tags,
+                color: color.map(str::to_string),
             }
         };
         match library.save_tag_group(&group) {
@@ -4134,6 +4165,7 @@ impl Aerie {
                                 SidebarSelection::SmartFolder(id),
                                 0,
                                 None,
+                                None,
                                 cx,
                             )
                         },
@@ -4294,6 +4326,7 @@ impl Aerie {
                                         SidebarSelection::Folder(folder.clone()),
                                         depth,
                                         self.folder_cover_path(&folder),
+                                        None,
                                         cx,
                                     )
                                 },
@@ -4377,6 +4410,7 @@ impl Aerie {
                                         SidebarSelection::TagGroup(group.id.clone()),
                                         0,
                                         None,
+                                        tag_color_value(group.color.as_deref()),
                                         cx,
                                     )
                                 }))
@@ -4400,6 +4434,7 @@ impl Aerie {
                                     count,
                                     SidebarSelection::Tag(tag.clone()),
                                     0,
+                                    None,
                                     None,
                                     cx,
                                 )
@@ -4445,6 +4480,7 @@ impl Aerie {
         selection: SidebarSelection,
         depth: usize,
         cover: Option<PathBuf>,
+        accent_color: Option<u32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selection == selection;
@@ -4491,6 +4527,13 @@ impl Aerie {
                     .min_w_0()
                     .items_center()
                     .gap_2()
+                    .children(accent_color.map(|color| {
+                        div()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .into_any_element()
+                    }))
                     .children(cover.map(|path| {
                         div()
                             .size(px(18.0))

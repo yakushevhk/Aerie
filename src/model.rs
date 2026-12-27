@@ -275,6 +275,8 @@ pub struct TagGroup {
     pub id: String,
     pub name: String,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

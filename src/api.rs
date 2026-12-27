@@ -835,6 +835,10 @@ fn handle(
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    color: {
+                        let color = string_arg(&query, &body_json, "color");
+                        (!color.is_empty()).then_some(color)
+                    },
                 };
                 let group = crate::model::TagGroup {
                     id: if group.id.is_empty() {
