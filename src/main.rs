@@ -241,6 +241,12 @@ impl AnnotationFilter {
     }
 }
 
+#[derive(Clone, Debug)]
+enum OperationHistoryEntry {
+    Metadata(Vec<Asset>),
+    ImageEdit(Vec<String>),
+}
+
 struct SmartRuleBuilderRow {
     value_input: Entity<InputState>,
     field_index: usize,
@@ -481,6 +487,8 @@ struct Aerie {
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
     playback_asset: Option<String>,
+    operation_undo: Vec<OperationHistoryEntry>,
+    operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
     smart_parent_index: usize,
     editing_smart_folder: Option<String>,
@@ -770,6 +778,8 @@ impl Aerie {
             audio_stream: None,
             audio_sink: None,
             playback_asset: None,
+            operation_undo: Vec::new(),
+            operation_redo: Vec::new(),
             smart_builder_open: false,
             smart_parent_index: 0,
             editing_smart_folder: None,
@@ -2442,12 +2452,21 @@ impl Aerie {
         if ids.is_empty() {
             return;
         }
+        let before = ids
+            .iter()
+            .filter_map(|id| self.assets.iter().find(|asset| asset.id == *id).cloned())
+            .collect::<Vec<_>>();
         let mut changed = Vec::new();
         for id in ids {
             if let Some(index) = self.assets.iter().position(|asset| asset.id == id) {
                 mutate(&mut self.assets[index]);
                 changed.push(self.assets[index].clone());
             }
+        }
+        if !before.is_empty() {
+            self.operation_undo
+                .push(OperationHistoryEntry::Metadata(before));
+            self.operation_redo.clear();
         }
         if let Some(library) = self.library.as_mut() {
             let mut failed = 0;
@@ -2943,13 +2962,18 @@ impl Aerie {
             return;
         };
         let mut converted = 0;
+        let mut changed_ids = Vec::new();
         let mut errors = Vec::new();
         for id in ids {
             match library.convert_image(&id, "webp") {
-                Ok(_) => converted += 1,
+                Ok(_) => {
+                    converted += 1;
+                    changed_ids.push(id);
+                }
                 Err(error) => errors.push(format!("{error:#}")),
             }
         }
+        self.record_image_edit(changed_ids);
         self.status = if errors.is_empty() {
             format!("Converted {converted} image(s) to WebP")
         } else {
@@ -2965,13 +2989,18 @@ impl Aerie {
             return;
         };
         let mut changed = 0;
+        let mut changed_ids = Vec::new();
         let mut failed = 0;
         for id in ids {
             match library.transform_image(&id, operation) {
-                Ok(_) => changed += 1,
+                Ok(_) => {
+                    changed += 1;
+                    changed_ids.push(id);
+                }
                 Err(_) => failed += 1,
             }
         }
+        self.record_image_edit(changed_ids);
         self.status = if failed == 0 {
             format!("Transformed {changed} image(s)")
         } else {
@@ -2992,13 +3021,18 @@ impl Aerie {
             return;
         };
         let mut changed = 0;
+        let mut changed_ids = Vec::new();
         let mut failed = 0;
         for id in ids {
             match library.crop_image_center(&id, aspect_width, aspect_height) {
-                Ok(_) => changed += 1,
+                Ok(_) => {
+                    changed += 1;
+                    changed_ids.push(id);
+                }
                 Err(_) => failed += 1,
             }
         }
+        self.record_image_edit(changed_ids);
         self.status = if failed == 0 {
             format!("Center-cropped {changed} image(s) to {aspect_width}:{aspect_height}")
         } else {
@@ -3008,7 +3042,65 @@ impl Aerie {
         cx.notify();
     }
 
+    fn record_image_edit(&mut self, ids: Vec<String>) {
+        if !ids.is_empty() {
+            self.operation_undo
+                .push(OperationHistoryEntry::ImageEdit(ids));
+            self.operation_redo.clear();
+        }
+    }
+
+    fn replace_assets_from_snapshot(&mut self, snapshot: &[Asset]) -> Vec<Asset> {
+        let mut current = Vec::new();
+        for before in snapshot {
+            if let Some(index) = self.assets.iter().position(|asset| asset.id == before.id) {
+                current.push(self.assets[index].clone());
+                self.assets[index] = before.clone();
+            }
+        }
+        if let Some(library) = self.library.as_mut() {
+            for asset in snapshot {
+                let _ = library.update_asset(asset);
+            }
+        }
+        current
+    }
+
     fn undo_selected_image_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.operation_undo.pop() {
+            match entry {
+                OperationHistoryEntry::Metadata(snapshot) => {
+                    let current = self.replace_assets_from_snapshot(&snapshot);
+                    if !current.is_empty() {
+                        self.operation_redo
+                            .push(OperationHistoryEntry::Metadata(current));
+                    }
+                    self.status = format!("Undid metadata edit · {} assets", snapshot.len());
+                    self.reload_assets(cx);
+                }
+                OperationHistoryEntry::ImageEdit(ids) => {
+                    let mut undone = Vec::new();
+                    if let Some(library) = self.library.as_mut() {
+                        for id in &ids {
+                            if library.undo_image_edit(id).is_ok() {
+                                undone.push(id.clone());
+                            }
+                        }
+                    }
+                    if undone.is_empty() {
+                        self.status = "Undo unavailable for image edit".into();
+                    } else {
+                        self.operation_redo
+                            .push(OperationHistoryEntry::ImageEdit(undone.clone()));
+                        self.status = format!("Undid image edit · {} assets", undone.len());
+                        self.reload_assets(cx);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+
         let Some(asset) = self.selected().cloned() else {
             return;
         };
@@ -3029,6 +3121,40 @@ impl Aerie {
     }
 
     fn redo_selected_image_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.operation_redo.pop() {
+            match entry {
+                OperationHistoryEntry::Metadata(snapshot) => {
+                    let current = self.replace_assets_from_snapshot(&snapshot);
+                    if !current.is_empty() {
+                        self.operation_undo
+                            .push(OperationHistoryEntry::Metadata(current));
+                    }
+                    self.status = format!("Redid metadata edit · {} assets", snapshot.len());
+                    self.reload_assets(cx);
+                }
+                OperationHistoryEntry::ImageEdit(ids) => {
+                    let mut redone = Vec::new();
+                    if let Some(library) = self.library.as_mut() {
+                        for id in &ids {
+                            if library.redo_image_edit(id).is_ok() {
+                                redone.push(id.clone());
+                            }
+                        }
+                    }
+                    if redone.is_empty() {
+                        self.status = "Redo unavailable for image edit".into();
+                    } else {
+                        self.operation_undo
+                            .push(OperationHistoryEntry::ImageEdit(redone.clone()));
+                        self.status = format!("Redid image edit · {} assets", redone.len());
+                        self.reload_assets(cx);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+
         let Some(asset) = self.selected().cloned() else {
             return;
         };
@@ -5635,7 +5761,7 @@ impl Aerie {
                 "Pin"
             }
         });
-        let (can_undo_edit, can_redo_edit) = if asset.is_image() {
+        let (asset_can_undo_edit, asset_can_redo_edit) = if asset.is_image() {
             self.library
                 .as_ref()
                 .and_then(|library| library.image_edit_history_state(&asset.id).ok())
@@ -5643,6 +5769,8 @@ impl Aerie {
         } else {
             (false, false)
         };
+        let can_undo_edit = asset_can_undo_edit || !self.operation_undo.is_empty();
+        let can_redo_edit = asset_can_redo_edit || !self.operation_redo.is_empty();
 
         panel
             .child(preview)
@@ -6335,6 +6463,7 @@ impl Aerie {
                         height.round() as u32,
                     ) {
                         Ok(_) => {
+                            self.record_image_edit(vec![asset.id.clone()]);
                             self.status = "Image cropped".into();
                             self.preview_drag_mode = None;
                             self.reload_assets(cx);
