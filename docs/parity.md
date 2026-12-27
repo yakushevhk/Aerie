@@ -18,7 +18,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Trash/restore/delete | Implemented | Batch-aware |
 | Duplicate detection | Implemented | SHA-256 grouping, duplicate scan banner and keep-newest/keep-oldest resolution |
 | Quick preview | Partial | Full images plus generated video/audio/font/PDF/RAW/design/Office/3D thumbnails where renderers exist; grid and list modes use GPUI uniform-list row virtualization; masonry/justified modes still render incrementally rather than true virtualization |
-| Advanced quick filters | Partial | Visual shape/duration/size/BPM/camera filters plus structured tokens; annotation/date/resolution panels and exclude-mode selection remain partial |
+| Advanced quick filters | Partial | Visual shape/duration/size/BPM/camera/width/height filters plus structured tokens; annotation/date panels and exclude-mode selection remain partial |
 | Grid sizing/sorting/type filters | Implemented | Zoom slider, global sorting, per-folder/smart-folder Eagle `orderBy`/`sortIncrease` modes, single and multi-select drag-based manual item ordering, folder-scoped pin/unpin priority ordering, broad kind filters, persistent preferences |
 | Local HTTP API | Partial | Broad v2/legacy application, item, folder/unlock/recent, tag, smart-folder, comments, thumbnail/palette, library/icon and AI-search surface on 41595 |
 | Import Eagle `.library` | Partial | Originals, original item IDs/thumbnails, core metadata, folder hierarchy/password/cover/order/direction metadata with visible sidebar covers, nested smart conditions, EXIF/audio metadata and trash state imported; manual item order values and folder-scoped pinned ordering are preserved, while unrelated application state is not complete |

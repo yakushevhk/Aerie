@@ -437,6 +437,8 @@ struct Aerie {
     size_filter: String,
     bpm_filter: String,
     camera_filter: String,
+    width_filter: String,
+    height_filter: String,
     preview_open: bool,
     preview_drag_mode: Option<PreviewDragMode>,
     preview_drag: Option<PreviewDrag>,
@@ -469,6 +471,8 @@ struct Aerie {
     size_filter_input: Entity<InputState>,
     bpm_filter_input: Entity<InputState>,
     camera_filter_input: Entity<InputState>,
+    width_filter_input: Entity<InputState>,
+    height_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
@@ -525,6 +529,10 @@ impl Aerie {
             cx.new(|cx| InputState::new(window, cx).placeholder("BPM · exact, >120 or 90-140"));
         let camera_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Camera make or model"));
+        let width_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Width px · >=1920 or 800-2000"));
+        let height_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Height px · >=1080 or 600-2000"));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -567,6 +575,18 @@ impl Aerie {
         let camera_filter_events = cx.subscribe(&camera_filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.camera_filter = input.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        let width_filter_events = cx.subscribe(&width_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.width_filter = input.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        let height_filter_events = cx.subscribe(&height_filter_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.height_filter = input.read(cx).value().trim().to_string();
                 cx.notify();
             }
         });
@@ -643,6 +663,8 @@ impl Aerie {
             size_filter: String::new(),
             bpm_filter: String::new(),
             camera_filter: String::new(),
+            width_filter: String::new(),
+            height_filter: String::new(),
             preview_open: false,
             preview_drag_mode: None,
             preview_drag: None,
@@ -675,6 +697,8 @@ impl Aerie {
             size_filter_input,
             bpm_filter_input,
             camera_filter_input,
+            width_filter_input,
+            height_filter_input,
             editing_comment: None,
             unlocked_folders: HashSet::new(),
             password_folder: None,
@@ -688,6 +712,8 @@ impl Aerie {
                 size_filter_events,
                 bpm_filter_events,
                 camera_filter_events,
+                width_filter_events,
+                height_filter_events,
             ],
         }
     }
@@ -1101,6 +1127,18 @@ impl Aerie {
                         .unwrap_or_default()
                         .to_lowercase()
                         .contains(&self.camera_filter.to_lowercase())
+            })
+            .filter(|asset| {
+                self.width_filter.is_empty()
+                    || asset.width.is_some_and(|width| {
+                        numeric_query_match(Some(width as f64), &self.width_filter)
+                    })
+            })
+            .filter(|asset| {
+                self.height_filter.is_empty()
+                    || asset.height.is_some_and(|height| {
+                        numeric_query_match(Some(height as f64), &self.height_filter)
+                    })
             })
             .cloned()
             .collect();
@@ -1833,15 +1871,27 @@ impl Aerie {
     fn on_reset_filter_panel(
         &mut self,
         _: &ResetFilterPanel,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        for input in [
+            &self.duration_filter_input,
+            &self.size_filter_input,
+            &self.bpm_filter_input,
+            &self.camera_filter_input,
+            &self.width_filter_input,
+            &self.height_filter_input,
+        ] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
         self.filter_panel_open = false;
         self.shape_filter = ShapeFilter::Any;
         self.duration_filter.clear();
         self.size_filter.clear();
         self.bpm_filter.clear();
         self.camera_filter.clear();
+        self.width_filter.clear();
+        self.height_filter.clear();
         self.selected_color = None;
         self.minimum_rating = 0;
         self.kind_filter = KindFilter::All;
@@ -4620,6 +4670,7 @@ impl Aerie {
                         .w_full()
                         .items_center()
                         .gap_2()
+                        .flex_wrap()
                         .child(
                             Button::new("cycle-shape-filter")
                                 .outline()
@@ -4651,6 +4702,16 @@ impl Aerie {
                                 .child(Input::new(&self.camera_filter_input).small()),
                         )
                         .child(
+                            div()
+                                .w(px(190.0))
+                                .child(Input::new(&self.width_filter_input).small()),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.0))
+                                .child(Input::new(&self.height_filter_input).small()),
+                        )
+                        .child(
                             Button::new("clear-advanced-filters")
                                 .ghost()
                                 .xsmall()
@@ -4661,11 +4722,15 @@ impl Aerie {
                                     this.size_filter.clear();
                                     this.bpm_filter.clear();
                                     this.camera_filter.clear();
+                                    this.width_filter.clear();
+                                    this.height_filter.clear();
                                     for input in [
                                         &this.duration_filter_input,
                                         &this.size_filter_input,
                                         &this.bpm_filter_input,
                                         &this.camera_filter_input,
+                                        &this.width_filter_input,
+                                        &this.height_filter_input,
                                     ] {
                                         input.update(cx, |input, cx| {
                                             input.set_value("", window, cx)
