@@ -462,7 +462,14 @@ fn handle(
             if asset_id.is_empty() || text.trim().is_empty() {
                 anyhow::bail!("missing item id or comment text");
             }
-            Ok(json!(library.add_comment(&asset_id, text)?))
+            let mut comment = library.add_comment(&asset_id, text)?;
+            comment.x = body_json.get("x").and_then(Value::as_f64);
+            comment.y = body_json.get("y").and_then(Value::as_f64);
+            comment.width = body_json.get("width").and_then(Value::as_f64);
+            comment.height = body_json.get("height").and_then(Value::as_f64);
+            comment.duration = body_json.get("duration").and_then(Value::as_f64);
+            library.save_comment(&comment)?;
+            Ok(json!(comment))
         }),
         (Method::Post, "/api/v2/item/updateComment") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");

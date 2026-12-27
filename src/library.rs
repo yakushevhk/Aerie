@@ -77,7 +77,12 @@ impl Library {
                 asset_id TEXT NOT NULL,
                 text TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                updated_at TEXT
+                updated_at TEXT,
+                x REAL,
+                y REAL,
+                width REAL,
+                height REAL,
+                duration REAL
             );
             CREATE INDEX IF NOT EXISTS idx_comments_asset ON comments(asset_id);
             CREATE TABLE IF NOT EXISTS folder_entries (
@@ -306,6 +311,25 @@ impl Library {
                     }),
                 );
             }
+            let comments = self
+                .comments(&asset.id)?
+                .into_iter()
+                .map(|comment| {
+                    json!({
+                        "id": comment.id,
+                        "annotation": comment.text,
+                        "x": comment.x,
+                        "y": comment.y,
+                        "width": comment.width,
+                        "height": comment.height,
+                        "duration": comment.duration,
+                        "lastModified": comment.updated_at.or(Some(comment.created_at)).map(|date| date.timestamp_millis()),
+                    })
+                })
+                .collect::<Vec<_>>();
+            if !comments.is_empty() {
+                metadata.insert("comments".into(), Value::Array(comments));
+            }
             let metadata = Value::Object(metadata);
             images.push(metadata.clone());
             let prefix = format!("{}.info", asset.id);
@@ -488,6 +512,34 @@ impl Library {
             asset.modified_at = DateTime::from_timestamp_millis(modification_time);
         }
         self.update_asset(&asset)?;
+        if let Some(comments) = metadata.get("comments").and_then(Value::as_array) {
+            for item in comments {
+                let Some(text) = item.get("annotation").and_then(Value::as_str) else {
+                    continue;
+                };
+                let modified = item
+                    .get("lastModified")
+                    .and_then(Value::as_i64)
+                    .and_then(DateTime::from_timestamp_millis);
+                self.save_comment(&Comment {
+                    id: item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| Uuid::new_v4().simple().to_string()),
+                    asset_id: asset.id.clone(),
+                    text: text.to_string(),
+                    x: item.get("x").and_then(Value::as_f64),
+                    y: item.get("y").and_then(Value::as_f64),
+                    width: item.get("width").and_then(Value::as_f64),
+                    height: item.get("height").and_then(Value::as_f64),
+                    duration: item.get("duration").and_then(Value::as_f64),
+                    created_at: modified.unwrap_or_else(Utc::now),
+                    updated_at: modified,
+                })?;
+            }
+        }
         for folder in asset.folders.clone() {
             self.apply_folder_auto_tags(&folder)?;
         }
@@ -977,35 +1029,29 @@ impl Library {
 
     pub fn comments(&self, asset_id: &str) -> Result<Vec<Comment>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,asset_id,text,created_at,updated_at FROM comments WHERE asset_id=?1 ORDER BY created_at",
+            "SELECT id,asset_id,text,created_at,updated_at,x,y,width,height,duration FROM comments WHERE asset_id=?1 ORDER BY created_at",
         )?;
         let rows = stmt.query_map(params![asset_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(|(id, asset_id, text, created_at, updated_at)| {
-                Ok(Comment {
-                    id,
-                    asset_id,
-                    text,
-                    created_at: DateTime::parse_from_rfc3339(&created_at)
+            Ok(Comment {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                text: row.get(2)?,
+                created_at: DateTime::parse_from_rfc3339(&row.get::<_, String>(3)?)
+                    .map(|date| date.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+                updated_at: row.get::<_, Option<String>>(4)?.and_then(|date| {
+                    DateTime::parse_from_rfc3339(&date)
+                        .ok()
                         .map(|date| date.with_timezone(&Utc))
-                        .unwrap_or_else(|_| Utc::now()),
-                    updated_at: updated_at.and_then(|date| {
-                        DateTime::parse_from_rfc3339(&date)
-                            .ok()
-                            .map(|date| date.with_timezone(&Utc))
-                    }),
-                })
+                }),
+                x: row.get(5)?,
+                y: row.get(6)?,
+                width: row.get(7)?,
+                height: row.get(8)?,
+                duration: row.get(9)?,
             })
-            .collect()
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
     pub fn add_comment(&mut self, asset_id: &str, text: &str) -> Result<Comment> {
@@ -1013,19 +1059,35 @@ impl Library {
             id: Uuid::new_v4().simple().to_string(),
             asset_id: asset_id.to_string(),
             text: text.to_string(),
+            x: None,
+            y: None,
+            width: None,
+            height: None,
+            duration: None,
             created_at: Utc::now(),
             updated_at: None,
         };
+        self.save_comment(&comment)?;
+        Ok(comment)
+    }
+
+    pub fn save_comment(&mut self, comment: &Comment) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO comments (id,asset_id,text,created_at,updated_at) VALUES (?1,?2,?3,?4,NULL)",
+            "INSERT OR REPLACE INTO comments (id,asset_id,text,created_at,updated_at,x,y,width,height,duration) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 comment.id,
                 comment.asset_id,
                 comment.text,
-                comment.created_at.to_rfc3339()
+                comment.created_at.to_rfc3339(),
+                comment.updated_at.map(|date| date.to_rfc3339()),
+                comment.x,
+                comment.y,
+                comment.width,
+                comment.height,
+                comment.duration,
             ],
         )?;
-        Ok(comment)
+        Ok(())
     }
 
     pub fn update_comment(&mut self, id: &str, text: &str) -> Result<()> {
@@ -2913,7 +2975,7 @@ mod tests {
         image.save(info.join("reference.png")).unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"star":4,"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
         )
         .unwrap();
 
@@ -2931,6 +2993,10 @@ mod tests {
         assert_eq!(asset.notes, "client reference");
         assert_eq!(asset.url, "https://example.com/reference");
         assert!(!asset.trashed);
+        let comments = library.comments(&asset.id).unwrap();
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].text, "rect note");
+        assert_eq!(comments[0].width, Some(8.0));
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
         let smart_folders = library.smart_folders().unwrap();

@@ -4210,14 +4210,67 @@ impl Aerie {
         }
         let asset = self.selected()?.clone();
         let content = if asset.is_image() {
+            let source_width = asset.width.unwrap_or(1).max(1) as f32;
+            let source_height = asset.height.unwrap_or(1).max(1) as f32;
+            let scale = (980.0f32 / source_width).min(680.0f32 / source_height);
+            let preview_width = (source_width * scale).max(1.0);
+            let preview_height = (source_height * scale).max(1.0);
+            let annotations = self
+                .library
+                .as_ref()
+                .and_then(|library| library.comments(&asset.id).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|comment| {
+                    Some((
+                        comment.x?,
+                        comment.y?,
+                        comment.width?,
+                        comment.height?,
+                        comment.text,
+                    ))
+                })
+                .map(|(x, y, width, height, text)| {
+                    div()
+                        .absolute()
+                        .left(px((x as f32 * scale).max(0.0)))
+                        .top(px((y as f32 * scale).max(0.0)))
+                        .w(px((width as f32 * scale).max(4.0)))
+                        .h(px((height as f32 * scale).max(4.0)))
+                        .border_2()
+                        .border_color(rgb(0xffc531))
+                        .bg(rgb(0xffc531).opacity(0.08))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(-22.0))
+                                .px_2()
+                                .py(px(1.0))
+                                .rounded_md()
+                                .bg(rgb(0xffc531))
+                                .text_xs()
+                                .text_color(rgb(0x1c1c1c))
+                                .child(text),
+                        )
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>();
             div()
-                .max_w(px(980.0))
-                .max_h(px(680.0))
+                .relative()
+                .w(px(preview_width))
+                .h(px(preview_height))
                 .rounded_xl()
                 .overflow_hidden()
                 .bg(rgb(0x17181c))
                 .shadow_lg()
-                .child(img(asset.managed_path.clone()).object_fit(ObjectFit::Contain))
+                .child(
+                    img(asset.managed_path.clone())
+                        .w(px(preview_width))
+                        .h(px(preview_height))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .children(annotations)
                 .into_any_element()
         } else if let Some(thumbnail) = asset.thumbnail_path.clone() {
             div()
