@@ -3548,6 +3548,7 @@ struct ShadedFace {
     color: [u8; 3],
     texture: Option<usize>,
     uvs: Option<[[f32; 2]; 3]>,
+    normals: Option<[[f32; 3]; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -3563,6 +3564,7 @@ fn shaded_face(indices: [usize; 3], color: [u8; 3]) -> ShadedFace {
         color,
         texture: None,
         uvs: None,
+        normals: None,
     }
 }
 
@@ -3857,14 +3859,19 @@ fn obj_face_indices(
     value: &str,
     vertex_count: usize,
     uv_count: usize,
-) -> Option<(usize, Option<usize>)> {
+    normal_count: usize,
+) -> Option<(usize, Option<usize>, Option<usize>)> {
     let mut components = value.split('/');
     let vertex = obj_component_index(components.next(), vertex_count)?;
     let uv = components
         .next()
         .filter(|part| !part.is_empty())
         .and_then(|part| obj_component_index(Some(part), uv_count));
-    Some((vertex, uv))
+    let normal = components
+        .next()
+        .filter(|part| !part.is_empty())
+        .and_then(|part| obj_component_index(Some(part), normal_count));
+    Some((vertex, uv, normal))
 }
 
 fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
@@ -3886,6 +3893,7 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
     }
     let mut vertices = Vec::new();
     let mut texture_coordinates = Vec::new();
+    let mut normals = Vec::new();
     let mut faces = Vec::new();
     let mut textures = Vec::new();
     let mut texture_cache = std::collections::HashMap::new();
@@ -3904,6 +3912,14 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
             if let (Ok(u), Ok(v)) = (parts[1].parse::<f32>(), parts[2].parse::<f32>()) {
                 texture_coordinates.push([u, 1.0 - v]);
             }
+        } else if parts.first() == Some(&"vn") && parts.len() >= 4 {
+            if let (Ok(x), Ok(y), Ok(z)) = (
+                parts[1].parse::<f32>(),
+                parts[2].parse::<f32>(),
+                parts[3].parse::<f32>(),
+            ) {
+                normals.push(normalize_model_direction([x, y, z]));
+            }
         } else if parts.first() == Some(&"usemtl") && parts.len() > 1 {
             current_material = materials
                 .get(&parts[1..].join(" "))
@@ -3913,7 +3929,12 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
             let entries = parts[1..]
                 .iter()
                 .filter_map(|part| {
-                    obj_face_indices(part, vertices.len(), texture_coordinates.len())
+                    obj_face_indices(
+                        part,
+                        vertices.len(),
+                        texture_coordinates.len(),
+                        normals.len(),
+                    )
                 })
                 .collect::<Vec<_>>();
             if entries.len() >= 3 && faces.len() < 30_000 {
@@ -3942,6 +3963,13 @@ fn parse_obj_shaded(source: &Path) -> Result<ShadedModel> {
                             texture_coordinates[b],
                             texture_coordinates[c],
                         ]);
+                    }
+                    if let (Some(a), Some(b), Some(c)) = (
+                        triangle_entries[0].2,
+                        triangle_entries[1].2,
+                        triangle_entries[2].2,
+                    ) {
+                        face.normals = Some([normals[a], normals[b], normals[c]]);
                     }
                     faces.push(face);
                 }
@@ -4132,6 +4160,66 @@ fn gltf_transform_point(matrix: GltfMatrix, point: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+fn gltf_normal_matrix(matrix: GltfMatrix) -> [[f32; 3]; 3] {
+    let a = [
+        [matrix[0][0], matrix[0][1], matrix[0][2]],
+        [matrix[1][0], matrix[1][1], matrix[1][2]],
+        [matrix[2][0], matrix[2][1], matrix[2][2]],
+    ];
+    let determinant = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    if determinant.abs() <= f32::EPSILON {
+        return a;
+    }
+    let inverse = [
+        [
+            (a[1][1] * a[2][2] - a[1][2] * a[2][1]) / determinant,
+            (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / determinant,
+            (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / determinant,
+        ],
+        [
+            (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / determinant,
+            (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / determinant,
+            (a[0][2] * a[1][0] - a[0][0] * a[1][2]) / determinant,
+        ],
+        [
+            (a[1][0] * a[2][1] - a[1][1] * a[2][0]) / determinant,
+            (a[0][1] * a[2][0] - a[0][0] * a[2][1]) / determinant,
+            (a[0][0] * a[1][1] - a[0][1] * a[1][0]) / determinant,
+        ],
+    ];
+    [
+        [inverse[0][0], inverse[1][0], inverse[2][0]],
+        [inverse[0][1], inverse[1][1], inverse[2][1]],
+        [inverse[0][2], inverse[1][2], inverse[2][2]],
+    ]
+}
+
+fn normalize_model_direction(direction: [f32; 3]) -> [f32; 3] {
+    let length =
+        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+            .sqrt();
+    if length <= f32::EPSILON {
+        [0.0, 0.0, 1.0]
+    } else {
+        [
+            direction[0] / length,
+            direction[1] / length,
+            direction[2] / length,
+        ]
+    }
+}
+
+fn gltf_transform_normal(matrix: GltfMatrix, normal: [f32; 3]) -> [f32; 3] {
+    let transform = gltf_normal_matrix(matrix);
+    normalize_model_direction([
+        transform[0][0] * normal[0] + transform[0][1] * normal[1] + transform[0][2] * normal[2],
+        transform[1][0] * normal[0] + transform[1][1] * normal[1] + transform[1][2] * normal[2],
+        transform[2][0] * normal[0] + transform[2][1] * normal[1] + transform[2][2] * normal[2],
+    ])
+}
+
 fn glb_primitive_material<'a>(json: &'a Value, primitive: &Value) -> Option<&'a Value> {
     primitive
         .get("material")
@@ -4245,6 +4333,16 @@ fn append_glb_mesh(
             .and_then(|index| glb_vec2_accessor(json, bin, index as usize).ok())
             .filter(|coordinates| coordinates.len() == positions.len())
             .unwrap_or_default();
+        let normals = primitive
+            .get("attributes")
+            .and_then(|attributes| attributes.get("NORMAL"))
+            .and_then(Value::as_u64)
+            .and_then(|index| glb_vec3_accessor(json, bin, index as usize).ok())
+            .filter(|values| values.len() == positions.len())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|normal| gltf_transform_normal(transform, normal))
+            .collect::<Vec<_>>();
         let texture = glb_primitive_texture_index(json, primitive).and_then(|texture_index| {
             if let Some(cached) = texture_cache.get(&texture_index) {
                 return Some(*cached);
@@ -4281,6 +4379,13 @@ fn append_glb_mesh(
                             texcoords[triangle[2]],
                         ]);
                     }
+                    if !normals.is_empty() {
+                        face.normals = Some([
+                            normals[triangle[0]],
+                            normals[triangle[1]],
+                            normals[triangle[2]],
+                        ]);
+                    }
                     faces.push(face);
                 }
             }
@@ -4297,6 +4402,10 @@ fn append_glb_mesh(
                     if !texcoords.is_empty() {
                         face.uvs =
                             Some([texcoords[index], texcoords[index + 1], texcoords[index + 2]]);
+                    }
+                    if !normals.is_empty() {
+                        face.normals =
+                            Some([normals[index], normals[index + 1], normals[index + 2]]);
                     }
                     faces.push(face);
                 }
@@ -4441,6 +4550,14 @@ fn parse_glb_shaded(source: &Path) -> Result<ShadedModel> {
     })
 }
 
+fn rotate_model_direction(direction: [f32; 3], yaw: f32, pitch: f32) -> [f32; 3] {
+    let xz = direction[0] * yaw.cos() + direction[2] * yaw.sin();
+    let zz = -direction[0] * yaw.sin() + direction[2] * yaw.cos();
+    let yz = direction[1] * pitch.cos() - zz * pitch.sin();
+    let depth = direction[1] * pitch.sin() + zz * pitch.cos();
+    normalize_model_direction([xz, yz, depth])
+}
+
 fn rotate_model_vertex(
     vertex: [f32; 3],
     center: [f32; 3],
@@ -4529,8 +4646,9 @@ fn shaded_model_preview(model: &ShadedModel, destination: &Path) -> Result<()> {
             }
             [normal[0] / length, normal[1] / length, normal[2] / length]
         };
-        let diffuse = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]).abs();
-        let brightness = 0.34 + diffuse * 0.66;
+        let rotated_normals = face
+            .normals
+            .map(|normals| normals.map(|value| rotate_model_direction(value, yaw, pitch)));
         let a2 = (pa.0, pa.1);
         let b2 = (pb.0, pb.1);
         let c2 = (pc.0, pc.1);
@@ -4555,6 +4673,20 @@ fn shaded_model_preview(model: &ShadedModel, destination: &Path) -> Result<()> {
                 let zindex = y as usize * 560 + x as usize;
                 if depth > zbuffer[zindex] {
                     zbuffer[zindex] = depth;
+                    let pixel_normal = if let Some(normals) = rotated_normals {
+                        normalize_model_direction([
+                            normals[0][0] * wa + normals[1][0] * wb + normals[2][0] * wc,
+                            normals[0][1] * wa + normals[1][1] * wb + normals[2][1] * wc,
+                            normals[0][2] * wa + normals[1][2] * wb + normals[2][2] * wc,
+                        ])
+                    } else {
+                        normal
+                    };
+                    let diffuse = (pixel_normal[0] * light[0]
+                        + pixel_normal[1] * light[1]
+                        + pixel_normal[2] * light[2])
+                        .abs();
+                    let brightness = 0.34 + diffuse * 0.66;
                     let mut base_color = face.color;
                     if let (Some(texture_index), Some(uvs)) = (face.texture, face.uvs) {
                         if let Some(texture) = model.textures.get(texture_index) {
@@ -7673,6 +7805,12 @@ mod tests {
                 uv_bytes.extend(value.to_le_bytes());
             }
         }
+        let mut normal_bytes = Vec::new();
+        for _ in vertices {
+            for value in [0.0_f32, 0.0, 1.0] {
+                normal_bytes.extend(value.to_le_bytes());
+            }
+        }
         let mut texture_image = image::RgbImage::new(2, 2);
         texture_image.put_pixel(0, 0, image::Rgb([255, 255, 255]));
         texture_image.put_pixel(1, 0, image::Rgb([80, 80, 80]));
@@ -7683,11 +7821,15 @@ mod tests {
             .write_to(&mut texture_cursor, image::ImageFormat::Png)
             .unwrap();
         let texture_bytes = texture_cursor.into_inner();
-        let binary_length =
-            positions.len() + index_bytes.len() + uv_bytes.len() + texture_bytes.len();
+        let binary_length = positions.len()
+            + index_bytes.len()
+            + uv_bytes.len()
+            + normal_bytes.len()
+            + texture_bytes.len();
         let mut binary = positions.clone();
         binary.extend(&index_bytes);
         binary.extend(&uv_bytes);
+        binary.extend(&normal_bytes);
         binary.extend(&texture_bytes);
         while binary.len() % 4 != 0 {
             binary.push(0);
@@ -7699,17 +7841,19 @@ mod tests {
                 { "buffer": 0, "byteOffset": 0, "byteLength": positions.len() },
                 { "buffer": 0, "byteOffset": positions.len(), "byteLength": index_bytes.len() },
                 { "buffer": 0, "byteOffset": positions.len() + index_bytes.len(), "byteLength": uv_bytes.len() },
-                { "buffer": 0, "byteOffset": positions.len() + index_bytes.len() + uv_bytes.len(), "byteLength": texture_bytes.len() }
+                { "buffer": 0, "byteOffset": positions.len() + index_bytes.len() + uv_bytes.len(), "byteLength": normal_bytes.len() },
+                { "buffer": 0, "byteOffset": positions.len() + index_bytes.len() + uv_bytes.len() + normal_bytes.len(), "byteLength": texture_bytes.len() }
             ],
             "accessors": [
                 { "bufferView": 0, "componentType": 5126, "count": vertices.len(), "type": "VEC3" },
                 { "bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR" },
-                { "bufferView": 2, "componentType": 5126, "count": uv_coordinates.len(), "type": "VEC2" }
+                { "bufferView": 2, "componentType": 5126, "count": uv_coordinates.len(), "type": "VEC2" },
+                { "bufferView": 3, "componentType": 5126, "count": vertices.len(), "type": "VEC3" }
             ],
             "materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.05, 0.02, 1.0], "baseColorTexture": { "index": 0 } } }],
             "textures": [{ "source": 0 }],
-            "images": [{ "bufferView": 3, "mimeType": "image/png" }],
-            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 2 }, "indices": 1, "material": 0 }] }],
+            "images": [{ "bufferView": 4, "mimeType": "image/png" }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 2, "NORMAL": 3 }, "indices": 1, "material": 0 }] }],
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
             "nodes": [{ "mesh": 0, "translation": [0.2, 0.1, 0.0], "scale": [0.5, 0.5, 0.5] }]
@@ -8839,7 +8983,7 @@ Geometry: {
         let source_obj = source_root.join("test.obj");
         fs::write(
             &source_obj,
-            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl textured\nf 1/1 2/2 3/3\n",
+            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvn 0 0 1\nusemtl textured\nf 1/1/1 2/2/1 3/3/1\n",
         )
         .unwrap();
         let mut library = Library::open(library_root.clone()).unwrap();
@@ -8877,13 +9021,14 @@ Geometry: {
         .unwrap();
         fs::write(
             root.join("test.obj"),
-            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl textured\nf 1/1 2/2 3/3\n",
+            "mtllib test.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvn 0 0 1\nusemtl textured\nf 1/1/1 2/2/1 3/3/1\n",
         )
         .unwrap();
         let model = parse_obj_shaded(&root.join("test.obj")).unwrap();
         assert_eq!(model.textures.len(), 1);
         assert_eq!(model.faces[0].texture, Some(0));
         assert!(model.faces[0].uvs.is_some());
+        assert!(model.faces[0].normals.is_some());
         let output = root.join("obj.jpg");
         model_preview_thumbnail(&root.join("test.obj"), &output).unwrap();
         assert!(output.exists());
@@ -8911,6 +9056,7 @@ Geometry: {
         assert_eq!(model.textures.len(), 1);
         assert!(model.faces.iter().all(|face| face.texture == Some(0)));
         assert!(model.faces.iter().all(|face| face.uvs.is_some()));
+        assert!(model.faces.iter().all(|face| face.normals.is_some()));
         let output = root.join("glb.jpg");
         model_preview_thumbnail(&root.join("test.glb"), &output).unwrap();
         let image = image::open(&output).unwrap().to_rgb8();
