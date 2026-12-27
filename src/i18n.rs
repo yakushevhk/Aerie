@@ -202,6 +202,15 @@ pub fn tr(english: &'static str) -> &'static str {
         "Export to CSV" => "Экспорт в CSV",
         "Export to Computer" => "Экспорт на компьютер",
         "Export as .eaglepack" => "Экспорт как .eaglepack",
+        "Export in Specified Format/Dimension …" => "Экспорт в формате/размере…",
+        "Export in specified format/dimension" => "Экспорт в указанном формате/размере",
+        "Raster images are resized proportionally when dimensions are set" => {
+            "Растровые изображения масштабируются пропорционально при указании размеров"
+        }
+        "Selected raster images" => "Выбрано растровых изображений",
+        "Empty keeps original dimensions; one value limits width; width x height fits inside both" => {
+            "Пусто — исходный размер; одно число ограничивает ширину; ширина x высота вписывает в оба размера"
+        }
         "Find similar" => "Найти похожие",
         "Move to trash" => "В корзину",
         "Open containing folder" => "Открыть содержащую папку",

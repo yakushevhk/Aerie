@@ -691,6 +691,133 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn open_specified_export(&mut self, cx: &mut Context<Self>) {
+        let raster_count = self
+            .selected_ids()
+            .iter()
+            .filter_map(|id| self.assets.iter().find(|asset| &asset.id == id))
+            .filter(|asset| asset.is_image())
+            .count();
+        if raster_count == 0 {
+            self.status = "Select at least one raster image to export".into();
+        } else {
+            self.specified_export_open = true;
+            self.status = format!("Custom export · {raster_count} raster images");
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_specified_export(&mut self, cx: &mut Context<Self>) {
+        self.specified_export_open = false;
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_specified_export(&mut self, cx: &mut Context<Self>) {
+        let dimension_spec = self
+            .specified_export_size_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let (max_width, max_height) =
+            match aerie::library::parse_export_dimension_spec(&dimension_spec) {
+                Ok(dimensions) => dimensions,
+                Err(error) => {
+                    self.status = format!("Invalid export dimensions: {error:#}");
+                    cx.notify();
+                    return;
+                }
+            };
+        let assets = self
+            .selected_ids()
+            .iter()
+            .filter_map(|id| self.assets.iter().find(|asset| &asset.id == id))
+            .filter(|asset| asset.is_image())
+            .cloned()
+            .collect::<Vec<_>>();
+        if assets.is_empty() {
+            self.status = "Select at least one raster image to export".into();
+            cx.notify();
+            return;
+        }
+        let format = self.specified_export_format;
+        self.specified_export_open = false;
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose custom export folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(destination) = paths.first().cloned() {
+                            app.status = format!(
+                                "Exporting {} images as {}…",
+                                assets.len(),
+                                format.extension()
+                            );
+                            cx.notify();
+                            let task = cx.background_spawn(async move {
+                                let mut exported = 0_usize;
+                                let mut errors = Vec::new();
+                                for asset in &assets {
+                                    let stem = std::path::Path::new(&asset.name)
+                                        .file_stem()
+                                        .and_then(|stem| stem.to_str())
+                                        .unwrap_or("image");
+                                    match aerie::library::export_raster_image_with_options(
+                                        &asset.managed_path,
+                                        &destination,
+                                        stem,
+                                        format,
+                                        max_width,
+                                        max_height,
+                                    ) {
+                                        Ok(_) => exported += 1,
+                                        Err(error) => {
+                                            errors.push(format!("{}: {error:#}", asset.name))
+                                        }
+                                    }
+                                }
+                                (exported, errors)
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let (exported, errors) = task.await;
+                                this.update(cx, |app, cx| {
+                                    app.status = if errors.is_empty() {
+                                        format!(
+                                            "Custom exported {exported} images as {}",
+                                            format.extension()
+                                        )
+                                    } else {
+                                        format!(
+                                            "Custom exported {exported} images · {} failed · {}",
+                                            errors.len(),
+                                            errors.first().cloned().unwrap_or_default()
+                                        )
+                                    };
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        }
+                    }
+                    Ok(Ok(None)) => app.status = "Custom export cancelled".into(),
+                    Ok(Err(error)) => app.status = format!("Export picker error: {error:#}"),
+                    Err(error) => app.status = format!("Export picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(crate) fn pick_replacement_file(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.len() != 1 {

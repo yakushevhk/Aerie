@@ -705,6 +705,12 @@ impl Aerie {
                             cx,
                         ))
                         .child(item(
+                            "context-export-format",
+                            "Export in Specified Format/Dimension …",
+                            Rc::new(|this, _, cx| this.open_specified_export(cx)),
+                            cx,
+                        ))
+                        .child(item(
                             "context-export-csv",
                             "Export to CSV",
                             Rc::new(|this, _, cx| this.export_selected_csv(cx)),

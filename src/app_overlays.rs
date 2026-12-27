@@ -759,3 +759,125 @@ impl Aerie {
         )
     }
 }
+
+impl Aerie {
+    pub(crate) fn specified_export_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if !self.specified_export_open {
+            return None;
+        }
+        let raster_count = self
+            .selected_ids()
+            .iter()
+            .filter_map(|id| self.assets.iter().find(|asset| &asset.id == id))
+            .filter(|asset| asset.is_image())
+            .count();
+        let format_button = |key: &'static str,
+                             label: &'static str,
+                             format: aerie::library::ExportImageFormat,
+                             cx: &mut Context<Self>| {
+            let button = Button::new(key).xsmall().label(label).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.specified_export_format = format;
+                    cx.notify();
+                },
+            ));
+            if self.specified_export_format == format {
+                button.primary()
+            } else {
+                button.outline()
+            }
+        };
+        Some(
+            div()
+                .id("specified-export-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_specified_export(cx)))
+                .child(
+                    v_flex()
+                        .id("specified-export-panel")
+                        .w(px(430.0))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Export in specified format/dimension")),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(th(0x626873, 0xa0a7b2)))
+                                .child(format!(
+                                    "{} · {}: {raster_count}",
+                                    tr("Raster images are resized proportionally when dimensions are set"),
+                                    tr("Selected raster images")
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(format_button(
+                                    "specified-export-jpeg",
+                                    "JPEG",
+                                    aerie::library::ExportImageFormat::Jpeg,
+                                    cx,
+                                ))
+                                .child(format_button(
+                                    "specified-export-png",
+                                    "PNG",
+                                    aerie::library::ExportImageFormat::Png,
+                                    cx,
+                                ))
+                                .child(format_button(
+                                    "specified-export-webp",
+                                    "WebP",
+                                    aerie::library::ExportImageFormat::WebP,
+                                    cx,
+                                )),
+                        )
+                        .child(Input::new(&self.specified_export_size_input).small())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x828892, 0x7f8691)))
+                                .child(tr("Empty keeps original dimensions; one value limits width; width x height fits inside both")),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("specified-export-confirm")
+                                        .primary()
+                                        .xsmall()
+                                        .label(tr("Export"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_specified_export(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("specified-export-cancel")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_specified_export(cx)
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+    }
+}

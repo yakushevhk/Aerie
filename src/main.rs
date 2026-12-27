@@ -482,6 +482,9 @@ struct Aerie {
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
     pending_file_replacement: Option<(String, PathBuf)>,
+    specified_export_open: bool,
+    specified_export_format: aerie::library::ExportImageFormat,
+    specified_export_size_input: Entity<InputState>,
     password_input: Entity<InputState>,
     new_password_input: Entity<InputState>,
     password_status: String,
@@ -723,6 +726,9 @@ impl Aerie {
         });
         let shortcut_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("ctrl-shift-c, alt-1, space…"));
+        let specified_export_size_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Dimensions · empty, 1920 or 1920x1080")
+        });
         let duration_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
         let size_filter_input =
@@ -1285,6 +1291,9 @@ impl Aerie {
             unlocked_folders: HashSet::new(),
             password_folder: None,
             pending_file_replacement: None,
+            specified_export_open: false,
+            specified_export_format: aerie::library::ExportImageFormat::Png,
+            specified_export_size_input,
             password_input,
             new_password_input,
             password_status: String::new(),
@@ -1569,6 +1578,7 @@ impl Render for Aerie {
             .children(self.shortcut_overlay(window, cx))
             .children(self.dependencies_overlay(cx))
             .children(self.password_overlay(cx))
+            .children(self.specified_export_overlay(cx))
             .children(self.replacement_overlay(cx))
     }
 }
@@ -1604,25 +1614,5 @@ fn load_preferences(root: &std::path::Path) -> Preferences {
 }
 
 fn unique_export_path(directory: &std::path::Path, name: &str) -> PathBuf {
-    let candidate = directory.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = std::path::Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("asset");
-    let extension = path.extension().and_then(|value| value.to_str());
-    for index in 2..10_000 {
-        let filename = match extension {
-            Some(extension) => format!("{stem}-{index}.{extension}"),
-            None => format!("{stem}-{index}"),
-        };
-        let candidate = directory.join(filename);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    directory.join(format!("{}-{}", uuid::Uuid::new_v4(), name))
+    aerie::library::unique_export_path(directory, name)
 }

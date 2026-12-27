@@ -30,6 +30,175 @@ fn csv_field(value: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportImageFormat {
+    Jpeg,
+    Png,
+    WebP,
+}
+
+impl ExportImageFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Png => "png",
+            Self::WebP => "webp",
+        }
+    }
+
+    fn image_format(self) -> image::ImageFormat {
+        match self {
+            Self::Jpeg => image::ImageFormat::Jpeg,
+            Self::Png => image::ImageFormat::Png,
+            Self::WebP => image::ImageFormat::WebP,
+        }
+    }
+}
+
+pub fn unique_export_path(directory: &Path, name: &str) -> PathBuf {
+    let candidate = directory.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("asset");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 2..10_000 {
+        let filename = match extension {
+            Some(extension) => format!("{stem}-{index}.{extension}"),
+            None => format!("{stem}-{index}"),
+        };
+        let candidate = directory.join(filename);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{}-{}", Uuid::new_v4(), name))
+}
+
+pub fn parse_export_dimension_spec(input: &str) -> Result<(Option<u32>, Option<u32>)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok((None, None));
+    }
+    let normalized = trimmed.replace('×', "x").replace('X', "x");
+    let parse_dimension = |value: &str| -> Result<Option<u32>> {
+        let value = value.trim();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let parsed = value
+            .parse::<u32>()
+            .with_context(|| format!("invalid export dimension `{value}`"))?;
+        if !(1..=32_768).contains(&parsed) {
+            bail!("export dimensions must be between 1 and 32768 pixels");
+        }
+        Ok(Some(parsed))
+    };
+    if let Some((width, height)) = normalized.split_once('x') {
+        return Ok((parse_dimension(width)?, parse_dimension(height)?));
+    }
+    Ok((parse_dimension(&normalized)?, None))
+}
+
+pub fn export_raster_image_with_options(
+    source: &Path,
+    destination_directory: &Path,
+    file_stem: &str,
+    format: ExportImageFormat,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
+) -> Result<PathBuf> {
+    if !source.is_file() {
+        bail!("source image does not exist: {}", source.display());
+    }
+    for value in [max_width, max_height].into_iter().flatten() {
+        if !(1..=32_768).contains(&value) {
+            bail!("export dimensions must be between 1 and 32768 pixels");
+        }
+    }
+    let decoded = open_image_guessed(source)?;
+    let source_width = decoded.width().max(1);
+    let source_height = decoded.height().max(1);
+    let scale = match (max_width, max_height) {
+        (None, None) => 1.0,
+        (width, height) => {
+            let width_scale = width
+                .map(|value| value as f64 / source_width as f64)
+                .unwrap_or(f64::INFINITY);
+            let height_scale = height
+                .map(|value| value as f64 / source_height as f64)
+                .unwrap_or(f64::INFINITY);
+            width_scale.min(height_scale)
+        }
+    };
+    if !scale.is_finite() || scale <= 0.0 {
+        bail!("invalid export dimensions");
+    }
+    let target_width = ((source_width as f64 * scale).round() as u32).max(1);
+    let target_height = ((source_height as f64 * scale).round() as u32).max(1);
+    if u64::from(target_width) * u64::from(target_height) > 100_000_000 {
+        bail!("export dimensions exceed the 100 megapixel safety limit");
+    }
+    let decoded = if target_width == source_width && target_height == source_height {
+        decoded
+    } else {
+        decoded.resize_exact(
+            target_width,
+            target_height,
+            image::imageops::FilterType::Lanczos3,
+        )
+    };
+    let output = if format == ExportImageFormat::Jpeg {
+        let rgba = decoded.to_rgba8();
+        let mut flattened = image::RgbaImage::from_pixel(
+            rgba.width(),
+            rgba.height(),
+            image::Rgba([255, 255, 255, 255]),
+        );
+        for (x, y, pixel) in rgba.enumerate_pixels() {
+            let alpha = u32::from(pixel.0[3]);
+            let inverse = 255 - alpha;
+            let base = flattened.get_pixel(x, y).0;
+            flattened.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    ((u32::from(pixel.0[0]) * alpha + u32::from(base[0]) * inverse) / 255) as u8,
+                    ((u32::from(pixel.0[1]) * alpha + u32::from(base[1]) * inverse) / 255) as u8,
+                    ((u32::from(pixel.0[2]) * alpha + u32::from(base[2]) * inverse) / 255) as u8,
+                    255,
+                ]),
+            );
+        }
+        image::DynamicImage::ImageRgba8(flattened)
+    } else {
+        decoded
+    };
+    fs::create_dir_all(destination_directory)?;
+    let stem = Path::new(file_stem)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("image");
+    let dimension_suffix = if max_width.is_some() || max_height.is_some() {
+        format!("-{target_width}x{target_height}")
+    } else {
+        String::new()
+    };
+    let target = unique_export_path(
+        destination_directory,
+        &format!("{stem}{dimension_suffix}.{}", format.extension()),
+    );
+    let temporary = target.with_extension("aerie-exporting");
+    output.save_with_format(&temporary, format.image_format())?;
+    fs::rename(&temporary, &target)?;
+    Ok(target)
+}
+
 pub fn asset_metadata_csv(assets: &[Asset]) -> String {
     let mut csv = String::from(
         "id,name,extension,mime,size_bytes,width,height,duration_seconds,rating,tags,folders,notes,url,attribution,license,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm,imported_at,modified_at,trashed\n",
@@ -9740,6 +9909,76 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".aerie-tmp-"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn specified_image_export_resizes_converts_and_flattens_alpha() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-custom-export-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("transparent.png");
+        image::RgbaImage::from_pixel(10, 5, image::Rgba([255, 0, 0, 128]))
+            .save(&source)
+            .unwrap();
+        let output = export_raster_image_with_options(
+            &source,
+            &root,
+            "transparent.png",
+            ExportImageFormat::Jpeg,
+            Some(20),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            output.extension().and_then(|value| value.to_str()),
+            Some("jpg")
+        );
+        assert!(
+            output
+                .file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|name| name.ends_with("-20x10.jpg"))
+        );
+        let decoded = image::open(&output).unwrap().to_rgb8();
+        assert_eq!((decoded.width(), decoded.height()), (20, 10));
+        let pixel = decoded.get_pixel(0, 0).0;
+        assert!(pixel[0] > 240 && pixel[1] > 100 && pixel[2] > 100);
+        let second = export_raster_image_with_options(
+            &source,
+            &root,
+            "transparent.png",
+            ExportImageFormat::Png,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_ne!(output, second);
+        assert!(
+            export_raster_image_with_options(
+                &source,
+                &root,
+                "transparent.png",
+                ExportImageFormat::Png,
+                Some(0),
+                None,
+            )
+            .is_err()
+        );
+        assert_eq!(parse_export_dimension_spec("").unwrap(), (None, None));
+        assert_eq!(
+            parse_export_dimension_spec("1920").unwrap(),
+            (Some(1920), None)
+        );
+        assert_eq!(
+            parse_export_dimension_spec("1920x1080").unwrap(),
+            (Some(1920), Some(1080))
+        );
+        assert_eq!(
+            parse_export_dimension_spec("1920×").unwrap(),
+            (Some(1920), None)
+        );
+        assert!(parse_export_dimension_spec("0x100").is_err());
         let _ = fs::remove_dir_all(root);
     }
 
