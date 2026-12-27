@@ -8668,6 +8668,73 @@ impl Aerie {
                             .bg(rgb(0x3975f5))
                             .into_any_element()
                     }))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .pb_3()
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(rgba(0x17181cd8))
+                                    .child(
+                                        Button::new("preview-video-back")
+                                            .ghost()
+                                            .xsmall()
+                                            .label("-5s")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.seek_video(-5.0, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-toggle")
+                                            .secondary()
+                                            .xsmall()
+                                            .label(if playing_here && self.video_playing {
+                                                "Pause"
+                                            } else {
+                                                "Play"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_playback(cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-forward")
+                                            .ghost()
+                                            .xsmall()
+                                            .label("+5s")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.seek_video(5.0, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-volume-down")
+                                            .ghost()
+                                            .xsmall()
+                                            .label("Vol-")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.adjust_audio_volume(-0.1, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("preview-video-volume-up")
+                                            .ghost()
+                                            .xsmall()
+                                            .label("Vol+")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.adjust_audio_volume(0.1, cx)
+                                            })),
+                                    ),
+                            ),
+                    )
                     .into_any_element()
             } else {
                 div()
