@@ -133,6 +133,10 @@ impl Library {
                 tags_json TEXT NOT NULL,
                 color TEXT
             );
+            CREATE TABLE IF NOT EXISTS visual_embeddings (
+                asset_id TEXT PRIMARY KEY,
+                vector_json TEXT NOT NULL
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
                 id UNINDEXED,
                 name,
@@ -2181,6 +2185,41 @@ impl Library {
         Ok(asset)
     }
 
+    pub fn visual_embedding_for_asset(&self, asset: &Asset) -> Option<Vec<f32>> {
+        if let Some(stored) = self
+            .conn
+            .query_row(
+                "SELECT vector_json FROM visual_embeddings WHERE asset_id=?1",
+                params![asset.id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Vec<f32>>(&json).ok())
+        {
+            return Some(stored);
+        }
+        let embedding = calculate_visual_embedding(asset)?;
+        if let Ok(json) = serde_json::to_string(&embedding) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO visual_embeddings (asset_id,vector_json) VALUES (?1,?2)",
+                params![asset.id, json],
+            );
+        }
+        Some(embedding)
+    }
+
+    fn refresh_visual_embedding(&self, asset: &Asset) {
+        self.conn
+            .execute(
+                "DELETE FROM visual_embeddings WHERE asset_id=?1",
+                params![asset.id],
+            )
+            .ok();
+        let _ = self.visual_embedding_for_asset(asset);
+    }
+
     fn insert_asset(&self, asset: &Asset) -> Result<()> {
         self.conn.execute(
             "INSERT INTO assets (id,name,managed_path,thumbnail_path,original_path,url,extension,mime,size_bytes,width,height,rating,notes,tags_json,folders_json,order_json,pinned_json,palette_json,sha256,imported_at,modified_at,trashed,duration_seconds,camera,iso,aperture,focal_length,shutter_speed,captured_at,bpm) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
@@ -2228,6 +2267,7 @@ impl Library {
                 asset.extension,
             ],
         )?;
+        self.refresh_visual_embedding(asset);
         Ok(())
     }
 
@@ -2279,6 +2319,7 @@ impl Library {
                 asset.extension,
             ],
         )?;
+        self.refresh_visual_embedding(asset);
         self.write_sidecar(asset)?;
         Ok(())
     }
@@ -2290,6 +2331,10 @@ impl Library {
             .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
         self.conn
             .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
+        self.conn.execute(
+            "DELETE FROM visual_embeddings WHERE asset_id=?1",
+            params![asset.id],
+        )?;
         let _ = fs::remove_file(&asset.managed_path);
         if let Some(path) = &asset.thumbnail_path {
             let _ = fs::remove_file(path);
@@ -3845,6 +3890,60 @@ fn is_raw_extension(extension: &str) -> bool {
     )
 }
 
+fn calculate_visual_embedding(asset: &Asset) -> Option<Vec<f32>> {
+    let path = asset
+        .thumbnail_path
+        .clone()
+        .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))?;
+    let image = image::open(path).ok()?;
+    let small = image::DynamicImage::ImageRgba8(image::imageops::resize(
+        &image,
+        4,
+        4,
+        image::imageops::FilterType::Triangle,
+    ))
+    .to_rgb8();
+    let mut embedding = Vec::with_capacity(64);
+    let mut brightness_values = Vec::new();
+    let mut red_green = 0.0;
+    let mut blue_yellow = 0.0;
+    for pixel in small.pixels() {
+        let [red, green, blue] = pixel.0;
+        embedding.push(red as f32 / 255.0);
+        embedding.push(green as f32 / 255.0);
+        embedding.push(blue as f32 / 255.0);
+        brightness_values.push((red as f32 + green as f32 + blue as f32) / (3.0 * 255.0));
+        red_green += (red as f32 - green as f32) / 255.0;
+        blue_yellow += (blue as f32 - (red as f32 + green as f32) / 2.0) / 255.0;
+    }
+    let mean = brightness_values.iter().sum::<f32>() / brightness_values.len().max(1) as f32;
+    let contrast = (brightness_values
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<f32>()
+        / brightness_values.len().max(1) as f32)
+        .sqrt();
+    embedding.push(mean);
+    embedding.push(contrast);
+    embedding.push(red_green / 16.0);
+    embedding.push(blue_yellow / 16.0);
+    embedding.push(image.width() as f32 / image.height().max(1) as f32 / 4.0);
+    while embedding.len() < 64 {
+        embedding.push(0.0);
+    }
+    let magnitude = embedding
+        .iter()
+        .map(|value| value * value)
+        .sum::<f32>()
+        .sqrt();
+    if magnitude > 0.0 {
+        for value in &mut embedding {
+            *value /= magnitude;
+        }
+    }
+    Some(embedding)
+}
+
 pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
     let small = image.thumbnail(64, 64);
     let rgb = small.to_rgb8();
@@ -5348,6 +5447,38 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn caches_visual_embeddings_for_imported_assets() {
+        let root = std::env::temp_dir().join(format!("aerie-embedding-test-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-embedding-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let source = seed_dir.join("pixel.png");
+        image::RgbImage::from_fn(8, 8, |x, y| {
+            image::Rgb([(x * 30) as u8, (y * 30) as u8, 180])
+        })
+        .save(&source)
+        .unwrap();
+        let library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        let embedding = library
+            .visual_embedding_for_asset(&report.assets[0])
+            .expect("visual embedding");
+        assert_eq!(embedding.len(), 64);
+        let stored: String = library
+            .conn
+            .query_row(
+                "SELECT vector_json FROM visual_embeddings WHERE asset_id=?1",
+                params![report.assets[0].id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(stored.len() > 100);
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }

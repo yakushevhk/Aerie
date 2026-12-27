@@ -1153,8 +1153,8 @@ fn handle(
                                 &text_embedding(&asset_embedding_text(&asset)),
                             );
                         let visual_distance = match (
-                            asset_visual_embedding(&reference),
-                            asset_visual_embedding(&asset),
+                            library.visual_embedding_for_asset(&reference),
+                            library.visual_embedding_for_asset(&asset),
                         ) {
                             (Some(reference), Some(asset)) => {
                                 (1.0 - cosine_similarity(&reference, &asset)) * 120.0
@@ -1202,7 +1202,8 @@ fn handle(
                     .into_iter()
                     .filter(|asset| !asset.trashed)
                     .map(|asset| {
-                        let embedding_distance = asset_visual_embedding(&asset)
+                        let embedding_distance = library
+                            .visual_embedding_for_asset(&asset)
                             .map(|embedding| {
                                 (1.0 - cosine_similarity(&query_embedding, &embedding)) * 160.0
                             })
@@ -1738,15 +1739,6 @@ fn visual_embedding(image: &image::DynamicImage) -> Vec<f32> {
         embedding.push(0.0);
     }
     normalize_embedding(embedding)
-}
-
-fn asset_visual_embedding(asset: &Asset) -> Option<Vec<f32>> {
-    let path = asset
-        .thumbnail_path
-        .clone()
-        .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))?;
-    let image = image::open(path).ok()?;
-    Some(visual_embedding(&image))
 }
 
 fn palette_distance(a: &[String], b: &[String]) -> f32 {
