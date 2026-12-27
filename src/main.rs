@@ -213,6 +213,34 @@ impl ShapeFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnnotationFilter {
+    Any,
+    Has,
+    None,
+    Rectangles,
+}
+
+impl AnnotationFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Annotations",
+            Self::Has => "Has annotations",
+            Self::None => "No annotations",
+            Self::Rectangles => "Rect annotations",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Any => Self::Has,
+            Self::Has => Self::Rectangles,
+            Self::Rectangles => Self::None,
+            Self::None => Self::Any,
+        }
+    }
+}
+
 struct SmartRuleBuilderRow {
     value_input: Entity<InputState>,
     field_index: usize,
@@ -433,6 +461,7 @@ struct Aerie {
     selected_color: Option<String>,
     filter_panel_open: bool,
     shape_filter: ShapeFilter,
+    annotation_filter: AnnotationFilter,
     duration_filter: String,
     size_filter: String,
     bpm_filter: String,
@@ -682,6 +711,7 @@ impl Aerie {
             selected_color: None,
             filter_panel_open: false,
             shape_filter: ShapeFilter::Any,
+            annotation_filter: AnnotationFilter::Any,
             duration_filter: String::new(),
             size_filter: String::new(),
             bpm_filter: String::new(),
@@ -1117,6 +1147,14 @@ impl Aerie {
     fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
         let locked_folders = self.locked_folder_names();
+        let annotations = if self.annotation_filter == AnnotationFilter::Any {
+            std::collections::HashMap::new()
+        } else {
+            self.library
+                .as_ref()
+                .and_then(|library| library.annotation_asset_ids().ok())
+                .unwrap_or_default()
+        };
         let mut assets: Vec<Asset> = self
             .assets
             .iter()
@@ -1137,6 +1175,15 @@ impl Aerie {
                     .is_none_or(|color| asset.palette.iter().any(|candidate| candidate == color))
             })
             .filter(|asset| self.shape_filter.matches(asset))
+            .filter(|asset| {
+                let (count, rectangles) = annotations.get(&asset.id).copied().unwrap_or((0, 0));
+                match self.annotation_filter {
+                    AnnotationFilter::Any => true,
+                    AnnotationFilter::Has => count > 0,
+                    AnnotationFilter::None => count == 0,
+                    AnnotationFilter::Rectangles => rectangles > 0,
+                }
+            })
             .filter(|asset| {
                 self.duration_filter.is_empty()
                     || numeric_query_match(asset.duration_seconds, &self.duration_filter)
@@ -1927,6 +1974,7 @@ impl Aerie {
         }
         self.filter_panel_open = false;
         self.shape_filter = ShapeFilter::Any;
+        self.annotation_filter = AnnotationFilter::Any;
         self.duration_filter.clear();
         self.size_filter.clear();
         self.bpm_filter.clear();
@@ -4721,6 +4769,16 @@ impl Aerie {
                                 .label(self.shape_filter.label())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.shape_filter = this.shape_filter.next();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cycle-annotation-filter")
+                                .outline()
+                                .xsmall()
+                                .label(self.annotation_filter.label())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.annotation_filter = this.annotation_filter.next();
                                     cx.notify();
                                 })),
                         )

@@ -1457,6 +1457,24 @@ impl Library {
         Ok(asset)
     }
 
+    pub fn annotation_asset_ids(
+        &self,
+    ) -> Result<std::collections::HashMap<String, (usize, usize)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT asset_id,COUNT(*),SUM(CASE WHEN width IS NOT NULL AND height IS NOT NULL THEN 1 ELSE 0 END) FROM comments GROUP BY asset_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    row.get::<_, i64>(1)? as usize,
+                    row.get::<_, i64>(2).unwrap_or(0) as usize,
+                ),
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()?)
+    }
+
     pub fn comments(&self, asset_id: &str) -> Result<Vec<Comment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,asset_id,text,created_at,updated_at,x,y,width,height,duration FROM comments WHERE asset_id=?1 ORDER BY created_at",
@@ -3489,6 +3507,10 @@ mod tests {
         let comments = library.comments("asset-id").unwrap();
         assert_eq!(comments[0].x, Some(2.0));
         assert_eq!(comments[0].height, Some(10.0));
+        assert_eq!(
+            library.annotation_asset_ids().unwrap().get("asset-id"),
+            Some(&(1, 1))
+        );
         let _ = fs::remove_dir_all(root);
     }
 
