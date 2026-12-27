@@ -1981,7 +1981,10 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "obj" | "stl" | "glb" | "dae" | "fbx") {
+        } else if matches!(
+            extension.as_str(),
+            "obj" | "stl" | "glb" | "dae" | "fbx" | "ply"
+        ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if model_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2324,6 +2327,7 @@ fn model_preview_thumbnail(source: &Path, destination: &Path) -> Result<()> {
         "glb" => parse_glb_wireframe(source)?,
         "dae" => parse_dae_wireframe(source)?,
         "fbx" => parse_fbx_wireframe(source)?,
+        "ply" => parse_ply_wireframe(source)?,
         _ => parse_stl_wireframe(source)?,
     };
     if vertices.len() < 2 || edges.is_empty() {
@@ -2457,6 +2461,68 @@ fn parse_stl_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
                     }
                 }
             }
+        }
+    }
+    Ok((vertices, edges))
+}
+
+fn parse_ply_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    let text = fs::read_to_string(source)?;
+    let mut lines = text.lines();
+    let mut vertex_count = 0_usize;
+    let mut face_count = 0_usize;
+    for line in &mut lines {
+        if line == "end_header" {
+            break;
+        }
+        let parts = line.split_whitespace().collect::<Vec<_>>();
+        if parts.len() == 3 && parts[0] == "element" && parts[1] == "vertex" {
+            vertex_count = parts[2].parse().unwrap_or(0);
+        }
+        if parts.len() == 3 && parts[0] == "element" && parts[1] == "face" {
+            face_count = parts[2].parse().unwrap_or(0);
+        }
+    }
+    if vertex_count == 0 {
+        bail!("PLY vertex count missing");
+    }
+    let mut vertices = Vec::new();
+    for _ in 0..vertex_count {
+        let Some(line) = lines.next() else {
+            bail!("PLY vertices truncated");
+        };
+        let values = line
+            .split_whitespace()
+            .filter_map(|value| value.parse::<f32>().ok())
+            .collect::<Vec<_>>();
+        if values.len() < 3 {
+            bail!("PLY vertex is incomplete");
+        }
+        vertices.push([values[0], values[1], values[2]]);
+    }
+    let mut edges = Vec::new();
+    for _ in 0..face_count {
+        let Some(line) = lines.next() else {
+            break;
+        };
+        let values = line
+            .split_whitespace()
+            .filter_map(|value| value.parse::<usize>().ok())
+            .collect::<Vec<_>>();
+        let Some(count) = values.first().copied() else {
+            continue;
+        };
+        let indexes = values
+            .iter()
+            .skip(1)
+            .take(count)
+            .copied()
+            .collect::<Vec<_>>();
+        for window in indexes.windows(2) {
+            edges.push((window[0], window[1]));
+        }
+        if let (Some(first), Some(last)) = (indexes.first(), indexes.last()) {
+            edges.push((*last, *first));
         }
     }
     Ok((vertices, edges))
@@ -4212,6 +4278,40 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn parses_ply_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-ply-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad.ply");
+        fs::write(
+            &source,
+            "ply
+format ascii 1.0
+element vertex 4
+property float x
+property float y
+property float z
+element face 2
+property list uchar int vertex_indices
+end_header
+-1 -1 0
+1 -1 0
+1 1 0
+-1 1 0
+3 0 1 2
+3 0 2 3
+",
+        )
+        .unwrap();
+        let (vertices, edges) = parse_ply_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
