@@ -745,8 +745,14 @@ struct Aerie {
     video_position_seconds: f64,
     video_playing: bool,
     video_preparing: Option<String>,
+    video_directory: Option<PathBuf>,
+    video_fps: f64,
+    video_stream_offset: f64,
+    video_decoder_complete: bool,
+    video_decode_generation: u64,
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    preview_video_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
     smart_builder_open: bool,
@@ -847,6 +853,20 @@ fn asset_bookmark_url(asset: &Asset) -> Option<String> {
         }
     }
     None
+}
+
+fn scan_video_frames(directory: &std::path::Path) -> Vec<PathBuf> {
+    let mut frames = std::fs::read_dir(directory)
+        .ok()
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| path.extension().is_some_and(|extension| extension == "jpg"))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    frames.sort();
+    frames
 }
 
 fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
@@ -1079,6 +1099,26 @@ impl Aerie {
                             this.select_asset_at_offset(1, true);
                         }
                     }
+                    if let Some(directory) = this.video_directory.clone() {
+                        let frames = scan_video_frames(&directory);
+                        if frames.len() != this.video_frames.len() {
+                            this.video_frames = frames;
+                        }
+                        if !this.video_frames.is_empty() {
+                            this.video_preparing = None;
+                        }
+                        let finished = this
+                            .playback_process
+                            .as_mut()
+                            .and_then(|child| child.try_wait().ok().flatten());
+                        if let Some(status) = finished {
+                            this.playback_process = None;
+                            this.video_decoder_complete = status.success();
+                            if status.success() && this.video_stream_offset == 0.0 {
+                                let _ = std::fs::write(directory.join("complete"), b"complete");
+                            }
+                        }
+                    }
                     let video_active = this.video_playing && !this.video_frames.is_empty();
                     if video_active {
                         let audio_position = this.audio_sink.as_ref().map(|sink| sink.get_pos());
@@ -1097,8 +1137,9 @@ impl Aerie {
                             };
                             this.video_position_seconds = position;
                             let last = this.video_frames.len() - 1;
-                            let target = ((position / duration) * last as f64)
-                                .round()
+                            let stream_position = (position - this.video_stream_offset).max(0.0);
+                            let target = (stream_position * this.video_fps)
+                                .floor()
                                 .clamp(0.0, last as f64)
                                 as usize;
                             this.video_frame_index = target;
@@ -1214,8 +1255,14 @@ impl Aerie {
             video_position_seconds: 0.0,
             video_playing: false,
             video_preparing: None,
+            video_directory: None,
+            video_fps: 12.0,
+            video_stream_offset: 0.0,
+            video_decoder_complete: false,
+            video_decode_generation: 0,
             audio_progress_bounds: Rc::new(RefCell::new(None)),
             video_progress_bounds: Rc::new(RefCell::new(None)),
+            preview_video_progress_bounds: Rc::new(RefCell::new(None)),
             operation_undo: operation_history.undo,
             operation_redo: operation_history.redo,
             smart_builder_open: false,
@@ -4707,6 +4754,75 @@ impl Aerie {
         cx.notify();
     }
 
+    fn spawn_video_decoder(
+        &mut self,
+        source: &std::path::Path,
+        directory: &std::path::Path,
+        fps: f64,
+        offset: f64,
+    ) -> anyhow::Result<()> {
+        if let Some(mut child) = self.playback_process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = std::fs::remove_dir_all(directory);
+        std::fs::create_dir_all(directory)?;
+        let mut command = Command::new("ffmpeg");
+        command.args(["-y", "-v", "error"]);
+        if offset > 0.05 {
+            command.arg("-ss").arg(format!("{offset:.3}"));
+        }
+        command
+            .arg("-i")
+            .arg(source)
+            .args([
+                "-vf",
+                &format!("fps={fps:.3},scale=854:-2"),
+                "-frames:v",
+                "1200",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        self.video_decode_generation += 1;
+        let generation = self.video_decode_generation;
+        command.arg(directory.join(format!("stream-{generation:04}-frame-%04d.jpg")));
+        self.playback_process = Some(command.spawn()?);
+        self.video_stream_offset = offset;
+        self.video_decoder_complete = false;
+        self.video_frames.clear();
+        self.video_frame_index = 0;
+        Ok(())
+    }
+
+    fn restart_video_stream_if_needed(&mut self, position: f64) {
+        if self.video_decoder_complete {
+            return;
+        }
+        let Some(asset_id) = self.playback_asset.clone() else {
+            return;
+        };
+        let Some(asset) = self
+            .assets
+            .iter()
+            .find(|asset| asset.id == asset_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(directory) = self.video_directory.clone() else {
+            return;
+        };
+        if let Err(error) = self.spawn_video_decoder(
+            &asset.managed_path,
+            &directory,
+            self.video_fps,
+            position.max(0.0),
+        ) {
+            self.status = format!("Video seek failed: {error:#}");
+        }
+    }
+
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
         let Some(asset) = self.selected().cloned() else {
             return;
@@ -4753,8 +4869,28 @@ impl Aerie {
             && !self.video_frames.is_empty()
         {
             self.video_playing = !self.video_playing;
-            if self.video_playing && self.video_frame_index + 1 >= self.video_frames.len() {
-                self.video_frame_index = 0;
+            if self.video_playing {
+                if self.video_frame_index + 1 >= self.video_frames.len()
+                    && self
+                        .selected()
+                        .and_then(|asset| asset.duration_seconds)
+                        .is_some_and(|duration| self.video_position_seconds >= duration - 0.1)
+                {
+                    self.video_frame_index = 0;
+                    self.video_position_seconds = 0.0;
+                    if let Some(sink) = &self.audio_sink {
+                        let _ = sink.try_seek(std::time::Duration::ZERO);
+                    }
+                    if !self.video_decoder_complete {
+                        self.restart_video_stream_if_needed(0.0);
+                    }
+                } else if !self.video_decoder_complete && self.playback_process.is_none() {
+                    let position = self.video_position_seconds;
+                    self.restart_video_stream_if_needed(position);
+                }
+            } else if let Some(mut child) = self.playback_process.take() {
+                let _ = child.kill();
+                let _ = child.wait();
             }
             if let Some(sink) = &self.audio_sink {
                 if self.video_playing {
@@ -4784,104 +4920,54 @@ impl Aerie {
         let asset_id = asset.id.clone();
         let asset_name = asset.name.clone();
         let duration = asset.duration_seconds.unwrap_or(0.0);
-        self.video_preparing = Some(asset_id.clone());
-        self.status = format!("Preparing embedded video · {asset_name}");
-        cx.notify();
-        let frame_asset_id = asset_id.clone();
-        let audio_source = source.clone();
-        let ffmpeg_source = source.clone();
-        let task = cx.background_spawn(async move {
-            let directory = root
-                .join("thumbnails")
-                .join("video-playback-v2")
-                .join(&frame_asset_id);
-            let mut frames = std::fs::read_dir(&directory)
-                .ok()
-                .map(|entries| {
-                    entries
-                        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                        .filter(|path| path.extension().is_some_and(|extension| extension == "jpg"))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            frames.sort();
-            if frames.len() < 2 {
-                let _ = std::fs::remove_dir_all(&directory);
-                std::fs::create_dir_all(&directory)?;
-                let fps = if duration > 100.0 {
-                    1200.0 / duration
-                } else {
-                    12.0
-                };
-                let output = directory.join("frame-%04d.jpg");
-                let status = Command::new("ffmpeg")
-                    .args(["-y", "-v", "error", "-i"])
-                    .arg(&ffmpeg_source)
-                    .args([
-                        "-vf",
-                        &format!("fps={fps:.3},scale=854:-2"),
-                        "-frames:v",
-                        "1200",
-                    ])
-                    .arg(&output)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()?;
-                if !status.success() {
-                    anyhow::bail!("ffmpeg could not decode video frames");
-                }
-                frames = std::fs::read_dir(&directory)
-                    .ok()
-                    .map(|entries| {
-                        entries
-                            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                            .filter(|path| {
-                                path.extension().is_some_and(|extension| extension == "jpg")
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                frames.sort();
-            }
-            if frames.is_empty() {
-                anyhow::bail!("video produced no preview frames");
-            }
-            anyhow::Ok(frames)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |app, cx| {
-                app.video_preparing = None;
-                match result {
-                    Ok(frames) => {
-                        app.video_frames = frames;
-                        app.video_frame_index = 0;
-                        app.video_position_seconds = 0.0;
-                        app.video_playing = true;
-                        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
-                            if let Ok(file) = std::fs::File::open(&audio_source) {
-                                if let Ok(decoder) = rodio::Decoder::try_from(file) {
-                                    let sink = rodio::Sink::connect_new(stream.mixer());
-                                    sink.append(decoder);
-                                    sink.play();
-                                    app.audio_sink = Some(sink);
-                                    app.audio_stream = Some(stream);
-                                }
-                            }
-                        }
-                        app.playback_asset = Some(asset_id);
-                        app.status = format!("Playing embedded video · {asset_name}");
-                    }
-                    Err(error) => {
-                        app.status = format!("Video playback failed: {error:#}");
-                    }
-                }
+        let fps = if duration > 100.0 {
+            1200.0 / duration
+        } else {
+            12.0
+        };
+        let directory = root
+            .join("thumbnails")
+            .join("video-stream-v3")
+            .join(&asset_id);
+        let cached_frames = scan_video_frames(&directory);
+        let cached_complete = directory.join("complete").is_file() && !cached_frames.is_empty();
+        self.video_directory = Some(directory.clone());
+        self.video_fps = fps;
+        self.video_stream_offset = 0.0;
+        self.video_decoder_complete = cached_complete;
+        self.video_frames = cached_frames;
+        self.video_frame_index = 0;
+        self.video_position_seconds = 0.0;
+        self.video_playing = true;
+        if cached_complete {
+            self.video_preparing = None;
+        } else {
+            self.video_preparing = Some(asset_id.clone());
+            if let Err(error) = self.spawn_video_decoder(&source, &directory, fps, 0.0) {
+                self.status = format!("Video playback failed: {error:#}");
+                self.video_preparing = None;
                 cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                return;
+            }
+        }
+        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
+            if let Ok(file) = std::fs::File::open(&source) {
+                if let Ok(decoder) = rodio::Decoder::try_from(file) {
+                    let sink = rodio::Sink::connect_new(stream.mixer());
+                    sink.append(decoder);
+                    sink.play();
+                    self.audio_sink = Some(sink);
+                    self.audio_stream = Some(stream);
+                }
+            }
+        }
+        self.playback_asset = Some(asset_id);
+        self.status = if cached_complete {
+            format!("Playing embedded video · {asset_name}")
+        } else {
+            format!("Streaming embedded video · {asset_name}")
+        };
+        cx.notify();
     }
 
     fn seek_audio(&mut self, seconds: f64, cx: &mut Context<Self>) {
@@ -4913,13 +4999,17 @@ impl Aerie {
         else {
             return;
         };
-        let last = self.video_frames.len() - 1;
-        self.video_frame_index = (fraction.clamp(0.0, 1.0) * last as f64).round() as usize;
-        let position = duration * self.video_frame_index as f64 / last as f64;
+        let position = duration * fraction.clamp(0.0, 1.0);
         self.video_position_seconds = position;
+        let last = self.video_frames.len() - 1;
+        let stream_position = (position - self.video_stream_offset).max(0.0);
+        self.video_frame_index = (stream_position * self.video_fps)
+            .floor()
+            .clamp(0.0, last as f64) as usize;
         if let Some(sink) = &self.audio_sink {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
         }
+        self.restart_video_stream_if_needed(position);
         cx.notify();
     }
 
@@ -4934,16 +5024,22 @@ impl Aerie {
         else {
             return;
         };
-        let fps = (self.video_frames.len() - 1) as f64 / duration;
-        let delta = (seconds * fps).round() as isize;
-        let last = self.video_frames.len() - 1;
-        self.video_frame_index =
-            (self.video_frame_index as isize + delta).clamp(0, last as isize) as usize;
-        let position = duration * self.video_frame_index as f64 / last as f64;
+        let current = self
+            .audio_sink
+            .as_ref()
+            .map(|sink| sink.get_pos().as_secs_f64())
+            .unwrap_or(self.video_position_seconds);
+        let position = (current + seconds).clamp(0.0, duration);
         self.video_position_seconds = position;
+        let last = self.video_frames.len() - 1;
+        let stream_position = (position - self.video_stream_offset).max(0.0);
+        self.video_frame_index = (stream_position * self.video_fps)
+            .floor()
+            .clamp(0.0, last as f64) as usize;
         if let Some(sink) = &self.audio_sink {
             let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
         }
+        self.restart_video_stream_if_needed(position);
         cx.notify();
     }
 
@@ -4987,6 +5083,11 @@ impl Aerie {
         self.video_position_seconds = 0.0;
         self.video_playing = false;
         self.video_preparing = None;
+        self.video_directory = None;
+        self.video_fps = 12.0;
+        self.video_stream_offset = 0.0;
+        self.video_decoder_complete = false;
+        self.video_decode_generation = 0;
     }
 
     fn playback_position_seconds(&self, asset: &Asset) -> Option<f64> {
@@ -4999,11 +5100,8 @@ impl Aerie {
                 .as_ref()
                 .map(|sink| sink.get_pos().as_secs_f64());
         }
-        if asset.is_video() && self.video_frames.len() > 1 {
-            let last = self.video_frames.len() - 1;
-            return asset
-                .duration_seconds
-                .map(|duration| duration * self.video_frame_index as f64 / last as f64);
+        if asset.is_video() {
+            return Some(self.video_position_seconds);
         }
         None
     }
@@ -8612,16 +8710,16 @@ impl Aerie {
                             && self.playback_asset.as_deref() == Some(asset.id.as_str())
                             && self.video_frames.len() > 1
                         {
-                            let last = self.video_frames.len() - 1;
-                            let position = asset
-                                .duration_seconds
-                                .map(|duration| {
-                                    duration * self.video_frame_index as f64 / last as f64
-                                })
-                                .unwrap_or(0.0);
+                            let position = self.video_position_seconds;
                             vec![
                                 {
-                                    let progress = self.video_frame_index as f32 / last as f32;
+                                    let progress = asset
+                                        .duration_seconds
+                                        .filter(|duration| *duration > 0.0)
+                                        .map(|duration| {
+                                            (position / duration).clamp(0.0, 1.0) as f32
+                                        })
+                                        .unwrap_or(0.0);
                                     let bounds_cell = self.video_progress_bounds.clone();
                                     let click_bounds = self.video_progress_bounds.clone();
                                     div()
@@ -10216,10 +10314,18 @@ impl Aerie {
             let image_path = frame.or_else(|| asset.thumbnail_path.clone());
             if let Some(path) = image_path {
                 let progress = if playing_here && self.video_frames.len() > 1 {
-                    self.video_frame_index as f32 / (self.video_frames.len() - 1) as f32
+                    asset
+                        .duration_seconds
+                        .filter(|duration| *duration > 0.0)
+                        .map(|duration| {
+                            (self.video_position_seconds / duration).clamp(0.0, 1.0) as f32
+                        })
+                        .unwrap_or(0.0)
                 } else {
                     0.0
                 };
+                let bounds_cell = self.preview_video_progress_bounds.clone();
+                let click_bounds = self.preview_video_progress_bounds.clone();
                 div()
                     .relative()
                     .max_w(px(760.0))
@@ -10239,6 +10345,39 @@ impl Aerie {
                             .bg(rgb(0x3975f5))
                             .into_any_element()
                     }))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(10.0))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    let fraction = click_bounds
+                                        .borrow()
+                                        .map(|bounds| {
+                                            (event.position.x.as_f32() - bounds.origin.x.as_f32())
+                                                / bounds.size.width.as_f32().max(1.0)
+                                        })
+                                        .unwrap_or(0.0);
+                                    cx.stop_propagation();
+                                    this.seek_video_fraction(fraction as f64, cx);
+                                }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        *bounds_cell.borrow_mut() = Some(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                    )
                     .child(
                         div()
                             .absolute()

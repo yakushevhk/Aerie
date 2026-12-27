@@ -119,7 +119,7 @@ The JSON sidecars are redundant exports of database metadata intended for sync, 
 
 ## Roadmap
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are neural semantic models, true Office/design-file layout rendering, deeper plugin hooks, synchronized audio/video transport, material-aware 3D rendering and the deepest application-specific Eagle state compatibility.
+The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are neural semantic models, true Office/design-file layout rendering, deeper plugin hooks, in-process native audio/video decode, material-aware 3D rendering and the deepest application-specific Eagle state compatibility.
 
 ## License
 
