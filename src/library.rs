@@ -2582,9 +2582,304 @@ fn parse_ply_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usiz
     Ok((vertices, edges))
 }
 
+fn binary_fbx_null_record(bytes: &[u8], offset: usize, width: usize) -> bool {
+    bytes
+        .get(offset..offset + width)
+        .is_some_and(|record| record.iter().all(|byte| *byte == 0))
+}
+
+fn binary_fbx_u32(bytes: &[u8], offset: &mut usize) -> Result<u32> {
+    let end = *offset + 4;
+    let value = u32::from_le_bytes(
+        bytes
+            .get(*offset..end)
+            .context("truncated FBX u32")?
+            .try_into()?,
+    );
+    *offset = end;
+    Ok(value)
+}
+
+fn binary_fbx_u64(bytes: &[u8], offset: &mut usize) -> Result<u64> {
+    let end = *offset + 8;
+    let value = u64::from_le_bytes(
+        bytes
+            .get(*offset..end)
+            .context("truncated FBX u64")?
+            .try_into()?,
+    );
+    *offset = end;
+    Ok(value)
+}
+
+fn binary_fbx_array_payload<'a>(
+    bytes: &'a [u8],
+    offset: &mut usize,
+    element_size: usize,
+) -> Result<(usize, Vec<u8>)> {
+    let count = binary_fbx_u32(bytes, offset)? as usize;
+    let encoding = binary_fbx_u32(bytes, offset)?;
+    let compressed_length = binary_fbx_u32(bytes, offset)? as usize;
+    let end = *offset + compressed_length;
+    let compressed = bytes
+        .get(*offset..end)
+        .context("truncated FBX array payload")?;
+    *offset = end;
+    let payload = if encoding == 1 {
+        let mut decoded = Vec::with_capacity(count * element_size);
+        std::io::Read::read_to_end(
+            &mut flate2::read::ZlibDecoder::new(compressed),
+            &mut decoded,
+        )?;
+        decoded
+    } else {
+        compressed.to_vec()
+    };
+    if payload.len() < count * element_size {
+        bail!("truncated decoded FBX array payload");
+    }
+    Ok((count, payload))
+}
+
+fn binary_fbx_property(bytes: &[u8], offset: &mut usize) -> Result<FbxProperty> {
+    let kind = *bytes.get(*offset).context("truncated FBX property")?;
+    *offset += 1;
+    match kind {
+        b'Y' | b'C' => {
+            *offset += if kind == b'Y' { 2 } else { 1 };
+            Ok(FbxProperty::Other)
+        }
+        b'I' => {
+            *offset += 4;
+            Ok(FbxProperty::Other)
+        }
+        b'F' => {
+            *offset += 4;
+            Ok(FbxProperty::Other)
+        }
+        b'D' => {
+            *offset += 8;
+            Ok(FbxProperty::Other)
+        }
+        b'L' => {
+            *offset += 8;
+            Ok(FbxProperty::Other)
+        }
+        b'S' | b'R' => {
+            let length = binary_fbx_u32(bytes, offset)? as usize;
+            *offset += length;
+            Ok(FbxProperty::Other)
+        }
+        b'i' | b'l' | b'f' | b'd' | b'b' => {
+            let element_size = match kind {
+                b'i' | b'f' => 4,
+                b'l' | b'd' => 8,
+                _ => 1,
+            };
+            let (count, payload) = binary_fbx_array_payload(bytes, offset, element_size)?;
+            Ok(match kind {
+                b'i' => FbxProperty::I32Array(
+                    payload
+                        .chunks_exact(4)
+                        .take(count)
+                        .map(|chunk| i32::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .collect(),
+                ),
+                b'l' => FbxProperty::I64Array(
+                    payload
+                        .chunks_exact(8)
+                        .take(count)
+                        .map(|chunk| i64::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .collect(),
+                ),
+                b'f' => FbxProperty::F32Array(
+                    payload
+                        .chunks_exact(4)
+                        .take(count)
+                        .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .collect(),
+                ),
+                b'd' => FbxProperty::F64Array(
+                    payload
+                        .chunks_exact(8)
+                        .take(count)
+                        .map(|chunk| f64::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .collect(),
+                ),
+                _ => FbxProperty::Other,
+            })
+        }
+        _ => bail!("unsupported FBX property type {}", kind as char),
+    }
+}
+
+fn binary_fbx_node(bytes: &[u8], offset: &mut usize, wide: bool) -> Result<Option<BinaryFbxNode>> {
+    let null_width = if wide { 25 } else { 13 };
+    if binary_fbx_null_record(bytes, *offset, null_width) {
+        return Ok(None);
+    }
+    let (end, property_count, property_length) = if wide {
+        (
+            binary_fbx_u64(bytes, offset)? as usize,
+            binary_fbx_u64(bytes, offset)? as usize,
+            binary_fbx_u64(bytes, offset)? as usize,
+        )
+    } else {
+        (
+            binary_fbx_u32(bytes, offset)? as usize,
+            binary_fbx_u32(bytes, offset)? as usize,
+            binary_fbx_u32(bytes, offset)? as usize,
+        )
+    };
+    let name_length = *bytes.get(*offset).context("truncated FBX node name")? as usize;
+    *offset += 1;
+    let name = String::from_utf8_lossy(
+        bytes
+            .get(*offset..*offset + name_length)
+            .context("truncated FBX node name")?,
+    )
+    .to_string();
+    *offset += name_length;
+    let properties_end = *offset + property_length;
+    let mut properties = Vec::new();
+    for _ in 0..property_count {
+        if *offset >= properties_end {
+            break;
+        }
+        properties.push(binary_fbx_property(bytes, offset)?);
+    }
+    *offset = properties_end;
+    let mut children = Vec::new();
+    while *offset < end {
+        if binary_fbx_null_record(bytes, *offset, null_width) {
+            *offset += null_width;
+            break;
+        }
+        let Some(child) = binary_fbx_node(bytes, offset, wide)? else {
+            break;
+        };
+        children.push(child);
+    }
+    *offset = end.min(bytes.len());
+    Ok(Some(BinaryFbxNode {
+        name,
+        properties,
+        children,
+    }))
+}
+
+fn binary_fbx_positions(node: &BinaryFbxNode) -> Option<Vec<f64>> {
+    let property = node.properties.first()?;
+    match property {
+        FbxProperty::F32Array(values) => Some(values.iter().map(|value| *value as f64).collect()),
+        FbxProperty::F64Array(values) => Some(values.clone()),
+        _ => None,
+    }
+}
+
+fn binary_fbx_indices(node: &BinaryFbxNode) -> Option<Vec<isize>> {
+    let property = node.properties.first()?;
+    match property {
+        FbxProperty::I32Array(values) => Some(values.iter().map(|value| *value as isize).collect()),
+        FbxProperty::I64Array(values) => Some(values.iter().map(|value| *value as isize).collect()),
+        _ => None,
+    }
+}
+
+fn collect_binary_fbx_geometry(
+    nodes: &[BinaryFbxNode],
+    vertices: &mut Vec<[f32; 3]>,
+    edges: &mut Vec<(usize, usize)>,
+) {
+    for node in nodes {
+        if node.name == "Geometry" {
+            let positions = node
+                .children
+                .iter()
+                .find(|child| child.name == "Vertices")
+                .and_then(binary_fbx_positions);
+            let indices = node
+                .children
+                .iter()
+                .find(|child| child.name == "PolygonVertexIndex")
+                .and_then(binary_fbx_indices);
+            if let (Some(positions), Some(indices)) = (positions, indices) {
+                let base = vertices.len();
+                vertices.extend(
+                    positions
+                        .chunks_exact(3)
+                        .map(|chunk| [chunk[0] as f32, chunk[1] as f32, chunk[2] as f32]),
+                );
+                let mut polygon = Vec::new();
+                for raw in indices {
+                    let end = raw < 0;
+                    let index = if end { !raw } else { raw } as usize + base;
+                    polygon.push(index);
+                    if end {
+                        for window in polygon.windows(2) {
+                            edges.push((window[0], window[1]));
+                        }
+                        if let (Some(first), Some(last)) = (polygon.first(), polygon.last()) {
+                            edges.push((*last, *first));
+                        }
+                        polygon.clear();
+                    }
+                }
+            }
+        }
+        collect_binary_fbx_geometry(&node.children, vertices, edges);
+    }
+}
+
+fn parse_binary_fbx_wireframe(bytes: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
+    if bytes.len() < 27 || !bytes.starts_with(b"Kaydara FBX Binary") {
+        bail!("invalid binary FBX header");
+    }
+    let version = u32::from_le_bytes(bytes[23..27].try_into()?);
+    let wide = version >= 7500;
+    let null_width = if wide { 25 } else { 13 };
+    let mut offset = 27;
+    let mut nodes = Vec::new();
+    while offset + null_width <= bytes.len() {
+        if binary_fbx_null_record(bytes, offset, null_width) {
+            break;
+        }
+        let Some(node) = binary_fbx_node(bytes, &mut offset, wide)? else {
+            break;
+        };
+        nodes.push(node);
+    }
+    let mut vertices = Vec::new();
+    let mut edges = Vec::new();
+    collect_binary_fbx_geometry(&nodes, &mut vertices, &mut edges);
+    if vertices.len() < 2 || edges.is_empty() {
+        bail!("binary FBX mesh is incomplete");
+    }
+    Ok((vertices, edges))
+}
+
+#[derive(Debug)]
+enum FbxProperty {
+    I32Array(Vec<i32>),
+    I64Array(Vec<i64>),
+    F32Array(Vec<f32>),
+    F64Array(Vec<f64>),
+    Other,
+}
+
+#[derive(Debug)]
+struct BinaryFbxNode {
+    name: String,
+    properties: Vec<FbxProperty>,
+    children: Vec<BinaryFbxNode>,
+}
+
 fn parse_fbx_wireframe(source: &Path) -> Result<(Vec<[f32; 3]>, Vec<(usize, usize)>)> {
-    let text = fs::read_to_string(source)
-        .map_err(|error| anyhow::anyhow!("binary FBX wireframes are unsupported: {error}"))?;
+    let bytes = fs::read(source)?;
+    if bytes.starts_with(b"Kaydara FBX Binary") {
+        return parse_binary_fbx_wireframe(&bytes);
+    }
+    let text = String::from_utf8(bytes).context("FBX is neither binary nor valid ASCII")?;
     let array = |name: &str| -> Result<Vec<f64>> {
         let pattern = format!(r"(?s){name}\s*:\s*\*?\d*\s*\{{\s*a:\s*(.*?)\}}");
         let body = regex::Regex::new(&pattern)?
@@ -4232,6 +4527,111 @@ mod tests {
         output.extend(b"BIN\0");
         output.extend(binary);
         output
+    }
+
+    fn binary_fbx_fixture() -> Vec<u8> {
+        fn finish_node(
+            output: &mut Vec<u8>,
+            start: usize,
+            property_count: u32,
+            property_length: u32,
+        ) {
+            let end = output.len() as u32;
+            output[start..start + 4].copy_from_slice(&end.to_le_bytes());
+            output[start + 4..start + 8].copy_from_slice(&property_count.to_le_bytes());
+            output[start + 8..start + 12].copy_from_slice(&property_length.to_le_bytes());
+            let name_start = start + 13;
+            let name_length = output[name_start..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(0);
+            let _ = name_length;
+        }
+
+        fn compressed_array_property(kind: u8, values: &[u8], count: u32) -> Vec<u8> {
+            use std::io::Write as _;
+            let mut encoder =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            encoder.write_all(values).unwrap();
+            let compressed = encoder.finish().unwrap();
+            let mut property = vec![kind];
+            property.extend(count.to_le_bytes());
+            property.extend(1_u32.to_le_bytes());
+            property.extend((compressed.len() as u32).to_le_bytes());
+            property.extend(compressed);
+            property
+        }
+
+        fn leaf_node(output: &mut Vec<u8>, name: &str, property: &[u8]) {
+            let start = output.len();
+            output.extend([0_u8; 13]);
+            output[start + 12] = name.len() as u8;
+            output.extend(name.as_bytes());
+            output.extend(property);
+            finish_node(output, start, 1, property.len() as u32);
+        }
+
+        fn array_property(kind: u8, values: &[u8], count: u32) -> Vec<u8> {
+            let mut property = vec![kind];
+            property.extend(count.to_le_bytes());
+            property.extend(0_u32.to_le_bytes());
+            property.extend((values.len() as u32).to_le_bytes());
+            property.extend(values);
+            property
+        }
+
+        let mut positions = Vec::new();
+        for value in [
+            -1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0,
+        ] {
+            positions.extend((value as f64).to_le_bytes());
+        }
+        let mut indices = Vec::new();
+        for value in [0_i32, 1, -3, 0, 2, -4] {
+            indices.extend(value.to_le_bytes());
+        }
+
+        let mut output = b"Kaydara FBX Binary    ".to_vec();
+        output.extend(7400_u32.to_le_bytes());
+        let objects_start = output.len();
+        output.extend([0_u8; 13]);
+        output[objects_start + 12] = "Objects".len() as u8;
+        output.extend(b"Objects");
+        let geometry_start = output.len();
+        output.extend([0_u8; 13]);
+        output[geometry_start + 12] = "Geometry".len() as u8;
+        output.extend(b"Geometry");
+        leaf_node(
+            &mut output,
+            "Vertices",
+            &compressed_array_property(b'd', &positions, 12),
+        );
+        leaf_node(
+            &mut output,
+            "PolygonVertexIndex",
+            &array_property(b'i', &indices, 6),
+        );
+        output.extend([0_u8; 13]);
+        finish_node(&mut output, geometry_start, 0, 0);
+        output.extend([0_u8; 13]);
+        finish_node(&mut output, objects_start, 0, 0);
+        output.extend([0_u8; 13]);
+        output
+    }
+
+    #[test]
+    fn parses_binary_fbx_wireframe_and_generates_thumbnail() {
+        let root = std::env::temp_dir().join(format!("aerie-binary-fbx-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("quad-binary.fbx");
+        fs::write(&source, binary_fbx_fixture()).unwrap();
+        let (vertices, edges) = parse_fbx_wireframe(&source).unwrap();
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(edges.len(), 6);
+        let thumbnail = root.join("thumbnail.jpg");
+        model_preview_thumbnail(&source, &thumbnail).unwrap();
+        assert!(thumbnail.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
