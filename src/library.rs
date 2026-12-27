@@ -265,7 +265,26 @@ impl Library {
                     imported.url = source_asset.url.clone();
                     imported.trashed = source_asset.trashed;
                     imported.modified_at = source_asset.modified_at;
+                    imported.order = source_asset.order.clone();
+                    imported.pinned = source_asset.pinned.clone();
+                    imported.duration_seconds = source_asset.duration_seconds;
+                    imported.camera = source_asset.camera.clone();
+                    imported.iso = source_asset.iso;
+                    imported.aperture = source_asset.aperture;
+                    imported.focal_length = source_asset.focal_length;
+                    imported.shutter_speed = source_asset.shutter_speed;
+                    imported.captured_at = source_asset.captured_at;
+                    imported.bpm = source_asset.bpm;
                     self.update_asset(&imported)?;
+                    if let Some(metadata) =
+                        source.source_metadata(&source_asset.id).map(Value::Object)
+                    {
+                        self.save_source_metadata(&imported.id, &metadata);
+                    }
+                    for mut comment in source.comments(&source_asset.id)? {
+                        comment.asset_id = imported.id.clone();
+                        self.save_comment(&comment)?;
+                    }
                     report.imported += 1;
                 }
                 Err(error) => report.errors.push(format!(
@@ -273,6 +292,33 @@ impl Library {
                     source_asset.managed_path.display()
                 )),
             }
+        }
+        for entry in source.folder_entries()? {
+            let _ = self.save_folder_entry(&entry);
+        }
+        for folder in source.smart_folders()? {
+            let _ = self.save_smart_folder(&folder);
+        }
+        for tag in source.tag_entries()? {
+            let _ = self.upsert_tag(&tag.name, tag.starred);
+        }
+        for group in source.tag_groups()? {
+            let _ = self.save_tag_group(&group);
+        }
+        let mut quick_access = self.quick_access().unwrap_or_default();
+        for item in source.quick_access()? {
+            if !quick_access
+                .iter()
+                .any(|existing| existing.kind == item.kind && existing.id == item.id)
+            {
+                quick_access.push(item);
+            }
+        }
+        let _ = self.save_quick_access(&quick_access);
+        let source_icon = root.join("icon.png");
+        let target_icon = self.root.join("icon.png");
+        if source_icon.exists() && !target_icon.exists() {
+            let _ = fs::copy(source_icon, target_icon);
         }
         Ok(report)
     }
@@ -7001,7 +7047,10 @@ Geometry: {
         asset.folders = vec!["Archive/Print".into()];
         asset.notes = "merged note".into();
         asset.url = "https://example.com/merged".into();
+        asset.order.insert("Archive/Print".into(), 0.5);
         source.update_asset(&asset).unwrap();
+        source.add_comment(&asset.id, "merged comment").unwrap();
+        fs::write(source_root.join("icon.png"), b"icon").unwrap();
         drop(source);
 
         let mut target = Library::open(target_root.clone()).unwrap();
@@ -7014,6 +7063,13 @@ Geometry: {
         assert_eq!(persisted[0].folders, vec!["Archive/Print"]);
         assert_eq!(persisted[0].notes, "merged note");
         assert_eq!(persisted[0].url, "https://example.com/merged");
+        assert_eq!(persisted[0].order.get("Archive/Print").copied(), Some(0.5));
+        assert_eq!(target.comments(&persisted[0].id).unwrap().len(), 1);
+        assert_eq!(
+            target.comments(&persisted[0].id).unwrap()[0].text,
+            "merged comment"
+        );
+        assert!(target_root.join("icon.png").exists());
         let _ = fs::remove_dir_all(target_root);
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(seed_dir);
