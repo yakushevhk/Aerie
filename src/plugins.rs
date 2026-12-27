@@ -633,12 +633,20 @@ const item = JSON.parse(itemJson);
             if libc::setpgid(0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            let limit = libc::rlimit {
-                rlim_cur: MAX_PLUGIN_THUMBNAIL_BYTES,
-                rlim_max: MAX_PLUGIN_THUMBNAIL_BYTES,
-            };
-            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
-                return Err(std::io::Error::last_os_error());
+            let limits = [
+                (libc::RLIMIT_FSIZE, MAX_PLUGIN_THUMBNAIL_BYTES),
+                (libc::RLIMIT_CPU, 20),
+                (libc::RLIMIT_NOFILE, 128),
+                (libc::RLIMIT_CORE, 0),
+            ];
+            for (resource, value) in limits {
+                let limit = libc::rlimit {
+                    rlim_cur: value,
+                    rlim_max: value,
+                };
+                if libc::setrlimit(resource, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -1037,6 +1045,61 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("output is too large"));
+        assert!(!destination.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sandboxed_thumbnail_hook_enforces_open_file_limits() {
+        if Command::new("bwrap")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-sandbox-nofile-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            r#"module.exports = async ({ dest }) => {
+  const fs = require('fs');
+  const handles = [];
+  for (let index = 0; index < 180; index += 1) {
+    handles.push(fs.openSync(`${dest}.${index}`, 'w'));
+  }
+  fs.writeFileSync(dest, 'should not reach this point');
+  return { width: 1, height: 1 };
+};"#,
+        )
+        .unwrap();
+        let source = root.join("input.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
+        let destination = root.join("out.png");
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        let error = run_thumbnail_hook_with_timeout(
+            &hook,
+            &source,
+            &destination,
+            "xtest",
+            "input.xtest",
+            5_000,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("EMFILE"),
+            "unexpected error: {error:#}"
+        );
         assert!(!destination.exists());
         let _ = std::fs::remove_dir_all(root);
     }
