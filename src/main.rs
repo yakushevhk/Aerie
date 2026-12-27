@@ -385,6 +385,10 @@ struct Aerie {
     bpm_filter_input: Entity<InputState>,
     camera_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
+    unlocked_folders: HashSet<String>,
+    password_folder: Option<String>,
+    password_input: Entity<InputState>,
+    password_status: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -418,6 +422,8 @@ impl Aerie {
         let new_tag_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tag or old -> new"));
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
+        let password_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Folder password"));
         let duration_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
         let size_filter_input =
@@ -557,6 +563,10 @@ impl Aerie {
             bpm_filter_input,
             camera_filter_input,
             editing_comment: None,
+            unlocked_folders: HashSet::new(),
+            password_folder: None,
+            password_input,
+            password_status: String::new(),
             _subscriptions: vec![
                 search_events,
                 duration_filter_events,
@@ -569,9 +579,17 @@ impl Aerie {
 
     fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
+        let locked_folders = self.locked_folder_names();
         let mut assets: Vec<Asset> = self
             .assets
             .iter()
+            .filter(|asset| {
+                !asset.folders.iter().any(|folder| {
+                    locked_folders
+                        .iter()
+                        .any(|locked| folder == locked || folder.starts_with(&format!("{locked}/")))
+                })
+            })
             .filter(|asset| self.matches_sidebar(asset, &duplicate_hashes))
             .filter(|asset| self.kind_filter.matches(asset))
             .filter(|asset| asset.rating >= self.minimum_rating)
@@ -781,6 +799,143 @@ impl Aerie {
         self.selected_asset
             .as_ref()
             .and_then(|id| self.assets.iter().find(|asset| &asset.id == id))
+    }
+
+    fn locked_folder_names(&self) -> HashSet<String> {
+        let Some(library) = &self.library else {
+            return HashSet::new();
+        };
+        let entries = library.folder_entries().unwrap_or_default();
+        let locked_roots = entries
+            .iter()
+            .filter(|entry| entry.password.is_some())
+            .map(|entry| entry.name.clone())
+            .collect::<Vec<_>>();
+        entries
+            .iter()
+            .filter(|entry| {
+                locked_roots.iter().any(|locked| {
+                    entry.name == *locked || entry.name.starts_with(&format!("{locked}/"))
+                })
+            })
+            .map(|entry| entry.name.clone())
+            .filter(|name| {
+                !self
+                    .unlocked_folders
+                    .iter()
+                    .any(|unlocked| name == unlocked || name.starts_with(&format!("{unlocked}/")))
+            })
+            .collect()
+    }
+
+    fn folder_is_locked(&self, folder: &str) -> bool {
+        self.locked_folder_names().contains(folder)
+    }
+
+    fn unlock_password_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.password_folder.clone() else {
+            return;
+        };
+        let password = self.password_input.read(cx).value();
+        let Some(library) = &self.library else {
+            return;
+        };
+        let entry = library
+            .folder_entries()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|entry| entry.name == folder);
+        let Some(entry) = entry else {
+            self.password_status = "Folder not found".into();
+            cx.notify();
+            return;
+        };
+        if entry.password.is_none() {
+            if password.trim().is_empty() {
+                self.password_status = "Enter a password to protect this folder".into();
+            } else {
+                use base64::Engine as _;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(password.as_bytes());
+                let mut entry = entry;
+                entry.password = Some(encoded);
+                if let Some(library) = self.library.as_mut() {
+                    match library.save_folder_entry(&entry) {
+                        Ok(_) => {
+                            self.unlocked_folders.remove(&folder);
+                            self.password_folder = None;
+                            self.password_status.clear();
+                            self.status = format!("Folder protected · {folder}");
+                            self.reload_assets(cx);
+                        }
+                        Err(error) => self.password_status = format!("Protect failed: {error:#}"),
+                    }
+                }
+            }
+        } else if entry.password.as_deref().is_some_and(|stored| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(stored)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .as_deref()
+                == Some(password.as_str())
+        }) {
+            self.unlocked_folders.insert(folder.clone());
+            self.password_folder = None;
+            self.password_status.clear();
+            self.status = format!("Folder unlocked · {folder}");
+        } else {
+            self.password_status = entry
+                .password_tips
+                .map(|tips| format!("Wrong password · hint: {tips}"))
+                .unwrap_or_else(|| "Wrong password".into());
+        }
+        cx.notify();
+    }
+
+    fn reset_folder_password(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.password_folder.clone() else {
+            return;
+        };
+        let password = self.password_input.read(cx).value();
+        let Some(entry) = self.library.as_ref().and_then(|library| {
+            library
+                .folder_entries()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|entry| entry.name == folder)
+        }) else {
+            return;
+        };
+        let valid = entry.password.as_deref().is_some_and(|stored| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(stored)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .as_deref()
+                == Some(password.as_str())
+        });
+        if !valid {
+            self.password_status = "Enter current password to reset protection".into();
+            cx.notify();
+            return;
+        }
+        let mut entry = entry;
+        entry.password = None;
+        entry.password_tips = None;
+        if let Some(library) = self.library.as_mut() {
+            match library.save_folder_entry(&entry) {
+                Ok(_) => {
+                    self.password_folder = None;
+                    self.password_status.clear();
+                    self.status = format!("Folder password removed · {folder}");
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.password_status = format!("Reset failed: {error:#}"),
+            }
+        }
+        cx.notify();
     }
 
     fn folder_counts(&self) -> Vec<(String, usize)> {
@@ -2366,6 +2521,8 @@ impl Aerie {
                             .rsplit_once('/')
                             .map(|(parent, _)| parent.to_string()),
                         tags: Vec::new(),
+                        password: None,
+                        password_tips: None,
                     });
                 entry.tags = tag_text
                     .split(',')
@@ -3029,6 +3186,25 @@ impl Aerie {
                                     })),
                             ),
                     )
+                    .children(if let SidebarSelection::Folder(folder) = &self.selection {
+                        vec![
+                            Button::new("protect-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Protect / unlock selected folder")
+                                .on_click(cx.listener({
+                                    let folder = folder.clone();
+                                    move |this, _, _, cx| {
+                                        this.password_folder = Some(folder.clone());
+                                        this.password_status.clear();
+                                        cx.notify();
+                                    }
+                                }))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
                     .child(
                         v_flex()
                             .id("folder-list")
@@ -3040,10 +3216,15 @@ impl Aerie {
                                 |(index, (folder, count))| {
                                     let row_id = SharedString::from(format!("folder-row-{index}"));
                                     let depth = folder.matches('/').count();
-                                    let label = folder.rsplit('/').next().unwrap_or(&folder);
+                                    let base_label = folder.rsplit('/').next().unwrap_or(&folder);
+                                    let label = if self.folder_is_locked(&folder) {
+                                        format!("{base_label} [locked]")
+                                    } else {
+                                        base_label.to_string()
+                                    };
                                     self.nav_row_dynamic(
                                         row_id,
-                                        label,
+                                        &label,
                                         count,
                                         SidebarSelection::Folder(folder.clone()),
                                         depth,
@@ -3128,6 +3309,12 @@ impl Aerie {
                 rgb(0x4a4e56)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
+                if let SidebarSelection::Folder(folder) = &selection {
+                    if this.folder_is_locked(folder) {
+                        this.password_folder = Some(folder.clone());
+                        this.password_status.clear();
+                    }
+                }
                 this.selection = selection.clone();
                 this.selected_color = None;
                 cx.notify();
@@ -4291,6 +4478,113 @@ impl Aerie {
             .into_any_element()
     }
 
+    fn password_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let folder = self.password_folder.clone()?;
+        let entry = self.library.as_ref().and_then(|library| {
+            library
+                .folder_entries()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|entry| entry.name == folder)
+        });
+        let protected = entry.as_ref().is_some_and(|entry| entry.password.is_some());
+        let hint = entry
+            .as_ref()
+            .and_then(|entry| entry.password_tips.clone())
+            .unwrap_or_else(|| "No hint".into());
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .child(
+                    v_flex()
+                        .id("password-panel")
+                        .w(px(360.0))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(0xffffff))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if protected {
+                                    "Locked folder"
+                                } else {
+                                    "Protect folder"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x626873))
+                                .child(folder.clone()),
+                        )
+                        .child(Input::new(&self.password_input).small())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x8a8f99))
+                                .child(if protected {
+                                    if self.password_status.is_empty() {
+                                        format!("Hint: {hint}")
+                                    } else {
+                                        self.password_status.clone()
+                                    }
+                                } else if self.password_status.is_empty() {
+                                    "Uses Eagle-compatible folder lock metadata; this is access control, not encryption.".into()
+                                } else {
+                                    self.password_status.clone()
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("password-submit")
+                                        .primary()
+                                        .xsmall()
+                                        .label(if protected { "Unlock" } else { "Protect" })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.unlock_password_folder(cx)
+                                        })),
+                                )
+                                .children(if protected {
+                                    vec![
+                                        Button::new("password-reset")
+                                            .outline()
+                                            .xsmall()
+                                            .label("Remove lock")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.reset_folder_password(cx)
+                                            }))
+                                            .into_any_element(),
+                                    ]
+                                } else {
+                                    Vec::new()
+                                })
+                                .child(
+                                    Button::new("password-cancel")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.password_folder = None;
+                                            this.password_status.clear();
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+    }
+
     fn preview_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.preview_open {
             return None;
@@ -4522,6 +4816,7 @@ impl Render for Aerie {
                     ),
             )
             .children(self.preview_overlay(cx))
+            .children(self.password_overlay(cx))
     }
 }
 

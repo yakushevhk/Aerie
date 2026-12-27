@@ -538,9 +538,9 @@ fn handle(
             }
             if let Some(tags) = body_json.get("tags").and_then(Value::as_array) {
                 let folder_name = if new_name.is_empty() {
-                    old_name
+                    old_name.clone()
                 } else {
-                    new_name
+                    new_name.clone()
                 };
                 let mut entry = library
                     .folder_entries()?
@@ -551,12 +551,46 @@ fn handle(
                         name: folder_name,
                         parent: None,
                         tags: Vec::new(),
+                        password: None,
+                        password_tips: None,
                     });
                 entry.tags = tags
                     .iter()
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect();
+                library.save_folder_entry(&entry)?;
+            }
+            if body_json.get("password").is_some() || body_json.get("passwordTips").is_some() {
+                let folder_name = if new_name.is_empty() {
+                    old_name.clone()
+                } else {
+                    new_name.clone()
+                };
+                let mut entry = library
+                    .folder_entries()?
+                    .into_iter()
+                    .find(|entry| entry.name == folder_name)
+                    .unwrap_or(crate::model::FolderEntry {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        name: folder_name,
+                        parent: None,
+                        tags: Vec::new(),
+                        password: None,
+                        password_tips: None,
+                    });
+                if let Some(password) = body_json.get("password") {
+                    entry.password = password
+                        .as_str()
+                        .filter(|password| !password.is_empty())
+                        .map(str::to_string);
+                }
+                if let Some(tips) = body_json.get("passwordTips") {
+                    entry.password_tips = tips
+                        .as_str()
+                        .filter(|tips| !tips.is_empty())
+                        .map(str::to_string);
+                }
                 library.save_folder_entry(&entry)?;
             }
             Ok(json!({ "updated": true }))
@@ -1478,6 +1512,9 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "name": entry.name,
                 "parent": entry.parent,
                 "tags": entry.tags,
+                "password": entry.password,
+                "passwordTips": entry.password_tips,
+                "isLocked": entry.password.is_some(),
                 "count": count,
             })
         })

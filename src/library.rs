@@ -89,7 +89,9 @@ impl Library {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
                 parent TEXT,
-                tags_json TEXT NOT NULL DEFAULT '[]'
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                password TEXT,
+                password_tips TEXT
             );
             CREATE TABLE IF NOT EXISTS tag_entries (
                 name TEXT PRIMARY KEY,
@@ -344,7 +346,8 @@ impl Library {
                 }
             }
         }
-        let folders = eagle_folder_tree(&folder_ids);
+        let entries = self.folder_entries().unwrap_or_default();
+        let folders = eagle_folder_tree(&folder_ids, &entries);
         let pack = json!({
             "images": images,
             "folders": folders,
@@ -629,13 +632,15 @@ impl Library {
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,parent,tags_json FROM folder_entries ORDER BY name")?;
+            .prepare("SELECT id,name,parent,tags_json,password,password_tips FROM folder_entries ORDER BY name")?;
         let rows = stmt.query_map([], |row| {
             Ok(FolderEntry {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 parent: row.get(2)?,
                 tags: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
+                password: row.get(4)?,
+                password_tips: row.get(5)?,
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -655,6 +660,8 @@ impl Library {
                 parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
                 name,
                 tags: Vec::new(),
+                password: None,
+                password_tips: None,
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -663,13 +670,15 @@ impl Library {
 
     pub fn save_folder_entry(&mut self, entry: &FolderEntry) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)
-             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json",
+            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips) VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips",
             params![
                 entry.id,
                 entry.name,
                 entry.parent,
                 serde_json::to_string(&entry.tags)?,
+                entry.password,
+                entry.password_tips,
             ],
         )?;
         self.apply_folder_auto_tags(&entry.name)
@@ -733,6 +742,8 @@ impl Library {
             name: full_name,
             parent: derived_parent,
             tags: Vec::new(),
+            password: None,
+            password_tips: None,
         };
         self.conn.execute(
             "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
@@ -2757,6 +2768,16 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
                             .collect()
                     })
                     .unwrap_or_default(),
+                password: folder
+                    .get("password")
+                    .and_then(Value::as_str)
+                    .filter(|password| !password.is_empty())
+                    .map(str::to_string),
+                password_tips: folder
+                    .get("passwordTips")
+                    .and_then(Value::as_str)
+                    .filter(|tips| !tips.is_empty())
+                    .map(str::to_string),
             });
             child_prefix = display;
         }
@@ -2799,9 +2820,13 @@ fn shutter_text(value: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn eagle_folder_tree(folder_ids: &std::collections::HashMap<String, String>) -> Vec<Value> {
+fn eagle_folder_tree(
+    folder_ids: &std::collections::HashMap<String, String>,
+    entries: &[FolderEntry],
+) -> Vec<Value> {
     fn children_at(
         folder_ids: &std::collections::HashMap<String, String>,
+        entries: &[FolderEntry],
         parent: Option<&str>,
     ) -> Vec<Value> {
         let mut names = folder_ids
@@ -2817,16 +2842,20 @@ fn eagle_folder_tree(folder_ids: &std::collections::HashMap<String, String>) -> 
             .into_iter()
             .map(|name| {
                 let leaf = name.rsplit('/').next().unwrap_or(&name);
+                let entry = entries.iter().find(|entry| entry.name == name);
                 json!({
                     "id": folder_ids.get(&name).cloned().unwrap_or_else(|| stable_catalog_id("folder", &name)),
                     "name": leaf,
-                    "children": children_at(folder_ids, Some(&name)),
+                    "children": children_at(folder_ids, entries, Some(&name)),
                     "isExpand": true,
+                    "tags": entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
+                    "password": entry.and_then(|entry| entry.password.clone()),
+                    "passwordTips": entry.and_then(|entry| entry.password_tips.clone()),
                 })
             })
             .collect()
     }
-    children_at(folder_ids, None)
+    children_at(folder_ids, entries, None)
 }
 
 fn json_object_with_folder(folder: Option<Value>) -> Value {
@@ -2968,7 +2997,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
@@ -2999,6 +3028,14 @@ mod tests {
         assert_eq!(comments[0].width, Some(8.0));
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
+        let folder_entry = library
+            .folder_entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == "Inspiration")
+            .unwrap();
+        assert_eq!(folder_entry.password.as_deref(), Some("c2VjcmV0"));
+        assert_eq!(folder_entry.password_tips.as_deref(), Some("hint"));
         let smart_folders = library.smart_folders().unwrap();
         let parent = smart_folders
             .iter()
@@ -3144,6 +3181,8 @@ mod tests {
                 name: "Projects/Print".into(),
                 parent: Some("Projects".into()),
                 tags: vec!["print-ready".into()],
+                password: None,
+                password_tips: None,
             })
             .unwrap();
         let persisted = &library.assets().unwrap()[0];
