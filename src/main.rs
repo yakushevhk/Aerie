@@ -39,16 +39,16 @@ enum PreviewDragAction {
 
 #[derive(Clone, Debug)]
 struct AssetDrag {
-    asset_id: String,
+    asset_ids: Vec<String>,
     source_index: usize,
     name: String,
     position: gpui::Point<gpui::Pixels>,
 }
 
 impl AssetDrag {
-    fn new(asset_id: String, source_index: usize, name: String) -> Self {
+    fn new(asset_ids: Vec<String>, source_index: usize, name: String) -> Self {
         Self {
-            asset_id,
+            asset_ids,
             source_index,
             name,
             position: Default::default(),
@@ -692,14 +692,17 @@ impl Aerie {
         }
     }
 
-    fn reorder_manual_asset(
+    fn reorder_manual_assets(
         &mut self,
-        dragged_id: String,
+        dragged_ids: Vec<String>,
         source_index: usize,
         target_id: String,
         cx: &mut Context<Self>,
     ) {
-        if dragged_id == target_id || !matches!(self.selection, SidebarSelection::Folder(_)) {
+        if dragged_ids.is_empty()
+            || dragged_ids.iter().any(|id| id == &target_id)
+            || !matches!(self.selection, SidebarSelection::Folder(_))
+        {
             return;
         }
         let mut entry = self.selected_folder_entry().unwrap_or_else(|| {
@@ -720,72 +723,118 @@ impl Aerie {
         });
         let folder_id = entry.id.clone();
         let mut ordered = self.active_assets();
-        let Some(source_position) = ordered.iter().position(|asset| asset.id == dragged_id) else {
-            return;
-        };
-        if source_position != source_index {
-            // The index carried by the drag payload is only a hint after filtering changes.
+        let mut moving = Vec::new();
+        let mut source_positions = Vec::new();
+        for id in &dragged_ids {
+            if let Some(position) = ordered.iter().position(|asset| asset.id == *id) {
+                source_positions.push(position);
+                moving.push(ordered[position].clone());
+            }
         }
+        if moving.is_empty() {
+            return;
+        }
+        moving.sort_by_key(|asset| {
+            ordered
+                .iter()
+                .position(|candidate| candidate.id == asset.id)
+                .unwrap_or(usize::MAX)
+        });
+        let first_source_position = source_positions
+            .iter()
+            .copied()
+            .min()
+            .unwrap_or(source_index);
+        let original_target_position = ordered
+            .iter()
+            .position(|asset| asset.id == target_id)
+            .unwrap_or(0);
+        let moving_ids: HashSet<String> = moving.iter().map(|asset| asset.id.clone()).collect();
+        ordered.retain(|asset| !moving_ids.contains(&asset.id));
         let Some(target_position) = ordered.iter().position(|asset| asset.id == target_id) else {
             return;
         };
-        let moving = ordered.remove(source_position);
-        let target_position = ordered
-            .iter()
-            .position(|asset| asset.id == target_id)
-            .unwrap_or(target_position.min(ordered.len()));
-        let insertion = if source_position < target_position {
+        let insertion = if first_source_position < original_target_position {
             target_position + 1
         } else {
             target_position
-        };
-        ordered.insert(insertion.min(ordered.len()), moving.clone());
+        }
+        .min(ordered.len());
+        for (offset, asset) in moving.iter().cloned().enumerate() {
+            ordered.insert((insertion + offset).min(ordered.len()), asset);
+        }
 
         let order_value = |asset: &Asset| {
-            asset
-                .order
-                .get(&folder_id)
-                .copied()
-                .unwrap_or_else(|| asset.imported_at.timestamp_millis() as f64)
+            asset.order.get(&folder_id).copied().unwrap_or_else(|| {
+                asset
+                    .modified_at
+                    .unwrap_or(asset.imported_at)
+                    .timestamp_millis() as f64
+            })
         };
         let previous = insertion
             .checked_sub(1)
             .and_then(|index| ordered.get(index))
             .map(order_value);
-        let next = ordered.get(insertion + 1).map(order_value);
+        let next = ordered.get(insertion + moving.len()).map(order_value);
         let sort_increase = entry.sort_increase.unwrap_or(true);
-        let mut new_order = match (previous, next) {
-            (Some(previous), Some(next)) => (previous + next) / 2.0,
-            (Some(previous), None) => {
-                if sort_increase {
-                    previous - 1.0
-                } else {
-                    previous + 1.0
-                }
-            }
-            (None, Some(next)) => {
-                if sort_increase {
-                    next + 1.0
-                } else {
-                    next - 1.0
-                }
-            }
-            (None, None) => 0.0,
+        let count = moving.len() as f64;
+        let mut new_orders = match (previous, next) {
+            (Some(previous), Some(next)) => moving
+                .iter()
+                .enumerate()
+                .map(|(index, _)| previous + (next - previous) * (index + 1) as f64 / (count + 1.0))
+                .collect::<Vec<_>>(),
+            (Some(previous), None) => moving
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    if sort_increase {
+                        previous - (index + 1) as f64
+                    } else {
+                        previous + (index + 1) as f64
+                    }
+                })
+                .collect(),
+            (None, Some(next)) => moving
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    if sort_increase {
+                        next + count - index as f64
+                    } else {
+                        next - count + index as f64
+                    }
+                })
+                .collect(),
+            (None, None) => moving
+                .iter()
+                .enumerate()
+                .map(|(index, _)| index as f64)
+                .collect(),
         };
         let collided = match (previous, next) {
             (Some(previous), Some(next)) => {
                 let lower = previous.min(next);
                 let upper = previous.max(next);
-                !(new_order > lower && new_order < upper)
+                new_orders
+                    .iter()
+                    .any(|order| !(*order > lower && *order < upper))
             }
-            _ => !new_order.is_finite(),
+            _ => new_orders.iter().any(|order| !order.is_finite()),
         };
         if collided {
-            new_order = if sort_increase {
-                (ordered.len() - insertion) as f64
-            } else {
-                insertion as f64
-            };
+            new_orders = moving
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    if sort_increase {
+                        (ordered.len() - insertion - index) as f64
+                    } else {
+                        (insertion + index) as f64
+                    }
+                })
+                .collect();
         }
 
         if entry.order_by.as_deref() != Some("MANUAL") {
@@ -811,13 +860,18 @@ impl Aerie {
                 library.update_asset(&asset)
             })
         } else {
-            let mut asset = moving;
-            asset.order.insert(folder_id, new_order);
-            library.update_asset(&asset)
+            moving
+                .iter()
+                .zip(new_orders.iter())
+                .try_for_each(|(asset, order)| {
+                    let mut asset = asset.clone();
+                    asset.order.insert(folder_id.clone(), *order);
+                    library.update_asset(&asset)
+                })
         };
         match result {
             Ok(()) => {
-                self.status = "Manual order updated".into();
+                self.status = format!("Manual order updated · {} assets", moving.len());
                 self.reload_assets(cx);
             }
             Err(error) => self.status = format!("Manual ordering failed: {error:#}"),
@@ -4645,7 +4699,17 @@ impl Aerie {
         let id = asset.id.clone();
         let drop_target_id = asset.id.clone();
         let title = asset.name.clone();
-        let drag = AssetDrag::new(asset.id.clone(), index, title.clone());
+        let mut drag_ids = self.selected_ids();
+        if !drag_ids.iter().any(|id| id == &asset.id) {
+            drag_ids.clear();
+            drag_ids.push(asset.id.clone());
+        }
+        let drag_label = if drag_ids.len() > 1 {
+            format!("{} assets", drag_ids.len())
+        } else {
+            title.clone()
+        };
+        let drag = AssetDrag::new(drag_ids, index, drag_label);
         let detail = if let Some(duration) = asset.duration_seconds {
             let mut detail = format_duration(duration);
             if let Some(bpm) = asset.bpm {
@@ -4685,8 +4749,8 @@ impl Aerie {
                 cx.new(|_| info.clone().position(position))
             })
             .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
-                this.reorder_manual_asset(
-                    drag.asset_id.clone(),
+                this.reorder_manual_assets(
+                    drag.asset_ids.clone(),
                     drag.source_index,
                     drop_target_id.clone(),
                     cx,
