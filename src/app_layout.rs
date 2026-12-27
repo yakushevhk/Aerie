@@ -1455,9 +1455,9 @@ impl Aerie {
                     this.search_all = !this.search_all;
                     this.save_preferences();
                     this.status = if this.search_all {
-                        "Search scope: whole library".into()
+                        tr("Search scope: whole library").into()
                     } else {
-                        "Search scope: current view".into()
+                        tr("Search scope: current view").into()
                     };
                     cx.notify();
                 }))
