@@ -3058,6 +3058,21 @@ impl Aerie {
         self.reload_assets(cx);
     }
 
+    fn move_to_folder(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder_input.read(cx).value().trim().to_string();
+        if folder.is_empty() {
+            return;
+        }
+        self.mutate_selected(cx, |asset| {
+            asset.folders = vec![folder.clone()];
+        });
+        if let Some(library) = self.library.as_mut() {
+            let _ = library.apply_folder_auto_tags(&folder);
+        }
+        self.status = format!("Moved selection to {folder}");
+        self.reload_assets(cx);
+    }
+
     fn copy_folders(&mut self, cx: &mut Context<Self>) {
         let Some(asset) = self.selected() else {
             return;
@@ -6809,6 +6824,15 @@ impl Aerie {
                                     .xsmall()
                                     .label("Add")
                                     .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                            )
+                            .child(
+                                Button::new("move-folder")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Move")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.move_to_folder(cx)),
+                                    ),
                             )
                             .child(
                                 Button::new("copy-folders")
