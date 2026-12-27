@@ -51,6 +51,20 @@ The default library is stored at:
 ~/.local/share/aerie/default.aerielib
 ```
 
+## Custom shortcuts
+
+Global shortcut overrides can be placed in `~/.local/share/aerie/shortcuts.json` as a JSON object keyed by action name. Example:
+
+```json
+{
+  "QuickSearchOpen": "ctrl-k",
+  "TogglePreview": "ctrl-space",
+  "UndoImageEdit": "ctrl-u"
+}
+```
+
+Available action names are `NextAsset`, `PreviousAsset`, `TogglePreview`, `ClosePreview`, `TrashSelection`, `SelectAllAssets`, `FocusSearch`, `QuickSearchOpen`, `PasteImport`, `ToggleFilterPanel`, `ResetFilterPanel`, `CopyTagsShortcut`, `PasteTagsShortcut`, `LayoutGridMode`, `LayoutJustifiedMode`, `LayoutWaterfallMode`, `LayoutListMode`, `ViewAllMode`, `ViewUnfiledMode`, `ViewUntaggedMode`, `ViewRecentMode`, `ViewRandomMode`, `ViewTrashMode`, `ZoomInShortcut`, `ZoomOutShortcut`, `ZoomActualSize`, `OpenSelectedAsset`, `ToggleSidebarPanel`, `ToggleInspectorPanel`, `ToggleAllPanels`, `UndoImageEdit` and `RedoImageEdit`. Invalid entries fall back to the default binding.
+
 ## Local API
 
 When the desktop app is running:
