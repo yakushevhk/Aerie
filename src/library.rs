@@ -179,6 +179,9 @@ impl Library {
                 [],
             )?;
         }
+        if !column_exists(&conn, "folder_entries", "position")? {
+            conn.execute("ALTER TABLE folder_entries ADD COLUMN position INTEGER", [])?;
+        }
         if !column_exists(&conn, "assets", "palette_ratios_json")? {
             conn.execute(
                 "ALTER TABLE assets ADD COLUMN palette_ratios_json TEXT NOT NULL DEFAULT '[]'",
@@ -983,7 +986,7 @@ impl Library {
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase FROM folder_entries ORDER BY name")?;
+            .prepare("SELECT id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase FROM folder_entries ORDER BY position IS NULL, position, name")?;
         let rows = stmt.query_map([], |row| {
             Ok(FolderEntry {
                 id: row.get(0)?,
@@ -1008,6 +1011,7 @@ impl Library {
                 }
             }
         }
+        derived.sort();
         for name in derived {
             entries.push(FolderEntry {
                 id: stable_catalog_id("folder", &name),
@@ -1021,13 +1025,20 @@ impl Library {
                 sort_increase: None,
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
 
     pub fn save_folder_entry(&mut self, entry: &FolderEntry) -> Result<()> {
+        let position = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position)+1,0) FROM folder_entries",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0);
         self.conn.execute(
-            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase,position) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips,cover_id=excluded.cover_id,order_by=excluded.order_by,sort_increase=excluded.sort_increase",
             params![
                 entry.id,
@@ -1039,9 +1050,29 @@ impl Library {
                 entry.cover_id,
                 entry.order_by,
                 entry.sort_increase.map(|value| value as i64),
+                position,
             ],
         )?;
         self.apply_folder_auto_tags(&entry.name)
+    }
+
+    pub fn move_folder(&mut self, name: &str, direction: i32) -> Result<()> {
+        let mut entries = self.folder_entries()?;
+        let Some(index) = entries.iter().position(|entry| entry.name == name) else {
+            bail!("folder not found");
+        };
+        let target = index as i32 + direction;
+        if target < 0 || target as usize >= entries.len() {
+            return Ok(());
+        }
+        entries.swap(index, target as usize);
+        for (position, entry) in entries.iter().enumerate() {
+            self.conn.execute(
+                "UPDATE folder_entries SET position=?2 WHERE name=?1",
+                params![entry.name, position as i64],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn apply_folder_auto_tags(&mut self, folder_name: &str) -> Result<()> {
@@ -6463,6 +6494,38 @@ mod tests {
                 .map(|group| group.id)
                 .collect::<Vec<_>>(),
             vec!["two", "one"]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reorders_folder_entries() {
+        let root = std::env::temp_dir().join(format!("aerie-folder-order-test-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        for name in ["alpha", "beta"] {
+            library
+                .save_folder_entry(&FolderEntry {
+                    id: name.into(),
+                    name: name.into(),
+                    parent: None,
+                    tags: vec![],
+                    password: None,
+                    password_tips: None,
+                    cover_id: None,
+                    order_by: None,
+                    sort_increase: None,
+                })
+                .unwrap();
+        }
+        library.move_folder("beta", -1).unwrap();
+        assert_eq!(
+            library
+                .folder_entries()
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>(),
+            vec!["beta", "alpha"]
         );
         let _ = fs::remove_dir_all(root);
     }

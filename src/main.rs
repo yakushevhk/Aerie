@@ -4872,6 +4872,22 @@ impl Aerie {
         cx.notify()
     }
 
+    fn move_selected_folder(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let SidebarSelection::Folder(folder) = self.selection.clone() else {
+            return;
+        };
+        if let Some(library) = self.library.as_mut() {
+            match library.move_folder(&folder, direction) {
+                Ok(()) => {
+                    self.status = format!("Folder reordered · {folder}");
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Folder reorder failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn rename_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let SidebarSelection::Folder(old_name) = self.selection.clone() else {
             return;
@@ -5988,6 +6004,22 @@ impl Aerie {
                                         cx.notify();
                                     }
                                 }))
+                                .into_any_element(),
+                            Button::new("move-folder-up")
+                                .ghost()
+                                .xsmall()
+                                .label("Move up")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.move_selected_folder(-1, cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("move-folder-down")
+                                .ghost()
+                                .xsmall()
+                                .label("Move down")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.move_selected_folder(1, cx)),
+                                )
                                 .into_any_element(),
                             Button::new("rename-selected-folder")
                                 .ghost()
