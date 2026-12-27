@@ -693,6 +693,18 @@ impl Aerie {
                             cx,
                         ))
                         .child(item(
+                            "context-export-files",
+                            "Export to Computer",
+                            Rc::new(|this, _, cx| this.export_selected_files(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-export-eaglepack",
+                            "Export as .eaglepack",
+                            Rc::new(|this, _, cx| this.export_selected_eaglepack(cx)),
+                            cx,
+                        ))
+                        .child(item(
                             "context-export-csv",
                             "Export to CSV",
                             Rc::new(|this, _, cx| this.export_selected_csv(cx)),

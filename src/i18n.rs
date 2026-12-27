@@ -200,6 +200,8 @@ pub fn tr(english: &'static str) -> &'static str {
         "Edit smart folder…" => "Редактировать умную папку…",
         "Export selected…" => "Экспортировать выбранное…",
         "Export to CSV" => "Экспорт в CSV",
+        "Export to Computer" => "Экспорт на компьютер",
+        "Export as .eaglepack" => "Экспорт как .eaglepack",
         "Find similar" => "Найти похожие",
         "Move to trash" => "В корзину",
         "Open containing folder" => "Открыть содержащую папку",
