@@ -8,6 +8,7 @@ use chrono::{Duration, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -833,6 +834,7 @@ struct Aerie {
     smart_parent_index: usize,
     editing_smart_folder: Option<String>,
     url_import_open: bool,
+    library_actions_open: bool,
     status: String,
     search_input: Entity<InputState>,
     color_filter_input: Entity<InputState>,
@@ -1476,6 +1478,7 @@ impl Aerie {
             smart_parent_index: 0,
             editing_smart_folder: None,
             url_import_open: false,
+            library_actions_open: false,
             status,
             search_input,
             color_filter_input,
@@ -6888,67 +6891,93 @@ impl Aerie {
                     ))
                     .child(self.nav_row("nav-trash", "Trash", trash, SidebarSelection::Trash, cx))
                     .child(
-                        Button::new("switch-library")
+                        Button::new("toggle-library-actions")
                             .ghost()
                             .xsmall()
-                            .label("Open library…")
-                            .on_click(cx.listener(|this, _, _, cx| this.switch_library(cx))),
-                    )
-                    .child(
-                        Button::new("backup-library")
-                            .ghost()
-                            .xsmall()
-                            .label("Backup library…")
-                            .on_click(cx.listener(|this, _, _, cx| this.backup_library(cx))),
-                    )
-                    .child(
-                        Button::new("set-library-icon")
-                            .ghost()
-                            .xsmall()
-                            .label("Set library icon…")
-                            .on_click(cx.listener(|this, _, _, cx| this.set_library_icon(cx))),
-                    )
-                    .child(
-                        Button::new("open-auto-import")
-                            .ghost()
-                            .xsmall()
-                            .label("Auto-import folder…")
+                            .label(if self.library_actions_open {
+                                "Library tools ▾"
+                            } else {
+                                "Library tools ▸"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(library) = this.library.as_ref() {
-                                    let directory = auto_import_dir(&library.root);
-                                    let _ = std::fs::create_dir_all(&directory);
-                                    cx.open_with_system(&directory);
-                                    this.status = format!(
-                                        "Drop files into auto-import folder · {}",
-                                        directory.display()
-                                    );
-                                    cx.notify();
-                                }
+                                this.library_actions_open = !this.library_actions_open;
+                                cx.notify();
                             })),
                     )
-                    .child(
-                        Button::new("edit-shortcuts")
-                            .ghost()
-                            .xsmall()
-                            .label("Keyboard shortcuts…")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_shortcut_editor(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("open-plugins")
-                            .ghost()
-                            .xsmall()
-                            .label("Plugins…")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(port) = this.api_port {
-                                    cx.open_url(&format!("http://127.0.0.1:{port}/plugins/"));
-                                } else {
-                                    this.status =
-                                        "Plugin host unavailable · API is not running".into();
-                                }
-                            })),
-                    )
+                    .when(self.library_actions_open, |parent| {
+                        parent
+                            .child(
+                                Button::new("switch-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Open library…")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.switch_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("backup-library")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Backup library…")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.backup_library(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("set-library-icon")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Set library icon…")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.set_library_icon(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("open-auto-import")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Auto-import folder…")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(library) = this.library.as_ref() {
+                                            let directory = auto_import_dir(&library.root);
+                                            let _ = std::fs::create_dir_all(&directory);
+                                            cx.open_with_system(&directory);
+                                            this.status = format!(
+                                                "Drop files into auto-import folder · {}",
+                                                directory.display()
+                                            );
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("edit-shortcuts")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Keyboard shortcuts…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_shortcut_editor(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("open-plugins")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Plugins…")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(port) = this.api_port {
+                                            cx.open_url(&format!(
+                                                "http://127.0.0.1:{port}/plugins/"
+                                            ));
+                                        } else {
+                                            this.status =
+                                                "Plugin host unavailable · API is not running"
+                                                    .into();
+                                        }
+                                    })),
+                            )
+                    })
                     .children(
                         if matches!(
                             self.selection,
