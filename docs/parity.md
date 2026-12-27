@@ -33,7 +33,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | 3D model previews | Partial | Pure-Rust OBJ, STL, COLLADA, ASCII/binary FBX, ASCII PLY, 3DS, 3MF, basic IFC polyloop and indexed GLB wireframe thumbnails; material rendering remains missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
 | Image conversion | Implemented | Raster assets can be converted in place to WebP/PNG/JPEG through UI and API |
-| Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, and Eaglepack export/import roundtrip preserving item IDs, comments, folder IDs, covers, ordering metadata and folder locks |
+| Export/Eaglepack/CSV | Implemented | Batch export of managed originals, `metadata.csv`, Eagle-compatible `.library` export, and Eaglepack export/import roundtrip preserving item IDs, comments, smart folders, folder IDs, covers, ordering metadata and folder locks |
 | Plugin API/MCP | Partial | Streamable-HTTP MCP endpoint exposes library search/import/update/info tools; browser/plugin manifest hooks remain missing |
 | AI semantic search | Partial | Compact local vector embeddings with synonym/color-aware text ranking and visual embeddings; no neural CLIP-class model yet |
 | Cloud sync/sharing | Not planned as a backend | Open file format is intended to be sync-tool friendly |

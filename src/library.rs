@@ -299,6 +299,9 @@ impl Library {
         if let Some(quick_access) = pack.get("quickAccess").cloned() {
             library_metadata["quickAccess"] = quick_access;
         }
+        if let Some(smart_folders) = pack.get("smartFolders").cloned() {
+            library_metadata["smartFolders"] = smart_folders;
+        }
         if library_metadata
             .get("folders")
             .and_then(Value::as_array)
@@ -367,6 +370,9 @@ impl Library {
             }
             if let Some(quick_access) = pack.get("quickAccess").cloned() {
                 library_metadata["quickAccess"] = quick_access;
+            }
+            if let Some(smart_folders) = pack.get("smartFolders").cloned() {
+                library_metadata["smartFolders"] = smart_folders;
             }
             fs::write(
                 destination.join("metadata.json"),
@@ -527,9 +533,11 @@ impl Library {
             .into_iter()
             .map(|item| json!({ "type": item.kind, "id": item.id }))
             .collect::<Vec<_>>();
+        let smart_folders = eagle_smart_folder_tree(&self.smart_folders().unwrap_or_default());
         let pack = json!({
             "images": images,
             "folders": folders,
+            "smartFolders": smart_folders,
             "tagsGroups": tag_groups,
             "quickAccess": quick_access,
         });
@@ -4237,6 +4245,220 @@ fn shutter_text(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+fn eagle_smart_value(value: &str) -> Value {
+    serde_json::from_str(value).unwrap_or_else(|_| Value::from(value))
+}
+
+fn eagle_numeric_value(value: &str) -> Value {
+    if let Ok(values) = serde_json::from_str::<Vec<f64>>(value) {
+        return serde_json::to_value(values).unwrap_or_else(|_| Value::from(value));
+    }
+    value
+        .parse::<f64>()
+        .map(Value::from)
+        .unwrap_or_else(|_| Value::from(value))
+}
+
+fn eagle_string_method(op: &str) -> &'static str {
+    match op {
+        "equals" => "equal",
+        "starts_with" => "startWith",
+        "ends_with" => "endWith",
+        "contains" => "contain",
+        "not_contains" => "uncontain",
+        "not_equals" => "unequal",
+        "empty" => "empty",
+        "not_empty" => "not-empty",
+        "regex" => "regex",
+        _ => "contain",
+    }
+}
+
+fn eagle_numeric_method(op: &str) -> &'static str {
+    match op {
+        "equals" => "=",
+        "gt" => ">",
+        "gte" => ">=",
+        "lt" => "<",
+        "lte" => "<=",
+        "not_equals" => "unequal",
+        "between" => "between",
+        _ => "=",
+    }
+}
+
+fn eagle_scaled_numeric_value(value: &str, divisor: f64) -> Value {
+    let scale = |number: f64| Value::from((number / divisor * 1000.0).round() / 1000.0);
+    if let Ok(values) = serde_json::from_str::<Vec<f64>>(value) {
+        return Value::Array(values.into_iter().map(scale).collect());
+    }
+    value
+        .parse::<f64>()
+        .map(scale)
+        .unwrap_or_else(|_| Value::from(value))
+}
+
+fn eagle_rule_from_smart(rule: &SmartRule) -> Option<Value> {
+    let mut output = serde_json::Map::new();
+    let array_or_string = || eagle_smart_value(&rule.value);
+    let numeric = || eagle_numeric_value(&rule.value);
+    match rule.field.as_str() {
+        "name" | "url" | "camera" => {
+            output.insert("property".into(), Value::from(rule.field.clone()));
+            output.insert("method".into(), Value::from(eagle_string_method(&rule.op)));
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "notes" => {
+            output.insert("property".into(), Value::from("annotation"));
+            output.insert("method".into(), Value::from(eagle_string_method(&rule.op)));
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "tag" => {
+            output.insert("property".into(), Value::from("tags"));
+            output.insert(
+                "method".into(),
+                Value::from(match rule.op.as_str() {
+                    "intersection" | "union" | "identity" => rule.op.clone(),
+                    "set_equal" => "equal".into(),
+                    "empty" => "empty".into(),
+                    "not_empty" => "not-empty".into(),
+                    _ => "union".into(),
+                }),
+            );
+            output.insert("value".into(), array_or_string());
+        }
+        "folder"
+            if matches!(
+                rule.op.as_str(),
+                "intersection" | "union" | "identity" | "set_equal" | "empty" | "not_empty"
+            ) =>
+        {
+            output.insert("property".into(), Value::from("folders"));
+            output.insert(
+                "method".into(),
+                Value::from(match rule.op.as_str() {
+                    "intersection" | "union" | "identity" => rule.op.clone(),
+                    "set_equal" => "equal".into(),
+                    "empty" => "empty".into(),
+                    "not_empty" => "not-empty".into(),
+                    _ => "union".into(),
+                }),
+            );
+            output.insert("value".into(), array_or_string());
+        }
+        "folder" => {
+            output.insert("property".into(), Value::from("folderName"));
+            output.insert("method".into(), Value::from(eagle_string_method(&rule.op)));
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "width" | "height" => {
+            output.insert("property".into(), Value::from(rule.field.clone()));
+            output.insert("method".into(), Value::from(eagle_numeric_method(&rule.op)));
+            output.insert("value".into(), numeric());
+        }
+        "size" => {
+            output.insert("property".into(), Value::from("fileSize"));
+            output.insert("method".into(), Value::from(eagle_numeric_method(&rule.op)));
+            output.insert("unit".into(), Value::from("mb"));
+            output.insert(
+                "value".into(),
+                eagle_scaled_numeric_value(&rule.value, 1024.0 * 1024.0),
+            );
+        }
+        "duration" => {
+            output.insert("property".into(), Value::from("duration"));
+            output.insert("method".into(), Value::from(eagle_numeric_method(&rule.op)));
+            output.insert("unit".into(), Value::from("s"));
+            output.insert("value".into(), numeric());
+        }
+        "rating" => {
+            output.insert("property".into(), Value::from("rating"));
+            output.insert(
+                "method".into(),
+                Value::from(if rule.op == "contains" {
+                    "contain"
+                } else {
+                    eagle_numeric_method(&rule.op)
+                }),
+            );
+            output.insert("value".into(), array_or_string());
+        }
+        "type" => {
+            output.insert("property".into(), Value::from("type"));
+            output.insert(
+                "method".into(),
+                Value::from(if rule.op == "not_equals" {
+                    "unequal"
+                } else {
+                    "equal"
+                }),
+            );
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "shape" => {
+            output.insert("property".into(), Value::from("shape"));
+            output.insert("method".into(), Value::from(eagle_string_method(&rule.op)));
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "createTime" | "btime" | "timestamp" | "mtime" | "color" => {
+            output.insert("property".into(), Value::from(rule.field.clone()));
+            output.insert("method".into(), Value::from(rule.op.clone()));
+            output.insert("value".into(), array_or_string());
+        }
+        "fontActivated" => {
+            output.insert("property".into(), Value::from("fontActivated"));
+            output.insert("method".into(), Value::from(rule.op.clone()));
+            output.insert("value".into(), Value::from(rule.value.clone()));
+        }
+        "bpm" | "iso" | "aperture" | "focalLength" | "shutter" => {
+            output.insert("property".into(), Value::from(rule.field.clone()));
+            output.insert("method".into(), Value::from(eagle_numeric_method(&rule.op)));
+            output.insert("value".into(), numeric());
+        }
+        _ => return None,
+    }
+    Some(Value::Object(output))
+}
+
+fn eagle_smart_folder_tree(folders: &[SmartFolder]) -> Vec<Value> {
+    fn children_at(folders: &[SmartFolder], parent: Option<&str>) -> Vec<Value> {
+        folders
+            .iter()
+            .filter(|folder| folder.parent.as_deref() == parent)
+            .map(|folder| {
+                let conditions = if folder.conditions.is_empty() {
+                    vec![json!({
+                        "match": if folder.match_any { "OR" } else { "AND" },
+                        "boolean": "TRUE",
+                        "rules": folder.rules.iter().filter_map(eagle_rule_from_smart).collect::<Vec<_>>(),
+                    })]
+                } else {
+                    folder
+                        .conditions
+                        .iter()
+                        .map(|condition| {
+                            json!({
+                                "match": condition.match_mode,
+                                "boolean": condition.boolean,
+                                "rules": condition.rules.iter().filter_map(eagle_rule_from_smart).collect::<Vec<_>>(),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                };
+                json!({
+                    "id": folder.id,
+                    "name": folder.name,
+                    "conditions": conditions,
+                    "children": children_at(folders, Some(&folder.id)),
+                    "orderBy": folder.order_by,
+                    "sortIncrease": folder.sort_increase,
+                })
+            })
+            .collect()
+    }
+    children_at(folders, None)
+}
+
 fn eagle_folder_tree(
     folder_ids: &std::collections::HashMap<String, String>,
     entries: &[FolderEntry],
@@ -4675,6 +4897,22 @@ mod tests {
                 id: "FOLDERPRINT".into(),
             }])
             .unwrap();
+        source
+            .save_smart_folder(&SmartFolder {
+                id: "SMARTPRINT".into(),
+                name: "Print five stars".into(),
+                parent: None,
+                match_any: false,
+                rules: vec![SmartRule {
+                    field: "rating".into(),
+                    op: "equals".into(),
+                    value: "5".into(),
+                }],
+                conditions: vec![],
+                order_by: Some("RATING".into()),
+                sort_increase: Some(false),
+            })
+            .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
         source.export_eaglepack(&[asset.clone()], &pack).unwrap();
         let archive_file = fs::File::open(&pack).unwrap();
@@ -4689,6 +4927,16 @@ mod tests {
         assert_eq!(print_folder["orderBy"], "MANUAL");
         assert_eq!(print_folder["sortIncrease"], true);
         assert_eq!(pack_json["images"][0]["id"], asset.id);
+        let smart_json = pack_json["smartFolders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|folder| folder["id"] == "SMARTPRINT")
+            .expect("exported smart folder");
+        assert_eq!(
+            smart_json["conditions"][0]["rules"][0]["property"],
+            "rating"
+        );
 
         let mut target = Library::open(target_root.clone()).unwrap();
         let report = target.import_paths(&[pack]).unwrap();
@@ -4722,6 +4970,16 @@ mod tests {
                 id: "FOLDERPRINT".into()
             }]
         );
+        let smart = target
+            .smart_folders()
+            .unwrap()
+            .into_iter()
+            .find(|folder| folder.id == "SMARTPRINT")
+            .expect("roundtripped smart folder");
+        assert_eq!(smart.order_by.as_deref(), Some("RATING"));
+        assert_eq!(smart.sort_increase, Some(false));
+        assert_eq!(smart.conditions[0].rules[0].field, "rating");
+
         let eagle_export = seed_dir.join("exported.library");
         source
             .export_eagle_library(&[asset.clone()], &eagle_export)
@@ -4743,6 +5001,13 @@ mod tests {
         assert_eq!(report.imported, 1);
         assert_eq!(report.assets[0].folders, vec!["Inspiration/Print"]);
         assert_eq!(report.assets[0].tags, vec!["pack", "print-ready"]);
+        assert!(
+            reexported
+                .smart_folders()
+                .unwrap()
+                .into_iter()
+                .any(|folder| folder.id == "SMARTPRINT")
+        );
         let _ = fs::remove_dir_all(reexported_root);
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);

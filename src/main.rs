@@ -3623,7 +3623,7 @@ impl Aerie {
                             });
                             app.status = if failed == 0 {
                                 format!(
-                                    "Exported {exported} assets{}{}",
+                                    "Exported {exported} assets{}{}{}",
                                     if metadata_written { " + metadata.csv" } else { "" },
                                     if pack_written { " + selection.eaglepack" } else { "" },
                                     if eagle_library_written { " + eagle-library" } else { "" }
