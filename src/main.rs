@@ -3507,6 +3507,29 @@ impl Aerie {
         cx.notify();
     }
 
+    fn seek_video(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        if self.video_frames.len() < 2 {
+            return;
+        }
+        let Some(duration) = self
+            .selected()
+            .and_then(|asset| asset.duration_seconds)
+            .filter(|duration| *duration > 0.0)
+        else {
+            return;
+        };
+        let fps = (self.video_frames.len() - 1) as f64 / duration;
+        let delta = (seconds * fps).round() as isize;
+        let last = self.video_frames.len() - 1;
+        self.video_frame_index =
+            (self.video_frame_index as isize + delta).clamp(0, last as isize) as usize;
+        let position = duration * self.video_frame_index as f64 / last as f64;
+        if let Some(sink) = &self.audio_sink {
+            let _ = sink.try_seek(std::time::Duration::from_secs_f64(position));
+        }
+        cx.notify();
+    }
+
     fn seek_audio_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
         let Some(sink) = &self.audio_sink else {
             return;
@@ -6526,6 +6549,54 @@ impl Aerie {
                                             .map(format_duration)
                                             .unwrap_or_else(|| "--:--".into()),
                                         volume * 100.0
+                                    ))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                    .children(
+                        if asset.is_video()
+                            && self.playback_asset.as_deref() == Some(asset.id.as_str())
+                            && self.video_frames.len() > 1
+                        {
+                            let last = self.video_frames.len() - 1;
+                            let position = asset
+                                .duration_seconds
+                                .map(|duration| {
+                                    duration * self.video_frame_index as f64 / last as f64
+                                })
+                                .unwrap_or(0.0);
+                            vec![
+                                Button::new("video-seek-back")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("-5s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_video(-5.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                Button::new("video-seek-forward")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("+5s")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.seek_video(5.0, cx)),
+                                    )
+                                    .into_any_element(),
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x777d89))
+                                    .child(format!(
+                                        "{} / {} · frame {}/{}",
+                                        format_duration(position),
+                                        asset
+                                            .duration_seconds
+                                            .map(format_duration)
+                                            .unwrap_or_else(|| "--:--".into()),
+                                        self.video_frame_index + 1,
+                                        self.video_frames.len()
                                     ))
                                     .into_any_element(),
                             ]
