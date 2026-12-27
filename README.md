@@ -12,7 +12,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
 - Search by filename, notes, tags, folders and extension
-- Filter by kind, rating, color, shape, duration, file size, dimensions, dates, annotation state, BPM, camera, folder, tag, trash and duplicates
+- Filter by kind (including bookmarks), rating, color, shape, duration, file size, dimensions, dates, annotation state, BPM, camera, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
 - Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and permanent deletion
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations

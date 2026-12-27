@@ -1920,11 +1920,14 @@ impl Library {
             design_archive_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if is_model_extension(&asset.extension) {
             model_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx") {
+        } else if matches!(asset.extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else if matches!(asset.extension.as_str(), "doc" | "xls" | "ppt") {
             legacy_office_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
-        } else if matches!(asset.extension.as_str(), "txt" | "md" | "csv") {
+        } else if matches!(
+            asset.extension.as_str(),
+            "txt" | "md" | "csv" | "url" | "html" | "mhtml"
+        ) {
             text_preview_thumbnail(&asset.managed_path, &thumb_path).is_ok()
         } else {
             imagemagick_thumbnail(&asset.managed_path, &thumb_path).is_ok()
@@ -2485,7 +2488,7 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx") {
+        } else if matches!(extension.as_str(), "docx" | "xlsx" | "pptx" | "potx") {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if office_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2495,7 +2498,10 @@ impl Library {
                     thumbnail_path = Some(thumb_path);
                 }
             }
-        } else if matches!(extension.as_str(), "txt" | "md" | "csv") {
+        } else if matches!(
+            extension.as_str(),
+            "txt" | "md" | "csv" | "url" | "html" | "mhtml"
+        ) {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
             if text_preview_thumbnail(&managed_path, &thumb_path).is_ok() {
                 if let Ok(image) = image::open(&thumb_path) {
@@ -2515,17 +2521,37 @@ impl Library {
                     | "jxl"
                     | "jfif"
                     | "heif"
+                    | "hif"
+                    | "icns"
+                    | "hdr"
+                    | "exr"
+                    | "tga"
+                    | "dds"
+                    | "insp"
                     | "psd"
+                    | "psdt"
+                    | "psb"
                     | "ai"
+                    | "ait"
                     | "eps"
                     | "cr2"
                     | "cr3"
+                    | "crw"
                     | "nef"
+                    | "nrw"
                     | "arw"
                     | "dng"
                     | "rw2"
                     | "orf"
                     | "raf"
+                    | "raw"
+                    | "3fr"
+                    | "erf"
+                    | "srw"
+                    | "sr2"
+                    | "pef"
+                    | "x3f"
+                    | "mrw"
             )
         {
             let thumb_path = self.root.join("thumbnails").join(format!("{id}.jpg"));
@@ -4354,7 +4380,24 @@ fn imagemagick_dimensions(source: &Path) -> Option<(u32, u32)> {
 fn is_video_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "mp4" | "mov" | "webm" | "mkv" | "m4v" | "avi" | "flv" | "ts" | "mts" | "m2ts" | "3gp"
+        "mp4"
+            | "mov"
+            | "webm"
+            | "mkv"
+            | "m4v"
+            | "avi"
+            | "flv"
+            | "ts"
+            | "mts"
+            | "m2ts"
+            | "3gp"
+            | "mpg"
+            | "wmv"
+            | "f4v"
+            | "360"
+            | "afx"
+            | "eva"
+            | "vap"
     )
 }
 
@@ -4514,7 +4557,24 @@ fn audio_bpm_from_ffprobe(source: &Path) -> Option<f64> {
 fn is_raw_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "cr2" | "cr3" | "nef" | "arw" | "dng" | "rw2" | "orf" | "raf"
+        "cr2"
+            | "cr3"
+            | "crw"
+            | "nef"
+            | "nrw"
+            | "arw"
+            | "dng"
+            | "rw2"
+            | "orf"
+            | "raf"
+            | "raw"
+            | "3fr"
+            | "erf"
+            | "srw"
+            | "sr2"
+            | "pef"
+            | "x3f"
+            | "mrw"
     )
 }
 
@@ -4692,7 +4752,7 @@ pub(crate) fn palette_details_from_image(image: &image::DynamicImage) -> (Vec<St
 fn is_raster_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
+        "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
     )
 }
 

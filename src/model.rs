@@ -57,6 +57,8 @@ impl Asset {
             self.extension.as_str(),
             "jpg"
                 | "jpeg"
+                | "jpe"
+                | "jfif"
                 | "png"
                 | "gif"
                 | "webp"
@@ -65,6 +67,16 @@ impl Asset {
                 | "tif"
                 | "tiff"
                 | "avif"
+                | "jxl"
+                | "heic"
+                | "heif"
+                | "hif"
+                | "icns"
+                | "hdr"
+                | "exr"
+                | "tga"
+                | "dds"
+                | "insp"
                 | "svg"
         )
     }
@@ -72,7 +84,24 @@ impl Asset {
     pub fn is_video(&self) -> bool {
         matches!(
             self.extension.as_str(),
-            "mp4" | "mov" | "webm" | "mkv" | "m4v" | "avi" | "flv" | "ts" | "mts" | "m2ts" | "3gp"
+            "mp4"
+                | "mov"
+                | "webm"
+                | "mkv"
+                | "m4v"
+                | "avi"
+                | "flv"
+                | "ts"
+                | "mts"
+                | "m2ts"
+                | "3gp"
+                | "mpg"
+                | "wmv"
+                | "f4v"
+                | "360"
+                | "afx"
+                | "eva"
+                | "vap"
         )
     }
 
@@ -102,6 +131,10 @@ impl Asset {
                 | "xlsx"
                 | "ppt"
                 | "pptx"
+                | "potx"
+                | "key"
+                | "pages"
+                | "numbers"
                 | "csv"
                 | "epub"
         )
@@ -110,7 +143,27 @@ impl Asset {
     pub fn is_design(&self) -> bool {
         matches!(
             self.extension.as_str(),
-            "psd" | "ai" | "eps" | "sketch" | "fig" | "xd" | "afphoto" | "afdesign"
+            "psd"
+                | "psdt"
+                | "psb"
+                | "ai"
+                | "ait"
+                | "eps"
+                | "sketch"
+                | "fig"
+                | "xd"
+                | "afphoto"
+                | "afdesign"
+                | "afpub"
+                | "af"
+                | "cdr"
+                | "graffle"
+                | "xmind"
+                | "mindnode"
+                | "eddx"
+                | "emmx"
+                | "clip"
+                | "pxd"
         )
     }
 
@@ -124,8 +177,29 @@ impl Asset {
     pub fn is_raw(&self) -> bool {
         matches!(
             self.extension.as_str(),
-            "cr2" | "cr3" | "nef" | "arw" | "dng" | "rw2" | "orf" | "raf"
+            "cr2"
+                | "cr3"
+                | "crw"
+                | "nef"
+                | "nrw"
+                | "arw"
+                | "dng"
+                | "rw2"
+                | "orf"
+                | "raf"
+                | "raw"
+                | "3fr"
+                | "erf"
+                | "srw"
+                | "sr2"
+                | "pef"
+                | "x3f"
+                | "mrw"
         )
+    }
+
+    pub fn is_bookmark(&self) -> bool {
+        matches!(self.extension.as_str(), "url" | "html" | "mhtml")
     }
 
     pub fn kind(&self) -> &'static str {
@@ -145,6 +219,8 @@ impl Asset {
             "3D model"
         } else if self.is_raw() {
             "RAW"
+        } else if self.is_bookmark() {
+            "Bookmark"
         } else {
             "File"
         }
@@ -188,6 +264,7 @@ pub enum KindFilter {
     Design,
     Model,
     Raw,
+    Bookmark,
     File,
 }
 
@@ -203,6 +280,7 @@ impl KindFilter {
             Self::Design => asset.is_design(),
             Self::Model => asset.is_model(),
             Self::Raw => asset.is_raw(),
+            Self::Bookmark => asset.is_bookmark(),
             Self::File => {
                 !asset.is_image()
                     && !asset.is_video()
@@ -212,6 +290,7 @@ impl KindFilter {
                     && !asset.is_design()
                     && !asset.is_model()
                     && !asset.is_raw()
+                    && !asset.is_bookmark()
             }
         }
     }
@@ -227,6 +306,7 @@ impl KindFilter {
             Self::Design => "Design",
             Self::Model => "3D",
             Self::Raw => "RAW",
+            Self::Bookmark => "Bookmarks",
             Self::File => "Files",
         }
     }
@@ -241,7 +321,8 @@ impl KindFilter {
             Self::Document => Self::Design,
             Self::Design => Self::Model,
             Self::Model => Self::Raw,
-            Self::Raw => Self::File,
+            Self::Raw => Self::Bookmark,
+            Self::Bookmark => Self::File,
             Self::File => Self::All,
         }
     }
