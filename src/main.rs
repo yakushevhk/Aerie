@@ -509,6 +509,10 @@ struct Aerie {
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
     playback_asset: Option<String>,
+    video_frames: Vec<PathBuf>,
+    video_frame_index: usize,
+    video_playing: bool,
+    video_preparing: Option<String>,
     audio_progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     operation_undo: Vec<OperationHistoryEntry>,
     operation_redo: Vec<OperationHistoryEntry>,
@@ -743,13 +747,22 @@ impl Aerie {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(500))
+                    .timer(std::time::Duration::from_millis(166))
                     .await;
                 let result = this.update(cx, |this, cx| {
-                    if this
-                        .audio_sink
-                        .as_ref()
-                        .is_some_and(|sink| !sink.is_paused())
+                    let video_active = this.video_playing && !this.video_frames.is_empty();
+                    if video_active {
+                        if this.video_frame_index + 1 >= this.video_frames.len() {
+                            this.video_playing = false;
+                        } else {
+                            this.video_frame_index += 1;
+                        }
+                    }
+                    if video_active
+                        || this
+                            .audio_sink
+                            .as_ref()
+                            .is_some_and(|sink| !sink.is_paused())
                     {
                         cx.notify();
                     }
@@ -807,6 +820,10 @@ impl Aerie {
             audio_stream: None,
             audio_sink: None,
             playback_asset: None,
+            video_frames: Vec::new(),
+            video_frame_index: 0,
+            video_playing: false,
+            video_preparing: None,
             audio_progress_bounds: Rc::new(RefCell::new(None)),
             operation_undo: Vec::new(),
             operation_redo: Vec::new(),
@@ -3335,31 +3352,141 @@ impl Aerie {
             cx.notify();
             return;
         }
-        if let Some(mut child) = self.playback_process.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-            self.status = "Playback stopped".into();
-            cx.notify();
-            return;
-        }
         if !asset.is_video() {
             return;
         }
-        let mut command = Command::new("ffplay");
-        command.args(["-v", "error", "-autoexit"]);
-        command.arg(&asset.managed_path);
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match command.spawn() {
-            Ok(child) => {
-                self.playback_process = Some(child);
-                self.status = format!("Playing · {}", asset.name);
+        if self.playback_asset.as_deref() == Some(asset.id.as_str())
+            && !self.video_frames.is_empty()
+        {
+            self.video_playing = !self.video_playing;
+            if self.video_playing && self.video_frame_index + 1 >= self.video_frames.len() {
+                self.video_frame_index = 0;
             }
-            Err(error) => self.status = format!("Playback failed: {error}"),
+            if let Some(sink) = &self.audio_sink {
+                if self.video_playing {
+                    sink.play();
+                } else {
+                    sink.pause();
+                }
+            }
+            self.status = if self.video_playing {
+                format!("Playing embedded video · {}", asset.name)
+            } else {
+                format!("Paused · {}", asset.name)
+            };
+            cx.notify();
+            return;
         }
+        if self.video_preparing.as_deref() == Some(asset.id.as_str()) {
+            self.status = format!("Preparing video · {}", asset.name);
+            cx.notify();
+            return;
+        }
+        self.stop_playback();
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            return;
+        };
+        let source = asset.managed_path.clone();
+        let asset_id = asset.id.clone();
+        let asset_name = asset.name.clone();
+        let duration = asset.duration_seconds.unwrap_or(0.0);
+        self.video_preparing = Some(asset_id.clone());
+        self.status = format!("Preparing embedded video · {asset_name}");
         cx.notify();
+        let frame_asset_id = asset_id.clone();
+        let audio_source = source.clone();
+        let ffmpeg_source = source.clone();
+        let task = cx.background_spawn(async move {
+            let directory = root
+                .join("thumbnails")
+                .join("video-playback")
+                .join(&frame_asset_id);
+            let mut frames = std::fs::read_dir(&directory)
+                .ok()
+                .map(|entries| {
+                    entries
+                        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                        .filter(|path| path.extension().is_some_and(|extension| extension == "jpg"))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            frames.sort();
+            if frames.len() < 2 {
+                let _ = std::fs::remove_dir_all(&directory);
+                std::fs::create_dir_all(&directory)?;
+                let fps = if duration > 100.0 {
+                    600.0 / duration
+                } else {
+                    6.0
+                };
+                let output = directory.join("frame-%04d.jpg");
+                let status = Command::new("ffmpeg")
+                    .args(["-y", "-v", "error", "-i"])
+                    .arg(&ffmpeg_source)
+                    .args([
+                        "-vf",
+                        &format!("fps={fps:.3},scale=640:-2"),
+                        "-frames:v",
+                        "600",
+                    ])
+                    .arg(&output)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()?;
+                if !status.success() {
+                    anyhow::bail!("ffmpeg could not decode video frames");
+                }
+                frames = std::fs::read_dir(&directory)
+                    .ok()
+                    .map(|entries| {
+                        entries
+                            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                            .filter(|path| {
+                                path.extension().is_some_and(|extension| extension == "jpg")
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                frames.sort();
+            }
+            if frames.is_empty() {
+                anyhow::bail!("video produced no preview frames");
+            }
+            anyhow::Ok(frames)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.video_preparing = None;
+                match result {
+                    Ok(frames) => {
+                        app.video_frames = frames;
+                        app.video_frame_index = 0;
+                        app.video_playing = true;
+                        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
+                            if let Ok(file) = std::fs::File::open(&audio_source) {
+                                if let Ok(decoder) = rodio::Decoder::try_from(file) {
+                                    let sink = rodio::Sink::connect_new(stream.mixer());
+                                    sink.append(decoder);
+                                    sink.play();
+                                    app.audio_sink = Some(sink);
+                                    app.audio_stream = Some(stream);
+                                }
+                            }
+                        }
+                        app.playback_asset = Some(asset_id);
+                        app.status = format!("Playing embedded video · {asset_name}");
+                    }
+                    Err(error) => {
+                        app.status = format!("Video playback failed: {error:#}");
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn seek_audio(&mut self, seconds: f64, cx: &mut Context<Self>) {
@@ -3415,6 +3542,10 @@ impl Aerie {
         }
         self.audio_stream = None;
         self.playback_asset = None;
+        self.video_frames.clear();
+        self.video_frame_index = 0;
+        self.video_playing = false;
+        self.video_preparing = None;
     }
 
     fn add_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6252,22 +6383,31 @@ impl Aerie {
                             Button::new("play-file")
                                 .outline()
                                 .xsmall()
-                                .label(if self.playback_process.is_some() {
-                                    "Stop"
-                                } else if self.playback_asset.as_deref() == Some(asset.id.as_str())
-                                {
-                                    if self
-                                        .audio_sink
-                                        .as_ref()
-                                        .is_some_and(|sink| sink.is_paused())
+                                .label(
+                                    if self.playback_asset.as_deref() == Some(asset.id.as_str()) {
+                                        if asset.is_video() {
+                                            if self.video_playing {
+                                                "Pause"
+                                            } else {
+                                                "Resume"
+                                            }
+                                        } else if self
+                                            .audio_sink
+                                            .as_ref()
+                                            .is_some_and(|sink| sink.is_paused())
+                                        {
+                                            "Resume"
+                                        } else {
+                                            "Pause"
+                                        }
+                                    } else if self.video_preparing.as_deref()
+                                        == Some(asset.id.as_str())
                                     {
-                                        "Resume"
+                                        "Preparing"
                                     } else {
-                                        "Pause"
-                                    }
-                                } else {
-                                    "Play"
-                                })
+                                        "Play"
+                                    },
+                                )
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))
                                 .into_any_element(),
                         ]
@@ -7039,6 +7179,52 @@ impl Aerie {
                 )
                 .children(annotations)
                 .into_any_element()
+        } else if asset.is_video() {
+            let playing_here = self.playback_asset.as_deref() == Some(asset.id.as_str());
+            let frame = playing_here
+                .then(|| self.video_frames.get(self.video_frame_index).cloned())
+                .flatten();
+            let image_path = frame.or_else(|| asset.thumbnail_path.clone());
+            if let Some(path) = image_path {
+                let progress = if playing_here && self.video_frames.len() > 1 {
+                    self.video_frame_index as f32 / (self.video_frames.len() - 1) as f32
+                } else {
+                    0.0
+                };
+                div()
+                    .relative()
+                    .max_w(px(760.0))
+                    .max_h(px(520.0))
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .bg(rgb(0x17181c))
+                    .shadow_lg()
+                    .child(img(path).object_fit(ObjectFit::Contain))
+                    .children((playing_here && self.video_frames.len() > 1).then(|| {
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .h(px(4.0))
+                            .w(px(760.0 * progress))
+                            .bg(rgb(0x3975f5))
+                            .into_any_element()
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(640.0))
+                    .h(px(360.0))
+                    .rounded_xl()
+                    .bg(rgb(0x17181c))
+                    .shadow_lg()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(0xffffff))
+                    .child("Video preview unavailable")
+                    .into_any_element()
+            }
         } else if let Some(thumbnail) = asset.thumbnail_path.clone() {
             div()
                 .max_w(px(760.0))

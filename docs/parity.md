@@ -28,7 +28,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
 | Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, configurable Alt+Shift+E keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs; loaded-extension capture was validated end-to-end against the local app |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
-| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume, seek, volume and clickable live progress through `rodio`; video still uses external `ffplay` and rich video timeline transport remains missing |
+| Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume, seek, volume and clickable live progress through `rodio`; embedded video now plays FFmpeg-decoded frame sequences in quick preview with optional decoded audio where supported, while precise AV sync, seek and rich video timeline transport remain missing |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus catdoc/xls2csv/catppt legacy Office text extraction and ImageMagick RAW/design fallbacks |
 | 3D model previews | Partial | Pure-Rust OBJ, STL, COLLADA, ASCII/binary FBX, ASCII PLY, 3DS, 3MF, basic IFC polyloop and indexed GLB wireframe thumbnails; material rendering remains missing |
 | Library switching/merge/backup | Implemented | Library switching/history/preferences, recursive backup and `.aerielib` merge import |
