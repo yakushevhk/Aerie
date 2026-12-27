@@ -9,4 +9,4 @@ Minimal clean-room browser extension for saving web assets to a running Aerie de
 3. Enable developer mode and choose **Load unpacked**.
 4. Select this `browser-extension` directory.
 
-Right-click images, links, or pages and choose an Aerie capture action. Visible-area screenshots use the browser's `captureVisibleTab` permission and are sent as PNG data to the local API only.
+Use the toolbar popup for one-click visible-area/page capture, right-click images, links, or pages for context-menu capture, or press Alt+Shift+A for visible-area capture. Screenshots use the browser's `captureVisibleTab` permission and are sent as PNG data to the local API only.

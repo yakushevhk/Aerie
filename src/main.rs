@@ -1209,6 +1209,45 @@ impl Aerie {
         });
     }
 
+    fn copy_tags(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(asset.tags.join(", ")));
+        self.status = format!("Copied {} tags", asset.tags.len());
+        cx.notify();
+    }
+
+    fn paste_tags(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let tags = text
+            .split([',', '\n', ';'])
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if tags.is_empty() {
+            self.status = "Clipboard has no tags".into();
+            cx.notify();
+            return;
+        }
+        self.mutate_selected(cx, |asset| {
+            for tag in &tags {
+                if !asset.tags.iter().any(|existing| existing == tag) {
+                    asset.tags.push(tag.clone());
+                }
+            }
+            asset.tags.sort();
+        });
+    }
+
+    fn clear_tags(&mut self, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| asset.tags.clear());
+    }
+
     fn add_folder(&mut self, cx: &mut Context<Self>) {
         let folder = self.folder_input.read(cx).value().trim().to_string();
         if folder.is_empty() {
@@ -1228,6 +1267,51 @@ impl Aerie {
             let _ = library.apply_folder_auto_tags(&folder);
         }
         self.reload_assets(cx);
+    }
+
+    fn copy_folders(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(asset.folders.join(", ")));
+        self.status = format!("Copied {} folders", asset.folders.len());
+        cx.notify();
+    }
+
+    fn paste_folders(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let folders = text
+            .split([',', '\n', ';'])
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if folders.is_empty() {
+            self.status = "Clipboard has no folders".into();
+            cx.notify();
+            return;
+        }
+        self.mutate_selected(cx, |asset| {
+            for folder in &folders {
+                if !asset.folders.iter().any(|existing| existing == folder) {
+                    asset.folders.push(folder.clone());
+                }
+            }
+            asset.folders.sort();
+        });
+        if let Some(library) = self.library.as_mut() {
+            for folder in &folders {
+                let _ = library.apply_folder_auto_tags(folder);
+            }
+        }
+        self.reload_assets(cx);
+    }
+
+    fn clear_folders(&mut self, cx: &mut Context<Self>) {
+        self.mutate_selected(cx, |asset| asset.folders.clear());
     }
 
     fn rename_selected(&mut self, cx: &mut Context<Self>) {
@@ -3549,11 +3633,37 @@ impl Aerie {
                     .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
                     .child(Input::new(&self.tag_input).small())
                     .child(
-                        Button::new("add-tag")
-                            .secondary()
-                            .xsmall()
-                            .label("Add tag")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_tag(cx))),
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new("add-tag")
+                                    .secondary()
+                                    .xsmall()
+                                    .label("Add")
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_tag(cx))),
+                            )
+                            .child(
+                                Button::new("copy-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy")
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_tags(cx))),
+                            )
+                            .child(
+                                Button::new("paste-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Paste")
+                                    .on_click(cx.listener(|this, _, _, cx| this.paste_tags(cx))),
+                            )
+                            .child(
+                                Button::new("clear-tags")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clear")
+                                    .on_click(cx.listener(|this, _, _, cx| this.clear_tags(cx))),
+                            ),
                     ),
             )
             .child(
@@ -3569,11 +3679,37 @@ impl Aerie {
                     ))
                     .child(Input::new(&self.folder_input).small())
                     .child(
-                        Button::new("add-folder")
-                            .secondary()
-                            .xsmall()
-                            .label("Add folder")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new("add-folder")
+                                    .secondary()
+                                    .xsmall()
+                                    .label("Add")
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                            )
+                            .child(
+                                Button::new("copy-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy")
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_folders(cx))),
+                            )
+                            .child(
+                                Button::new("paste-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Paste")
+                                    .on_click(cx.listener(|this, _, _, cx| this.paste_folders(cx))),
+                            )
+                            .child(
+                                Button::new("clear-folders")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clear")
+                                    .on_click(cx.listener(|this, _, _, cx| this.clear_folders(cx))),
+                            ),
                     ),
             )
             .child(

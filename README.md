@@ -14,7 +14,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Search by filename, notes, tags, folders and extension
 - Filter by kind, rating, color, shape, duration, file size, BPM, camera, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
-- Rating, tags, folders, notes, trash/restore and permanent deletion
+- Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and permanent deletion
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall, justified and list layouts with persistent view preferences
 - Keyboard navigation, quick preview, clipboard import and drag-and-drop import

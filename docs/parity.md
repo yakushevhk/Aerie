@@ -10,7 +10,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Video thumbnails | Implemented | FFmpeg frame extraction and FFprobe dimensions |
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes, palette filter bar |
 | Search | Partial | Structured tokens (`tag:`, `folder:`, `ext:`, `rating:`, `type:`, `url:`, dimensions, size, duration, BPM, camera and EXIF numeric fields), multi-term matching, compact local semantic embeddings and FTS-backed persistence; no neural embedding model yet |
-| Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, folder/tag catalogs, folder auto-tags and renaming |
+| Rating/tags/folders/notes | Implemented | Single and multi-select batch editing, editable badges, copy/paste/clear organization workflows, folder/tag catalogs, folder auto-tags and renaming |
 | Comments | Implemented | API-backed item comments with inspector add/edit/delete UI |
 | Font activation | Implemented | Linux user-font activation/deactivation through fontconfig and smart-rule activation state |
 | Trash/restore/delete | Implemented | Batch-aware |
@@ -23,7 +23,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Smart folders | Implemented | Visual nested-condition editor with TRUE/FALSE groups, parent selection/editing, Eagle condition groups, parent inheritance, regex/date/between/set/type/shape/color/duration/font/camera rules; custom shape ratios and some camera edge cases remain partial |
 | List/waterfall/justified layouts | Implemented | Grid, waterfall, justified and list layouts implemented |
 | Clipboard/drag/drop import | Implemented | Ctrl+V handles files/URLs/images; operating-system file drops import recursively |
-| Browser extension/URL capture | Implemented | Minimal unpacked Chromium extension, page screenshot capture, image/link capture, visible-tab screenshot and clipboard URLs |
+| Browser extension/URL capture | Implemented | Unpacked Chromium extension with popup, context menus, keyboard capture, notifications, image/link/page capture, visible-tab screenshot and clipboard URLs |
 | Font previews | Implemented | ImageMagick/FreeType sample-card thumbnails |
 | Audio playback/waveforms | Partial | FFmpeg waveform thumbnails plus embedded pure-Rust audio pause/resume through `rodio`; video still uses external `ffplay` and there is no seek/volume transport yet |
 | RAW/PDF/Office/design-file previews | Partial | PDF, embedded Office package image extraction, plain-text excerpts plus ImageMagick RAW/design fallbacks; legacy binary Office rendering remains missing |

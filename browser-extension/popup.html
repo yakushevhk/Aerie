@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 260px; margin: 0; padding: 14px; font: 13px/1.4 system-ui, sans-serif; background: #f7f8fb; color: #20232a; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #777d89; }
+  button { width: 100%; border: 1px solid #d9dce3; background: white; border-radius: 8px; padding: 8px 10px; margin: 4px 0; cursor: pointer; text-align: left; }
+  button.primary { background: #2f6df6; border-color: #2f6df6; color: white; }
+  button:hover { filter: brightness(.97); }
+  #status { min-height: 18px; margin-top: 10px; color: #68707d; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  <h1>Aerie Capture</h1>
+  <p>Save the current page to your local reference library.</p>
+  <button id="screenshot" class="primary">Capture visible area</button>
+  <button id="page">Save current page URL</button>
+  <div id="status">Checking local Aerie API…</div>
+  <script src="popup.js"></script>
+</body>
+</html>

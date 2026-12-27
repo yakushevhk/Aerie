@@ -49,5 +49,23 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     : info.menuItemId === "aerie-screenshot"
       ? saveScreenshot(tab)
       : savePage(tab);
-  work.catch((error) => console.error("Aerie capture failed", error));
+  work.then(() => notify("Aerie", "Capture saved")).catch((error) => {
+    console.error("Aerie capture failed", error);
+    notify("Aerie capture failed", error.message);
+  });
+});
+
+function notify(title, message) {
+  if (!chrome.notifications) return;
+  chrome.notifications.create({ type: "basic", iconUrl: "icon128.png", title, message }, () => chrome.runtime.lastError);
+}
+
+chrome.commands?.onCommand.addListener((command) => {
+  if (command !== "capture-visible-area") return;
+  chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+    saveScreenshot(tab).then(
+      () => notify("Aerie", "Visible area captured"),
+      (error) => notify("Aerie capture failed", error.message),
+    );
+  });
 });
