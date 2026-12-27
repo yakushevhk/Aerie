@@ -832,6 +832,7 @@ struct Preferences {
     interface_theme: Option<String>,
     preview_grayscale: Option<bool>,
     local_api_enabled: Option<bool>,
+    cache_budget_mb: Option<u64>,
 }
 
 impl LayoutMode {
@@ -1226,6 +1227,7 @@ struct Aerie {
     library_root: Arc<RwLock<PathBuf>>,
     api_port: Option<u16>,
     local_api_enabled: bool,
+    cache_budget_mb: u64,
     assets: Vec<Asset>,
     smart_folders: Vec<SmartFolder>,
     selection: SidebarSelection,
@@ -1822,6 +1824,14 @@ impl Aerie {
         if api_port.is_some() {
             let _ = api::set_local_api_enabled(local_api_enabled);
         }
+        let cache_budget_mb = preferences.cache_budget_mb.unwrap_or(1024).clamp(64, 8192);
+        if let Some(library) = library.as_ref() {
+            let reclaimed = aerie::library::enforce_cache_budget(
+                &library.root,
+                cache_budget_mb.saturating_mul(1024 * 1024),
+            );
+            let _ = reclaimed;
+        }
         let initial_theme = preferences_interface_theme(&preferences);
         set_interface_theme(initial_theme);
         apply_component_theme(initial_theme.is_dark(), cx);
@@ -2025,6 +2035,7 @@ impl Aerie {
             library_root,
             api_port,
             local_api_enabled,
+            cache_budget_mb,
             focus_handle,
             assets,
             smart_folders,
@@ -3856,6 +3867,7 @@ impl Aerie {
                 interface_theme: Some(interface_theme().name().to_ascii_uppercase()),
                 preview_grayscale: Some(self.preview_grayscale),
                 local_api_enabled: Some(self.local_api_enabled),
+                cache_budget_mb: Some(self.cache_budget_mb),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -7191,6 +7203,27 @@ impl Aerie {
         .detach();
     }
 
+    fn cycle_cache_budget(&mut self, cx: &mut Context<Self>) {
+        self.cache_budget_mb = match self.cache_budget_mb {
+            0..=256 => 1024,
+            257..=1024 => 4096,
+            _ => 256,
+        };
+        self.save_preferences();
+        if let Some(library) = self.library.as_ref() {
+            let reclaimed = aerie::library::enforce_cache_budget(
+                &library.root,
+                self.cache_budget_mb.saturating_mul(1024 * 1024),
+            );
+            self.status = format!(
+                "Generated cache budget · {} MiB · reclaimed {} MiB",
+                self.cache_budget_mb,
+                reclaimed / (1024 * 1024)
+            );
+        }
+        cx.notify();
+    }
+
     fn enable_ai_model_download(&mut self, cx: &mut Context<Self>) {
         if aerie::neural::neural_cache_ready() {
             self.status = "Local CLIP model cache is already available · no download needed".into();
@@ -8678,6 +8711,15 @@ impl Aerie {
                                     })
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.toggle_local_api(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("cycle-cache-budget")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(format!("Cache budget: {} MiB", self.cache_budget_mb))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.cycle_cache_budget(cx)),
                                     ),
                             )
                             .child(

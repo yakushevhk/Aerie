@@ -718,6 +718,73 @@ fn reconcile_interrupted_restore(root: &Path) {
     }
 }
 
+fn collect_cache_files(root: &Path, files: &mut Vec<(std::time::SystemTime, u64, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_cache_files(&path, files);
+        } else if let Ok(metadata) = entry.metadata() {
+            files.push((
+                metadata
+                    .modified()
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+                metadata.len(),
+                path,
+            ));
+        }
+    }
+}
+
+pub fn enforce_cache_budget(root: &Path, budget_bytes: u64) -> u64 {
+    if budget_bytes == 0 {
+        return 0;
+    }
+    let cache_roots = [
+        root.join("cache"),
+        root.join("thumbnails").join("video-stream-v3"),
+        root.join("thumbnails").join("office-pdf"),
+    ];
+    let mut files = Vec::new();
+    for cache_root in &cache_roots {
+        collect_cache_files(cache_root, &mut files);
+    }
+    let mut total = files.iter().map(|(_, size, _)| *size).sum::<u64>();
+    if total <= budget_bytes {
+        return 0;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    let mut reclaimed = 0;
+    for (_, size, path) in files {
+        if total <= budget_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+            reclaimed += size;
+        }
+    }
+    for cache_root in &cache_roots {
+        remove_empty_directories(cache_root);
+    }
+    reclaimed
+}
+
+fn remove_empty_directories(path: &Path) {
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = entry.path();
+        if child.is_dir() {
+            remove_empty_directories(&child);
+        }
+    }
+    let _ = fs::remove_dir(path);
+}
+
 pub struct Library {
     pub root: PathBuf,
     conn: Connection,
@@ -9327,6 +9394,24 @@ mod tests {
         assert!(!marker.exists());
         drop(library);
         let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn cache_budget_evicts_generated_files_without_touching_objects() {
+        let root = std::env::temp_dir().join(format!("aerie-cache-budget-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("cache/gif-frames/item")).unwrap();
+        fs::create_dir_all(root.join("objects")).unwrap();
+        fs::write(
+            root.join("cache/gif-frames/item/frame.png"),
+            vec![0_u8; 128],
+        )
+        .unwrap();
+        fs::write(root.join("objects/original.png"), vec![1_u8; 128]).unwrap();
+        let reclaimed = enforce_cache_budget(&root, 64);
+        assert!(reclaimed >= 128);
+        assert!(!root.join("cache/gif-frames/item/frame.png").exists());
+        assert!(root.join("objects/original.png").exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
