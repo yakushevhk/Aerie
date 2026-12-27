@@ -18,7 +18,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall, justified and truly virtualized list layouts with persistent view preferences
 - Eagle-inspired keyboard shortcuts for navigation, layouts, panels, filters, zoom and organization, plus quick preview, Ctrl+J quick-search palette, clipboard import and drag-and-drop import
-- Batch export, image-to-WebP conversion, rotate/flip, interactive freeform/center-crop editing and removable tag/folder badges
+- Batch export, image-to-WebP conversion, rotate/flip, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and duplicate resolution
 - Comments with inspector add/edit/delete UI, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, webpage screenshot capture and browser capture extension

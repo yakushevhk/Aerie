@@ -81,7 +81,9 @@ actions!(
         OpenSelectedAsset,
         ToggleSidebarPanel,
         ToggleInspectorPanel,
-        ToggleAllPanels
+        ToggleAllPanels,
+        UndoImageEdit,
+        RedoImageEdit
     ]
 );
 
@@ -1508,6 +1510,14 @@ impl Aerie {
         }
     }
 
+    fn on_undo_image_edit(&mut self, _: &UndoImageEdit, _: &mut Window, cx: &mut Context<Self>) {
+        self.undo_selected_image_edit(cx);
+    }
+
+    fn on_redo_image_edit(&mut self, _: &RedoImageEdit, _: &mut Window, cx: &mut Context<Self>) {
+        self.redo_selected_image_edit(cx);
+    }
+
     fn on_toggle_sidebar_panel(
         &mut self,
         _: &ToggleSidebarPanel,
@@ -2234,6 +2244,46 @@ impl Aerie {
             format!("Center-cropped {changed}; {failed} failed")
         };
         self.reload_assets(cx);
+        cx.notify();
+    }
+
+    fn undo_selected_image_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_image() {
+            return;
+        }
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        match library.undo_image_edit(&asset.id) {
+            Ok(_) => {
+                self.status = format!("Undid image edit · {}", asset.name);
+                self.reload_assets(cx);
+            }
+            Err(error) => self.status = format!("Undo unavailable: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn redo_selected_image_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_image() {
+            return;
+        }
+        let Some(library) = self.library.as_mut() else {
+            return;
+        };
+        match library.redo_image_edit(&asset.id) {
+            Ok(_) => {
+                self.status = format!("Redid image edit · {}", asset.name);
+                self.reload_assets(cx);
+            }
+            Err(error) => self.status = format!("Redo unavailable: {error:#}"),
+        }
         cx.notify();
     }
 
@@ -4396,6 +4446,14 @@ impl Aerie {
                     .join(format!("{}.{}", asset.id, asset.extension))
                     .exists()
             });
+        let (can_undo_edit, can_redo_edit) = if asset.is_image() {
+            self.library
+                .as_ref()
+                .and_then(|library| library.image_edit_history_state(&asset.id).ok())
+                .unwrap_or((false, false))
+        } else {
+            (false, false)
+        };
 
         panel
             .child(preview)
@@ -4856,6 +4914,24 @@ impl Aerie {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.crop_selected_images_center(16, 9, cx)
                                 }))
+                                .into_any_element(),
+                            Button::new("undo-image-edit")
+                                .ghost()
+                                .xsmall()
+                                .label("Undo edit")
+                                .disabled(!can_undo_edit)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.undo_selected_image_edit(cx)),
+                                )
+                                .into_any_element(),
+                            Button::new("redo-image-edit")
+                                .ghost()
+                                .xsmall()
+                                .label("Redo edit")
+                                .disabled(!can_redo_edit)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.redo_selected_image_edit(cx)),
+                                )
                                 .into_any_element(),
                         ]
                     } else {
@@ -5616,6 +5692,8 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_sidebar_panel))
             .on_action(cx.listener(Self::on_toggle_inspector_panel))
             .on_action(cx.listener(Self::on_toggle_all_panels))
+            .on_action(cx.listener(Self::on_undo_image_edit))
+            .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.import_paths(paths.paths().to_vec(), cx);
             }))
@@ -5714,6 +5792,8 @@ fn main() {
                 KeyBinding::new("ctrl-alt-1", ToggleSidebarPanel, None),
                 KeyBinding::new("ctrl-alt-2", ToggleInspectorPanel, None),
                 KeyBinding::new("ctrl-alt-3", ToggleAllPanels, None),
+                KeyBinding::new("ctrl-z", UndoImageEdit, None),
+                KeyBinding::new("ctrl-shift-z", RedoImageEdit, None),
             ]);
             let bounds = Bounds::centered(None, size(px(1440.0), px(920.0)), cx);
             gpui_kit::open_window(

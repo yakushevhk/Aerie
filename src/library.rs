@@ -18,6 +18,13 @@ pub struct Library {
     conn: Connection,
 }
 
+struct ImageEditSnapshot {
+    seq: i64,
+    operation: String,
+    asset: Asset,
+    backup_path: PathBuf,
+}
+
 impl Library {
     pub fn default_root() -> PathBuf {
         dirs::data_local_dir()
@@ -34,6 +41,7 @@ impl Library {
         fs::create_dir_all(root.join("objects"))?;
         fs::create_dir_all(root.join("thumbnails"))?;
         fs::create_dir_all(root.join("metadata"))?;
+        fs::create_dir_all(root.join("history"))?;
         let conn = Connection::open(root.join("library.db"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -85,6 +93,17 @@ impl Library {
                 duration REAL
             );
             CREATE INDEX IF NOT EXISTS idx_comments_asset ON comments(asset_id);
+            CREATE TABLE IF NOT EXISTS image_edit_history (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_id TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                asset_json TEXT NOT NULL,
+                backup_path TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_image_edit_history_asset
+            ON image_edit_history(asset_id,direction,seq);
             CREATE TABLE IF NOT EXISTS folder_entries (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
@@ -949,6 +968,187 @@ impl Library {
         Ok(asset)
     }
 
+    fn clear_image_snapshots(&mut self, asset_id: &str, direction: &str) -> Result<()> {
+        let mut stmt = self.conn.prepare(
+            "SELECT backup_path FROM image_edit_history WHERE asset_id=?1 AND direction=?2",
+        )?;
+        let rows = stmt.query_map(params![asset_id, direction], |row| row.get::<_, String>(0))?;
+        for path in rows.collect::<std::result::Result<Vec<_>, _>>()? {
+            let _ = fs::remove_file(path);
+        }
+        self.conn.execute(
+            "DELETE FROM image_edit_history WHERE asset_id=?1 AND direction=?2",
+            params![asset_id, direction],
+        )?;
+        Ok(())
+    }
+
+    fn snapshot_image_state(
+        &mut self,
+        asset: &Asset,
+        operation: &str,
+        direction: &str,
+    ) -> Result<()> {
+        let extension = asset
+            .managed_path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or(asset.extension.as_str())
+            .to_lowercase();
+        let backup_path = self.root.join("history").join(format!(
+            "{}-{}.{extension}",
+            asset.id,
+            Uuid::new_v4().simple()
+        ));
+        fs::copy(&asset.managed_path, &backup_path).with_context(|| {
+            format!(
+                "could not back up image before {operation}: {}",
+                asset.managed_path.display()
+            )
+        })?;
+        self.conn.execute(
+            "INSERT INTO image_edit_history
+             (asset_id,direction,operation,asset_json,backup_path,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                asset.id,
+                direction,
+                operation,
+                serde_json::to_string(asset)?,
+                backup_path.to_string_lossy().to_string(),
+                Utc::now().to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn peek_image_snapshot(
+        &self,
+        asset_id: &str,
+        direction: &str,
+    ) -> Result<Option<ImageEditSnapshot>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT seq,operation,asset_json,backup_path
+                 FROM image_edit_history
+                 WHERE asset_id=?1 AND direction=?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![asset_id, direction],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((seq, operation, asset_json, backup_path)) = row else {
+            return Ok(None);
+        };
+        let asset = serde_json::from_str(&asset_json)
+            .context("could not decode image edit history asset metadata")?;
+        Ok(Some(ImageEditSnapshot {
+            seq,
+            operation,
+            asset,
+            backup_path: PathBuf::from(backup_path),
+        }))
+    }
+
+    fn remove_image_snapshot(&mut self, seq: i64) -> Result<()> {
+        if let Some(path) = self
+            .conn
+            .query_row(
+                "SELECT backup_path FROM image_edit_history WHERE seq=?1",
+                params![seq],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            let _ = fs::remove_file(path);
+        }
+        self.conn
+            .execute("DELETE FROM image_edit_history WHERE seq=?1", params![seq])?;
+        Ok(())
+    }
+
+    fn restore_image_snapshot(&mut self, snapshot: &ImageEditSnapshot) -> Result<Asset> {
+        let current = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == snapshot.asset.id);
+        let mut restored = snapshot.asset.clone();
+        if let Some(parent) = restored.managed_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&snapshot.backup_path, &restored.managed_path).with_context(|| {
+            format!(
+                "could not restore image backup {}",
+                snapshot.backup_path.display()
+            )
+        })?;
+        if let Some(current) = current {
+            if current.managed_path != restored.managed_path {
+                let _ = fs::remove_file(current.managed_path);
+            }
+        }
+        if is_raster_extension(&restored.extension) {
+            if let Ok(image) = image::open(&restored.managed_path) {
+                let thumbnail_path = self
+                    .root
+                    .join("thumbnails")
+                    .join(format!("{}.jpg", restored.id));
+                if let Ok(colors) = write_thumbnail_and_palette(&image, &thumbnail_path) {
+                    restored.palette = colors;
+                    restored.thumbnail_path = Some(thumbnail_path);
+                }
+            }
+        }
+        restored.modified_at = Some(Utc::now());
+        self.update_asset(&restored)?;
+        Ok(restored)
+    }
+
+    pub fn undo_image_edit(&mut self, id: &str) -> Result<Asset> {
+        let Some(snapshot) = self.peek_image_snapshot(id, "undo")? else {
+            bail!("no image edit to undo");
+        };
+        let current = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        self.snapshot_image_state(&current, &snapshot.operation, "redo")?;
+        let restored = self.restore_image_snapshot(&snapshot)?;
+        self.remove_image_snapshot(snapshot.seq)?;
+        Ok(restored)
+    }
+
+    pub fn redo_image_edit(&mut self, id: &str) -> Result<Asset> {
+        let Some(snapshot) = self.peek_image_snapshot(id, "redo")? else {
+            bail!("no image edit to redo");
+        };
+        let current = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        self.snapshot_image_state(&current, &snapshot.operation, "undo")?;
+        let restored = self.restore_image_snapshot(&snapshot)?;
+        self.remove_image_snapshot(snapshot.seq)?;
+        Ok(restored)
+    }
+
+    pub fn image_edit_history_state(&self, id: &str) -> Result<(bool, bool)> {
+        Ok((
+            self.peek_image_snapshot(id, "undo")?.is_some(),
+            self.peek_image_snapshot(id, "redo")?.is_some(),
+        ))
+    }
+
     pub fn convert_image(&mut self, id: &str, target_extension: &str) -> Result<Asset> {
         let target_extension = target_extension.trim_start_matches('.').to_lowercase();
         if !matches!(target_extension.as_str(), "webp" | "png" | "jpg" | "jpeg") {
@@ -971,6 +1171,8 @@ impl Library {
             return Ok(asset);
         }
         let image = image::open(&asset.managed_path)?;
+        self.clear_image_snapshots(&asset.id, "redo")?;
+        self.snapshot_image_state(&asset, &format!("convert to {target_extension}"), "undo")?;
         let old_path = asset.managed_path.clone();
         let converted_path = self
             .root
@@ -1027,6 +1229,8 @@ impl Library {
             "flip-vertical" => source.flipv(),
             _ => bail!("unknown image transform: {operation}"),
         };
+        self.clear_image_snapshots(&asset.id, "redo")?;
+        self.snapshot_image_state(&asset, operation, "undo")?;
         self.replace_image_contents(&mut asset, &transformed)
     }
 
@@ -1051,6 +1255,8 @@ impl Library {
             bail!("crop rectangle is outside the image");
         }
         let cropped = source.crop(x, y, width, height);
+        self.clear_image_snapshots(&asset.id, "redo")?;
+        self.snapshot_image_state(&asset, "crop", "undo")?;
         self.replace_image_contents(&mut asset, &cropped)
     }
 
@@ -3371,6 +3577,21 @@ mod tests {
                 .is_some_and(|p| p.exists())
         );
         assert_eq!(library.assets().unwrap()[0].extension, "webp");
+        assert_eq!(
+            library.image_edit_history_state(&asset.id).unwrap(),
+            (true, false)
+        );
+        let undone = library.undo_image_edit(&asset.id).unwrap();
+        assert_eq!(undone.extension, "png");
+        assert!(undone.managed_path.exists());
+        assert_eq!(library.assets().unwrap()[0].extension, "png");
+        assert_eq!(
+            library.image_edit_history_state(&asset.id).unwrap(),
+            (false, true)
+        );
+        let redone = library.redo_image_edit(&asset.id).unwrap();
+        assert_eq!(redone.extension, "webp");
+        assert!(redone.managed_path.exists());
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
@@ -3447,6 +3668,10 @@ mod tests {
         let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
         let rotated = library.transform_image(&asset.id, "rotate90").unwrap();
         assert_eq!((rotated.width, rotated.height), (Some(10), Some(20)));
+        let undone = library.undo_image_edit(&asset.id).unwrap();
+        assert_eq!((undone.width, undone.height), (Some(20), Some(10)));
+        let redone = library.redo_image_edit(&asset.id).unwrap();
+        assert_eq!((redone.width, redone.height), (Some(10), Some(20)));
         let cropped = library.crop_image_center(&asset.id, 1, 1).unwrap();
         assert_eq!((cropped.width, cropped.height), (Some(10), Some(10)));
         let persisted = library

@@ -474,6 +474,34 @@ fn handle(
                 Ok(json!(library.convert_image(&id, &target)?))
             })
         }
+        (Method::Get, "/api/v2/item/editState") | (Method::Post, "/api/v2/item/editState") => {
+            with_library(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing asset id");
+                }
+                let (undo, redo) = library.image_edit_history_state(&id)?;
+                Ok(json!({ "undo": undo, "redo": redo }))
+            })
+        }
+        (Method::Post, "/api/v2/item/undoEdit") | (Method::Post, "/api/item/undoEdit") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing asset id");
+                }
+                Ok(json!(library.undo_image_edit(&id)?))
+            })
+        }
+        (Method::Post, "/api/v2/item/redoEdit") | (Method::Post, "/api/item/redoEdit") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                if id.is_empty() {
+                    anyhow::bail!("missing asset id");
+                }
+                Ok(json!(library.redo_image_edit(&id)?))
+            })
+        }
         (Method::Post, "/api/v2/item/setCustomThumbnail")
         | (Method::Post, "/api/item/setCustomThumbnail") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
