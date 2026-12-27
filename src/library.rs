@@ -110,6 +110,25 @@ impl Library {
                 [],
             )?;
         }
+        if !column_exists(&conn, "assets", "duration_seconds")? {
+            conn.execute("ALTER TABLE assets ADD COLUMN duration_seconds REAL", [])?;
+        }
+        for (column, definition) in [
+            ("camera", "TEXT"),
+            ("iso", "REAL"),
+            ("aperture", "REAL"),
+            ("focal_length", "REAL"),
+            ("shutter_speed", "REAL"),
+            ("captured_at", "TEXT"),
+            ("bpm", "REAL"),
+        ] {
+            if !column_exists(&conn, "assets", column)? {
+                conn.execute(
+                    &format!("ALTER TABLE assets ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+            }
+        }
         Ok(Self { root, conn })
     }
 
