@@ -1,5 +1,5 @@
 use crate::library::Library;
-use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order};
+use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -131,7 +131,7 @@ fn handle(
         | (Method::Get, "/api/item/list")
         | (Method::Get, "/api/item/info") => with_library(root, |library| {
             let mut assets = library.assets()?;
-            sort_assets_by_request(&mut assets, &query, &body_json, None);
+            sort_assets_by_request(&mut assets, &query, &body_json, None, true);
             paginate(assets, &query, &body_json)
         }),
         (Method::Post, "/api/v2/item/query") => with_library(root, |library| {
@@ -152,7 +152,7 @@ fn handle(
                             .any(|folder| folder.to_lowercase().contains(&needle))
                 });
             }
-            sort_assets_by_request(&mut assets, &query, &body_json, None);
+            sort_assets_by_request(&mut assets, &query, &body_json, None, true);
             paginate(assets, &query, &body_json)
         }),
         (Method::Post, "/api/v2/item/add")
@@ -635,6 +635,7 @@ fn handle(
                         password_tips: None,
                         cover_id: None,
                         order_by: None,
+                        sort_increase: None,
                     });
                 entry.tags = tags
                     .iter()
@@ -647,6 +648,7 @@ fn handle(
                 || body_json.get("passwordTips").is_some()
                 || body_json.get("coverId").is_some()
                 || body_json.get("orderBy").is_some()
+                || body_json.get("sortIncrease").is_some()
             {
                 let folder_name = if new_name.is_empty() {
                     old_name.clone()
@@ -666,6 +668,7 @@ fn handle(
                         password_tips: None,
                         cover_id: None,
                         order_by: None,
+                        sort_increase: None,
                     });
                 if let Some(password) = body_json.get("password") {
                     entry.password = password
@@ -690,6 +693,9 @@ fn handle(
                         .as_str()
                         .filter(|order| !order.is_empty())
                         .map(str::to_string);
+                }
+                if let Some(increase) = body_json.get("sortIncrease").and_then(Value::as_bool) {
+                    entry.sort_increase = Some(increase);
                 }
                 library.save_folder_entry(&entry)?;
             }
@@ -925,6 +931,17 @@ fn handle(
                             .find(|existing| existing.id == id)
                             .and_then(|existing| existing.order_by)
                     }),
+                sort_increase: body_json
+                    .get("sortIncrease")
+                    .and_then(Value::as_bool)
+                    .or_else(|| {
+                        library
+                            .smart_folders()
+                            .ok()?
+                            .into_iter()
+                            .find(|existing| existing.id == id)
+                            .and_then(|existing| existing.sort_increase)
+                    }),
             };
             library.save_smart_folder(&folder)?;
             Ok(json!(folder))
@@ -958,6 +975,7 @@ fn handle(
                 &query,
                 &body_json,
                 folder.order_by.as_deref(),
+                folder.sort_increase.unwrap_or(true),
             );
             paginate(matching, &query, &body_json)
         }),
@@ -1352,6 +1370,7 @@ fn sort_assets_by_request(
     query: &BTreeMap<String, String>,
     body: &Value,
     fallback: Option<&str>,
+    fallback_increase: bool,
 ) {
     let order_by = string_arg(query, body, "orderBy");
     let order_by = if order_by.is_empty() {
@@ -1359,8 +1378,14 @@ fn sort_assets_by_request(
     } else {
         order_by
     };
+    let increase = string_arg(query, body, "sortIncrease");
+    let increase = if increase.is_empty() {
+        fallback_increase
+    } else {
+        matches!(increase.as_str(), "true" | "1" | "yes")
+    };
     if !order_by.is_empty() {
-        sort_assets_by_order(assets, &order_by, 0);
+        sort_assets_by_order_direction(assets, &order_by, 0, increase);
     }
 }
 
@@ -1677,6 +1702,7 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "passwordTips": entry.password_tips,
                 "coverId": entry.cover_id,
                 "orderBy": entry.order_by,
+                "sortIncrease": entry.sort_increase,
                 "isLocked": entry.password.is_some(),
                 "count": count,
             })

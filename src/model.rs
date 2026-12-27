@@ -260,6 +260,8 @@ pub struct FolderEntry {
     pub cover_id: Option<String>,
     #[serde(default)]
     pub order_by: Option<String>,
+    #[serde(default)]
+    pub sort_increase: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -308,6 +310,8 @@ pub struct SmartFolder {
     pub conditions: Vec<SmartCondition>,
     #[serde(default)]
     pub order_by: Option<String>,
+    #[serde(default)]
+    pub sort_increase: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -746,29 +750,32 @@ fn compare_bool(actual: bool, op: &str, expected: &str) -> bool {
 }
 
 pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u64) {
+    sort_assets_by_order_direction(assets, order_by, random_seed, true);
+}
+
+pub fn sort_assets_by_order_direction(
+    assets: &mut [Asset],
+    order_by: &str,
+    random_seed: u64,
+    sort_increase: bool,
+) {
     let descending_input = order_by.starts_with('-');
     let order = order_by.trim_start_matches('-').to_uppercase();
-    let naturally_descending = matches!(
-        order.as_str(),
-        "FILESIZE"
-            | "RESOLUTION"
-            | "RATING"
-            | "DURATION"
-            | "IMPORT"
-            | "CREATEDATE"
-            | "MTIME"
-            | "MANUAL"
-    );
-    let reverse = naturally_descending ^ descending_input;
     match order.as_str() {
         "NAME" | "TITLE" => {
             assets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         }
         "TAGS" => assets.sort_by(|a, b| {
             a.tags
-                .join(",")
-                .to_lowercase()
-                .cmp(&b.tags.join(",").to_lowercase())
+                .first()
+                .map(|tag| tag.to_lowercase())
+                .unwrap_or_default()
+                .cmp(
+                    &b.tags
+                        .first()
+                        .map(|tag| tag.to_lowercase())
+                        .unwrap_or_default(),
+                )
         }),
         "EXT" | "EXTENSION" => assets.sort_by(|a, b| a.extension.cmp(&b.extension)),
         "FILESIZE" | "SIZE" => assets.sort_by(|a, b| a.size_bytes.cmp(&b.size_bytes)),
@@ -791,30 +798,43 @@ pub fn sort_assets_by_order(assets: &mut [Asset], order_by: &str, random_seed: u
             asset.id.hash(&mut hasher);
             hasher.finish()
         }),
-        "IMPORT" | "CREATEDATE" | "MTIME" | "MANUAL" => {
-            assets.sort_by(|a, b| a.imported_at.cmp(&b.imported_at))
+        "IMPORT" | "CREATEDATE" | "MTIME" | "BTIME" | "MANUAL" => {
+            let timestamp = |asset: &Asset| asset.modified_at.unwrap_or(asset.imported_at);
+            assets.sort_by(|a, b| timestamp(b).cmp(&timestamp(a)))
         }
         _ => {}
     }
-    if reverse && order != "RANDOM" {
+    if (descending_input ^ !sort_increase) && order != "RANDOM" {
         assets.reverse();
     }
 }
 
 pub fn sort_assets_manual_order(assets: &mut [Asset], folder_id: &str) {
+    sort_assets_manual_order_direction(assets, folder_id, true);
+}
+
+pub fn sort_assets_manual_order_direction(
+    assets: &mut [Asset],
+    folder_id: &str,
+    sort_increase: bool,
+) {
     assets.sort_by(|a, b| {
         let order = |asset: &Asset| {
-            asset
-                .order
-                .get(folder_id)
-                .copied()
-                .unwrap_or_else(|| asset.imported_at.timestamp_millis() as f64)
+            asset.order.get(folder_id).copied().unwrap_or_else(|| {
+                asset
+                    .modified_at
+                    .unwrap_or(asset.imported_at)
+                    .timestamp_millis() as f64
+            })
         };
-        order(a)
-            .partial_cmp(&order(b))
+        order(b)
+            .partial_cmp(&order(a))
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.id.cmp(&b.id))
     });
+    if !sort_increase {
+        assets.reverse();
+    }
 }
 
 pub fn sort_assets_pinned(assets: &mut [Asset], folder_id: &str) {
@@ -841,6 +861,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
             }],
             conditions: Vec::new(),
             order_by: None,
+            sort_increase: None,
         },
         SmartFolder {
             id: "five-stars".into(),
@@ -854,6 +875,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
             }],
             conditions: Vec::new(),
             order_by: None,
+            sort_increase: None,
         },
         SmartFolder {
             id: "duplicates".into(),
@@ -867,6 +889,7 @@ pub fn default_smart_folders() -> Vec<SmartFolder> {
             }],
             conditions: Vec::new(),
             order_by: None,
+            sort_increase: None,
         },
     ]
 }
@@ -934,6 +957,7 @@ mod tests {
             ],
             conditions: Vec::new(),
             order_by: None,
+            sort_increase: None,
         };
         assert!(folder.matches(&asset, &duplicates));
     }
@@ -980,14 +1004,18 @@ mod tests {
         large.size_bytes = 100;
         let mut assets = vec![small.clone(), large.clone()];
         sort_assets_by_order(&mut assets, "FILESIZE", 0);
-        assert_eq!(assets[0].id, "large");
-        sort_assets_by_order(&mut assets, "-FILESIZE", 0);
         assert_eq!(assets[0].id, "small");
+        sort_assets_by_order(&mut assets, "-FILESIZE", 0);
+        assert_eq!(assets[0].id, "large");
+        sort_assets_by_order_direction(&mut assets, "FILESIZE", 0, false);
+        assert_eq!(assets[0].id, "large");
 
         small.order.insert("folder".into(), 20.0);
         large.order.insert("folder".into(), 10.0);
         let mut manual = vec![small.clone(), large.clone()];
         sort_assets_manual_order(&mut manual, "folder");
+        assert_eq!(manual[0].id, "small");
+        sort_assets_manual_order_direction(&mut manual, "folder", false);
         assert_eq!(manual[0].id, "large");
 
         let mut pinned = vec![large, small];

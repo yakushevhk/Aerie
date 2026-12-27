@@ -1,6 +1,7 @@
 use aerie::model::{
     Asset, KindFilter, SidebarSelection, SmartCondition, SmartFolder, SmartRule, SortMode,
-    TagGroup, sort_assets_by_order, sort_assets_manual_order, sort_assets_pinned,
+    TagGroup, sort_assets_by_order_direction, sort_assets_manual_order_direction,
+    sort_assets_pinned,
 };
 use aerie::{api, library::Library};
 use chrono::{Duration, Utc};
@@ -714,6 +715,7 @@ impl Aerie {
                 password_tips: None,
                 cover_id: None,
                 order_by: None,
+                sort_increase: None,
             }
         });
         let folder_id = entry.id.clone();
@@ -751,16 +753,39 @@ impl Aerie {
             .and_then(|index| ordered.get(index))
             .map(order_value);
         let next = ordered.get(insertion + 1).map(order_value);
+        let sort_increase = entry.sort_increase.unwrap_or(true);
         let mut new_order = match (previous, next) {
             (Some(previous), Some(next)) => (previous + next) / 2.0,
-            (Some(previous), None) => previous + 1.0,
-            (None, Some(next)) => next - 1.0,
+            (Some(previous), None) => {
+                if sort_increase {
+                    previous - 1.0
+                } else {
+                    previous + 1.0
+                }
+            }
+            (None, Some(next)) => {
+                if sort_increase {
+                    next + 1.0
+                } else {
+                    next - 1.0
+                }
+            }
             (None, None) => 0.0,
         };
-        let collided = previous.is_some_and(|value| new_order <= value)
-            || next.is_some_and(|value| new_order >= value);
+        let collided = match (previous, next) {
+            (Some(previous), Some(next)) => {
+                let lower = previous.min(next);
+                let upper = previous.max(next);
+                !(new_order > lower && new_order < upper)
+            }
+            _ => !new_order.is_finite(),
+        };
         if collided {
-            new_order = insertion as f64;
+            new_order = if sort_increase {
+                (ordered.len() - insertion) as f64
+            } else {
+                insertion as f64
+            };
         }
 
         if entry.order_by.as_deref() != Some("MANUAL") {
@@ -777,7 +802,12 @@ impl Aerie {
         let result = if collided {
             ordered.iter().enumerate().try_for_each(|(index, asset)| {
                 let mut asset = asset.clone();
-                asset.order.insert(folder_id.clone(), index as f64);
+                let value = if sort_increase {
+                    (ordered.len() - index) as f64
+                } else {
+                    index as f64
+                };
+                asset.order.insert(folder_id.clone(), value);
                 library.update_asset(&asset)
             })
         } else {
@@ -834,6 +864,7 @@ impl Aerie {
                         password_tips: None,
                         cover_id: None,
                         order_by: None,
+                        sort_increase: None,
                     });
                 entry.order_by = next.clone();
                 if let Err(error) = library.save_folder_entry(&entry) {
@@ -885,6 +916,81 @@ impl Aerie {
                 .and_then(|folder| folder.order_by.clone()),
             _ => None,
         }
+    }
+
+    fn selected_sort_increase(&self) -> bool {
+        match &self.selection {
+            SidebarSelection::Folder(name) => self
+                .library
+                .as_ref()
+                .and_then(|library| library.folder_entries().ok())
+                .and_then(|entries| entries.into_iter().find(|entry| entry.name == *name))
+                .and_then(|entry| entry.sort_increase)
+                .unwrap_or(true),
+            SidebarSelection::SmartFolder(id) => self
+                .smart_folders
+                .iter()
+                .find(|folder| folder.id == *id)
+                .and_then(|folder| folder.sort_increase)
+                .unwrap_or(true),
+            _ => true,
+        }
+    }
+
+    fn toggle_selection_sort_direction(&mut self, cx: &mut Context<Self>) {
+        let next = !self.selected_sort_increase();
+        match self.selection.clone() {
+            SidebarSelection::Folder(name) => {
+                let Some(library) = self.library.as_mut() else {
+                    return;
+                };
+                let mut entry = library
+                    .folder_entries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|entry| entry.name == name)
+                    .unwrap_or(aerie::model::FolderEntry {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        name: name.clone(),
+                        parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+                        tags: Vec::new(),
+                        password: None,
+                        password_tips: None,
+                        cover_id: None,
+                        order_by: None,
+                        sort_increase: None,
+                    });
+                entry.sort_increase = Some(next);
+                if entry.order_by.is_none() {
+                    entry.order_by = Some("IMPORT".into());
+                }
+                if let Err(error) = library.save_folder_entry(&entry) {
+                    self.status = format!("Sort direction failed: {error:#}");
+                }
+            }
+            SidebarSelection::SmartFolder(id) => {
+                let Some(folder) = self.smart_folders.iter_mut().find(|folder| folder.id == id)
+                else {
+                    return;
+                };
+                folder.sort_increase = Some(next);
+                if folder.order_by.is_none() {
+                    folder.order_by = Some("IMPORT".into());
+                }
+                let folder = folder.clone();
+                if let Some(library) = self.library.as_mut() {
+                    if let Err(error) = library.save_smart_folder(&folder) {
+                        self.status = format!("Sort direction failed: {error:#}");
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.status = format!(
+            "Sort direction · {}",
+            if next { "increasing" } else { "decreasing" }
+        );
+        cx.notify();
     }
 
     fn selected_folder_entry(&self) -> Option<aerie::model::FolderEntry> {
@@ -965,12 +1071,26 @@ impl Aerie {
                 .eq_ignore_ascii_case("manual")
             {
                 if let Some(entry) = self.selected_folder_entry() {
-                    sort_assets_manual_order(&mut assets, &entry.id);
+                    sort_assets_manual_order_direction(
+                        &mut assets,
+                        &entry.id,
+                        self.selected_sort_increase(),
+                    );
                 } else {
-                    sort_assets_by_order(&mut assets, &order_by, self.random_seed);
+                    sort_assets_by_order_direction(
+                        &mut assets,
+                        &order_by,
+                        self.random_seed,
+                        self.selected_sort_increase(),
+                    );
                 }
             } else {
-                sort_assets_by_order(&mut assets, &order_by, self.random_seed);
+                sort_assets_by_order_direction(
+                    &mut assets,
+                    &order_by,
+                    self.random_seed,
+                    self.selected_sort_increase(),
+                );
             }
         }
         if self.selection == SidebarSelection::Random {
@@ -1972,6 +2092,7 @@ impl Aerie {
                 password_tips: None,
                 cover_id: None,
                 order_by: None,
+                sort_increase: None,
             }
         });
         entry.cover_id = Some(asset.id.clone());
@@ -3150,6 +3271,12 @@ impl Aerie {
                     .find(|existing| existing.id == *id)
                     .and_then(|existing| existing.order_by.clone())
             }),
+            sort_increase: self.editing_smart_folder.as_ref().and_then(|id| {
+                self.smart_folders
+                    .iter()
+                    .find(|existing| existing.id == *id)
+                    .and_then(|existing| existing.sort_increase)
+            }),
         };
         if let Some(library) = self.library.as_mut() {
             match library.save_smart_folder(&folder) {
@@ -3189,6 +3316,7 @@ impl Aerie {
                         password_tips: None,
                         cover_id: None,
                         order_by: None,
+                        sort_increase: None,
                     });
                 entry.tags = tag_text
                     .split(',')
@@ -4194,6 +4322,7 @@ impl Aerie {
             SortMode::Duration => "Duration",
         };
         let selection_order = self.selected_order_by();
+        let selection_sort_increase = self.selected_sort_increase();
         let has_custom_order_target = matches!(
             self.selection,
             SidebarSelection::Folder(_) | SidebarSelection::SmartFolder(_)
@@ -4274,6 +4403,18 @@ impl Aerie {
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.cycle_selection_order(cx)),
                                 )
+                                .into_any_element(),
+                            Button::new("toggle-selection-sort-direction")
+                                .outline()
+                                .small()
+                                .label(if selection_sort_increase {
+                                    "Increase"
+                                } else {
+                                    "Decrease"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_selection_sort_direction(cx)
+                                }))
                                 .into_any_element(),
                         ]
                     } else {

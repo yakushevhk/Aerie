@@ -114,7 +114,8 @@ impl Library {
                 password TEXT,
                 password_tips TEXT,
                 cover_id TEXT,
-                order_by TEXT
+                order_by TEXT,
+                sort_increase INTEGER
             );
             CREATE TABLE IF NOT EXISTS tag_entries (
                 name TEXT PRIMARY KEY,
@@ -186,10 +187,14 @@ impl Library {
                 )?;
             }
         }
-        for column in ["cover_id", "order_by"] {
+        for (column, definition) in [
+            ("cover_id", "TEXT"),
+            ("order_by", "TEXT"),
+            ("sort_increase", "INTEGER"),
+        ] {
             if !column_exists(&conn, "folder_entries", column)? {
                 conn.execute(
-                    &format!("ALTER TABLE folder_entries ADD COLUMN {column} TEXT"),
+                    &format!("ALTER TABLE folder_entries ADD COLUMN {column} {definition}"),
                     [],
                 )?;
             }
@@ -736,7 +741,7 @@ impl Library {
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,name,parent,tags_json,password,password_tips,cover_id,order_by FROM folder_entries ORDER BY name")?;
+            .prepare("SELECT id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase FROM folder_entries ORDER BY name")?;
         let rows = stmt.query_map([], |row| {
             Ok(FolderEntry {
                 id: row.get(0)?,
@@ -747,6 +752,7 @@ impl Library {
                 password_tips: row.get(5)?,
                 cover_id: row.get(6)?,
                 order_by: row.get(7)?,
+                sort_increase: row.get::<_, Option<i64>>(8)?.map(|value| value != 0),
             })
         })?;
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -770,6 +776,7 @@ impl Library {
                 password_tips: None,
                 cover_id: None,
                 order_by: None,
+                sort_increase: None,
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -778,8 +785,8 @@ impl Library {
 
     pub fn save_folder_entry(&mut self, entry: &FolderEntry) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips,cover_id=excluded.cover_id,order_by=excluded.order_by",
+            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips,cover_id=excluded.cover_id,order_by=excluded.order_by,sort_increase=excluded.sort_increase",
             params![
                 entry.id,
                 entry.name,
@@ -789,6 +796,7 @@ impl Library {
                 entry.password_tips,
                 entry.cover_id,
                 entry.order_by,
+                entry.sort_increase.map(|value| value as i64),
             ],
         )?;
         self.apply_folder_auto_tags(&entry.name)
@@ -856,6 +864,7 @@ impl Library {
             password_tips: None,
             cover_id: None,
             order_by: None,
+            sort_increase: None,
         };
         self.conn.execute(
             "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
@@ -2955,6 +2964,7 @@ fn collect_eagle_smart_folders(values: &[Value], parent: Option<&str>) -> Vec<Sm
                 .and_then(Value::as_str)
                 .filter(|order| !order.is_empty())
                 .map(str::to_string),
+            sort_increase: value.get("sortIncrease").and_then(Value::as_bool),
         });
         if let Some(children) = value.get("children").and_then(Value::as_array) {
             result.extend(collect_eagle_smart_folders(children, Some(&id)));
@@ -3227,6 +3237,7 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
                     .and_then(Value::as_str)
                     .filter(|order| !order.is_empty())
                     .map(str::to_string),
+                sort_increase: folder.get("sortIncrease").and_then(Value::as_bool),
             });
             child_prefix = display;
         }
@@ -3302,6 +3313,7 @@ fn eagle_folder_tree(
                     "passwordTips": entry.and_then(|entry| entry.password_tips.clone()),
                     "coverId": entry.and_then(|entry| entry.cover_id.clone()),
                     "orderBy": entry.and_then(|entry| entry.order_by.clone()),
+                    "sortIncrease": entry.and_then(|entry| entry.sort_increase),
                 })
             })
             .collect()
@@ -3487,7 +3499,7 @@ mod tests {
         fs::create_dir_all(&info).unwrap();
         fs::write(
             eagle.join("metadata.json"),
-            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
+            r#"{"folders":[{"id":"FOLDER1","name":"Inspiration","tags":["folder-auto"],"password":"c2VjcmV0","passwordTips":"hint","coverId":"ITEM001","orderBy":"MANUAL","sortIncrease":false,"children":[]}],"smartFolders":[{"id":"SMART1","name":"Best print","orderBy":"RATING","sortIncrease":false,"conditions":[{"match":"AND","boolean":"TRUE","rules":[{"property":"rating","method":"equal","value":"4"},{"property":"tags","method":"union","value":["print"]}]}],"children":[{"id":"SMART2","name":"Child print","conditions":[{"match":"OR","boolean":"TRUE","rules":[{"property":"tags","method":"intersection","value":["print"]}]}],"children":[]}]}]}"#,
         )
         .unwrap();
         let image = image::RgbImage::from_fn(16, 16, |_x, _y| image::Rgb([200, 40, 60]));
@@ -3540,6 +3552,7 @@ mod tests {
         assert_eq!(folder_entry.password_tips.as_deref(), Some("hint"));
         assert_eq!(folder_entry.cover_id.as_deref(), Some("ITEM001"));
         assert_eq!(folder_entry.order_by.as_deref(), Some("MANUAL"));
+        assert_eq!(folder_entry.sort_increase, Some(false));
         let smart_folders = library.smart_folders().unwrap();
         let parent = smart_folders
             .iter()
@@ -3548,6 +3561,7 @@ mod tests {
         assert_eq!(parent.conditions.len(), 1);
         assert_eq!(parent.conditions[0].match_mode, "AND");
         assert_eq!(parent.order_by.as_deref(), Some("RATING"));
+        assert_eq!(parent.sort_increase, Some(false));
         let child = smart_folders
             .iter()
             .find(|folder| folder.name == "Child print")
@@ -3597,6 +3611,7 @@ mod tests {
                 password_tips: None,
                 cover_id: Some(asset.id.clone()),
                 order_by: Some("MANUAL".into()),
+                sort_increase: Some(true),
             })
             .unwrap();
         let pack = seed_dir.join("selection.eaglepack");
@@ -3611,6 +3626,7 @@ mod tests {
         assert_eq!(print_folder["id"], "FOLDERPRINT");
         assert_eq!(print_folder["coverId"], asset.id);
         assert_eq!(print_folder["orderBy"], "MANUAL");
+        assert_eq!(print_folder["sortIncrease"], true);
         assert_eq!(pack_json["images"][0]["id"], asset.id);
 
         let mut target = Library::open(target_root.clone()).unwrap();
@@ -3721,6 +3737,7 @@ mod tests {
                 password_tips: None,
                 cover_id: None,
                 order_by: None,
+                sort_increase: None,
             })
             .unwrap();
         let persisted = &library.assets().unwrap()[0];
