@@ -550,6 +550,8 @@ struct Aerie {
     imported_date_filter_input: Entity<InputState>,
     modified_date_filter_input: Entity<InputState>,
     editing_comment: Option<String>,
+    duplicate_scan_similar: bool,
+    similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
     password_input: Entity<InputState>,
@@ -873,6 +875,8 @@ impl Aerie {
             imported_date_filter_input,
             modified_date_filter_input,
             editing_comment: None,
+            duplicate_scan_similar: false,
+            similar_duplicate_cache: RefCell::new(None),
             unlocked_folders: HashSet::new(),
             password_folder: None,
             password_input,
@@ -1296,6 +1300,7 @@ impl Aerie {
 
     fn active_assets(&self) -> Vec<Asset> {
         let duplicate_hashes = self.duplicate_hashes();
+        let similar_duplicate_ids = self.similar_duplicate_ids();
         let locked_folders = self.locked_folder_names();
         let annotations = if self.annotation_filter == AnnotationFilter::Any {
             std::collections::HashMap::new()
@@ -1385,7 +1390,7 @@ impl Aerie {
                         .any(|locked| folder == locked || folder.starts_with(&format!("{locked}/")))
                 })
             })
-            .filter(|asset| self.matches_sidebar(asset, &duplicate_hashes))
+            .filter(|asset| self.matches_sidebar(asset, &duplicate_hashes, &similar_duplicate_ids))
             .filter(|asset| self.kind_filter.matches(asset))
             .filter(|asset| asset.rating >= self.minimum_rating)
             .filter(|asset| self.matches_query(asset))
@@ -1471,7 +1476,100 @@ impl Aerie {
             .collect()
     }
 
-    fn matches_sidebar(&self, asset: &Asset, duplicate_hashes: &HashSet<String>) -> bool {
+    fn duplicate_cache_signature(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for asset in self.assets.iter().filter(|asset| !asset.trashed) {
+            asset.id.hash(&mut hasher);
+            asset.sha256.hash(&mut hasher);
+            asset.width.hash(&mut hasher);
+            asset.height.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    fn similar_duplicate_groups(&self) -> Vec<Vec<String>> {
+        if !self.duplicate_scan_similar {
+            return Vec::new();
+        }
+        let signature = self.duplicate_cache_signature();
+        if let Some((cached_signature, groups)) = &*self.similar_duplicate_cache.borrow() {
+            if *cached_signature == signature {
+                return groups.clone();
+            }
+        }
+        let Some(library) = self.library.as_ref() else {
+            return Vec::new();
+        };
+        let assets = self
+            .assets
+            .iter()
+            .filter(|asset| !asset.trashed)
+            .filter_map(|asset| {
+                library
+                    .perceptual_hash_for_asset(asset)
+                    .map(|fingerprint| (asset, fingerprint))
+            })
+            .collect::<Vec<_>>();
+        let mut added = HashSet::new();
+        let mut groups = Vec::new();
+        for (index, (asset, fingerprint)) in assets.iter().enumerate() {
+            if added.contains(&asset.id) {
+                continue;
+            }
+            let Some((width, height)) = asset.width.zip(asset.height) else {
+                continue;
+            };
+            if height == 0 {
+                continue;
+            }
+            let ratio = width as f64 / height as f64;
+            let mut similar = vec![asset.id.clone()];
+            for (other, other_fingerprint) in assets.iter().skip(index + 1) {
+                if added.contains(&other.id) {
+                    continue;
+                }
+                let Some((other_width, other_height)) = other.width.zip(other.height) else {
+                    continue;
+                };
+                if other_height == 0 {
+                    continue;
+                }
+                let other_ratio = other_width as f64 / other_height as f64;
+                if (ratio - other_ratio).abs() > 0.1 {
+                    continue;
+                }
+                let Some(distance) =
+                    aerie::library::perceptual_hamming_distance(fingerprint, other_fingerprint)
+                else {
+                    continue;
+                };
+                let similarity = 1.0 - distance as f64 / fingerprint.len() as f64;
+                if similarity >= 0.8 {
+                    similar.push(other.id.clone());
+                    added.insert(other.id.clone());
+                }
+            }
+            if similar.len() > 1 {
+                groups.push(similar);
+            }
+        }
+        *self.similar_duplicate_cache.borrow_mut() = Some((signature, groups.clone()));
+        groups
+    }
+
+    fn similar_duplicate_ids(&self) -> HashSet<String> {
+        self.similar_duplicate_groups()
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn matches_sidebar(
+        &self,
+        asset: &Asset,
+        duplicate_hashes: &HashSet<String>,
+        similar_duplicate_ids: &HashSet<String>,
+    ) -> bool {
         match &self.selection {
             SidebarSelection::All => !asset.trashed,
             SidebarSelection::Unfiled => !asset.trashed && asset.folders.is_empty(),
@@ -1483,7 +1581,12 @@ impl Aerie {
             SidebarSelection::Random => !asset.trashed,
             SidebarSelection::FiveStars => !asset.trashed && asset.rating == 5,
             SidebarSelection::Duplicates => {
-                !asset.trashed && duplicate_hashes.contains(&asset.sha256)
+                !asset.trashed
+                    && if self.duplicate_scan_similar {
+                        similar_duplicate_ids.contains(&asset.id)
+                    } else {
+                        duplicate_hashes.contains(&asset.sha256)
+                    }
             }
             SidebarSelection::Folder(folder) => {
                 !asset.trashed
@@ -2980,14 +3083,30 @@ impl Aerie {
     }
 
     fn resolve_duplicates(&mut self, keep_newest: bool, cx: &mut Context<Self>) {
-        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, asset) in self.assets.iter().enumerate() {
-            if !asset.trashed {
-                groups.entry(asset.sha256.clone()).or_default().push(index);
+        let groups = if self.duplicate_scan_similar {
+            self.similar_duplicate_groups()
+                .into_iter()
+                .map(|group| {
+                    group
+                        .into_iter()
+                        .filter_map(|id| self.assets.iter().position(|asset| asset.id == id))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let mut exact_groups: HashMap<String, Vec<usize>> = HashMap::new();
+            for (index, asset) in self.assets.iter().enumerate() {
+                if !asset.trashed {
+                    exact_groups
+                        .entry(asset.sha256.clone())
+                        .or_default()
+                        .push(index);
+                }
             }
-        }
+            exact_groups.into_values().collect::<Vec<_>>()
+        };
         let mut trash_indexes = Vec::new();
-        for indexes in groups.values().filter(|indexes| indexes.len() > 1) {
+        for indexes in groups.iter().filter(|indexes| indexes.len() > 1) {
             let mut ordered = indexes.clone();
             ordered.sort_by_key(|index| self.assets[*index].imported_at);
             if keep_newest {
@@ -2996,6 +3115,15 @@ impl Aerie {
                 ordered.remove(0);
             }
             trash_indexes.extend(ordered);
+        }
+        trash_indexes.sort_unstable();
+        trash_indexes.dedup();
+        let before = trash_indexes
+            .iter()
+            .map(|index| self.assets[*index].clone())
+            .collect::<Vec<_>>();
+        if !before.is_empty() {
+            self.push_metadata_history(before);
         }
         let mut changed = Vec::new();
         for index in trash_indexes {
@@ -3029,7 +3157,9 @@ impl Aerie {
         if self.selection != SidebarSelection::Duplicates {
             return None;
         }
-        let groups = {
+        let groups = if self.duplicate_scan_similar {
+            self.similar_duplicate_groups().len()
+        } else {
             let hashes = self.duplicate_hashes();
             let mut counts = HashMap::new();
             for asset in &self.assets {
@@ -3038,6 +3168,11 @@ impl Aerie {
                 }
             }
             counts.values().filter(|count| **count > 1).count()
+        };
+        let scan_mode = if self.duplicate_scan_similar {
+            "perceptual similar"
+        } else {
+            "exact file"
         };
         Some(
             h_flex()
@@ -3060,12 +3195,31 @@ impl Aerie {
                                 .child("Duplicate scan"),
                         )
                         .child(div().text_xs().text_color(rgb(0x766238)).child(format!(
-                            "{groups} duplicate groups · choose which copies to keep"
+                            "{groups} {scan_mode} duplicate groups · choose which copies to keep"
                         ))),
                 )
                 .child(
                     h_flex()
                         .gap_2()
+                        .child(
+                            Button::new("toggle-duplicate-scan-mode")
+                                .outline()
+                                .xsmall()
+                                .label(if self.duplicate_scan_similar {
+                                    "Similar scan"
+                                } else {
+                                    "Exact scan"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.duplicate_scan_similar = !this.duplicate_scan_similar;
+                                    this.status = if this.duplicate_scan_similar {
+                                        "Perceptual similar-image duplicate scan".into()
+                                    } else {
+                                        "Exact file duplicate scan".into()
+                                    };
+                                    cx.notify();
+                                })),
+                        )
                         .child(
                             Button::new("keep-newest-duplicates")
                                 .outline()

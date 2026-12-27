@@ -137,6 +137,10 @@ impl Library {
                 asset_id TEXT PRIMARY KEY,
                 vector_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS perceptual_hashes (
+                asset_id TEXT PRIMARY KEY,
+                fingerprint TEXT NOT NULL
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
                 id UNINDEXED,
                 name,
@@ -2185,6 +2189,41 @@ impl Library {
         Ok(asset)
     }
 
+    pub fn perceptual_hash_for_asset(&self, asset: &Asset) -> Option<String> {
+        if !supports_perceptual_hash_extension(&asset.extension) {
+            return None;
+        }
+        if let Some(stored) = self
+            .conn
+            .query_row(
+                "SELECT fingerprint FROM perceptual_hashes WHERE asset_id=?1",
+                params![asset.id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        {
+            return Some(stored);
+        }
+        let fingerprint = calculate_perceptual_hash(asset)?;
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO perceptual_hashes (asset_id,fingerprint) VALUES (?1,?2)",
+            params![asset.id, fingerprint.clone()],
+        );
+        Some(fingerprint)
+    }
+
+    fn refresh_perceptual_hash(&self, asset: &Asset) {
+        self.conn
+            .execute(
+                "DELETE FROM perceptual_hashes WHERE asset_id=?1",
+                params![asset.id],
+            )
+            .ok();
+        let _ = self.perceptual_hash_for_asset(asset);
+    }
+
     pub fn visual_embedding_for_asset(&self, asset: &Asset) -> Option<Vec<f32>> {
         if let Some(stored) = self
             .conn
@@ -2268,6 +2307,7 @@ impl Library {
             ],
         )?;
         self.refresh_visual_embedding(asset);
+        self.refresh_perceptual_hash(asset);
         Ok(())
     }
 
@@ -2320,6 +2360,7 @@ impl Library {
             ],
         )?;
         self.refresh_visual_embedding(asset);
+        self.refresh_perceptual_hash(asset);
         self.write_sidecar(asset)?;
         Ok(())
     }
@@ -2333,6 +2374,10 @@ impl Library {
             .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
         self.conn.execute(
             "DELETE FROM visual_embeddings WHERE asset_id=?1",
+            params![asset.id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM perceptual_hashes WHERE asset_id=?1",
             params![asset.id],
         )?;
         let _ = fs::remove_file(&asset.managed_path);
@@ -3887,6 +3932,73 @@ fn is_raw_extension(extension: &str) -> bool {
     matches!(
         extension,
         "cr2" | "cr3" | "nef" | "arw" | "dng" | "rw2" | "orf" | "raf"
+    )
+}
+
+pub fn perceptual_hamming_distance(left: &str, right: &str) -> Option<usize> {
+    if left.len() != right.len() {
+        return None;
+    }
+    Some(
+        left.chars()
+            .zip(right.chars())
+            .filter(|(left, right)| left != right)
+            .count(),
+    )
+}
+
+fn supports_perceptual_hash_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "jpg" | "jpeg" | "png" | "webp" | "avif" | "bmp" | "heic" | "heif" | "jfif" | "jxl"
+    )
+}
+
+fn calculate_perceptual_hash(asset: &Asset) -> Option<String> {
+    let path = asset
+        .thumbnail_path
+        .clone()
+        .or_else(|| asset.is_image().then(|| asset.managed_path.clone()))?;
+    let image = image::open(path).ok()?;
+    let small = image::DynamicImage::ImageRgba8(image::imageops::resize(
+        &image,
+        40,
+        40,
+        image::imageops::FilterType::Triangle,
+    ))
+    .to_rgb8();
+    let grayscale = small
+        .pixels()
+        .map(|pixel| {
+            let [red, green, blue] = pixel.0;
+            red as f64 * 0.299 + green as f64 * 0.587 + blue as f64 * 0.114
+        })
+        .collect::<Vec<_>>();
+    let pi_n = std::f64::consts::PI / grayscale.len() as f64;
+    let dct = (0..grayscale.len())
+        .map(|n| {
+            let value = 2.0
+                * grayscale
+                    .iter()
+                    .enumerate()
+                    .map(|(m, current)| current * (pi_n * (m as f64 + 0.5) * n as f64).cos())
+                    .sum::<f64>();
+            value.clamp(0.0, 255.0)
+        })
+        .collect::<Vec<_>>();
+    let matrix_size = 40_usize;
+    let sampling_size = matrix_size / 4;
+    let mut corner = Vec::with_capacity(sampling_size * sampling_size);
+    for row in 0..sampling_size {
+        let start = row * matrix_size;
+        corner.extend_from_slice(&dct[start..start + sampling_size]);
+    }
+    let average = corner.iter().sum::<f64>() / corner.len() as f64;
+    Some(
+        corner
+            .iter()
+            .map(|value| if *value >= average { '1' } else { '0' })
+            .collect(),
     )
 }
 
@@ -5447,6 +5559,51 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn caches_perceptual_hashes_for_similar_images() {
+        let root = std::env::temp_dir().join(format!("aerie-phash-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-phash-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let first = seed_dir.join("first.png");
+        let second = seed_dir.join("second.png");
+        let paint = |path: &Path, offset: u32| {
+            image::RgbImage::from_fn(64, 64, |x, y| {
+                if x >= 8 + offset && x < 40 + offset && y >= 10 && y < 46 {
+                    image::Rgb([220, 40, 60])
+                } else {
+                    image::Rgb([240, 240, 235])
+                }
+            })
+            .save(path)
+            .unwrap();
+        };
+        paint(&first, 0);
+        paint(&second, 2);
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[first, second]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        let left = library
+            .perceptual_hash_for_asset(&report.assets[0])
+            .expect("first perceptual hash");
+        let right = library
+            .perceptual_hash_for_asset(&report.assets[1])
+            .expect("second perceptual hash");
+        assert_eq!(left.len(), 100);
+        let distance = perceptual_hamming_distance(&left, &right).unwrap();
+        assert!(distance <= 20, "distance {distance}: {left} vs {right}");
+        let stored: String = library
+            .conn
+            .query_row(
+                "SELECT fingerprint FROM perceptual_hashes WHERE asset_id=?1",
+                params![report.assets[0].id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, left);
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
