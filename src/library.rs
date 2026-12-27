@@ -1019,6 +1019,14 @@ impl Library {
         Ok(())
     }
 
+    pub fn replace_smart_folders(&mut self, folders: &[SmartFolder]) -> Result<()> {
+        fs::write(
+            self.root.join("smartfolders.json"),
+            serde_json::to_vec_pretty(folders)?,
+        )?;
+        Ok(())
+    }
+
     pub fn remove_smart_folder(&mut self, id: &str) -> Result<()> {
         let mut folders = self.smart_folders()?;
         folders.retain(|folder| folder.id != id);

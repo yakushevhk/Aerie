@@ -281,6 +281,7 @@ impl AnnotationFilter {
 enum OperationHistoryEntry {
     Metadata(Vec<Asset>),
     ImageEdit(Vec<String>),
+    SmartFolders(Vec<SmartFolder>),
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -1289,6 +1290,7 @@ impl Aerie {
                 }
             }
             SidebarSelection::SmartFolder(id) => {
+                self.push_smart_folder_history();
                 let Some(folder) = self.smart_folders.iter_mut().find(|folder| folder.id == id)
                 else {
                     return;
@@ -1386,6 +1388,7 @@ impl Aerie {
                 }
             }
             SidebarSelection::SmartFolder(id) => {
+                self.push_smart_folder_history();
                 let Some(folder) = self.smart_folders.iter_mut().find(|folder| folder.id == id)
                 else {
                     return;
@@ -2997,6 +3000,29 @@ impl Aerie {
         }
     }
 
+    fn push_smart_folder_history(&mut self) {
+        if !self.smart_folders.is_empty() {
+            self.operation_undo
+                .push(OperationHistoryEntry::SmartFolders(
+                    self.smart_folders.clone(),
+                ));
+            self.operation_redo.clear();
+            self.persist_operation_history();
+        }
+    }
+
+    fn replace_smart_folders_from_snapshot(
+        &mut self,
+        snapshot: &[SmartFolder],
+    ) -> Vec<SmartFolder> {
+        let current = self.smart_folders.clone();
+        if let Some(library) = self.library.as_mut() {
+            let _ = library.replace_smart_folders(snapshot);
+        }
+        self.smart_folders = snapshot.to_vec();
+        current
+    }
+
     fn mutate_selected(&mut self, cx: &mut Context<Self>, mutate: impl Fn(&mut Asset)) {
         let ids = self.selected_ids();
         self.mutate_assets(ids, cx, mutate);
@@ -4055,6 +4081,13 @@ impl Aerie {
                         self.reload_assets(cx);
                     }
                 }
+                OperationHistoryEntry::SmartFolders(snapshot) => {
+                    let current = self.replace_smart_folders_from_snapshot(&snapshot);
+                    self.operation_redo
+                        .push(OperationHistoryEntry::SmartFolders(current));
+                    self.status = "Undid smart folder edit".into();
+                    self.reload_assets(cx);
+                }
             }
             self.persist_operation_history();
             cx.notify();
@@ -4109,6 +4142,13 @@ impl Aerie {
                         self.status = format!("Redid image edit · {} assets", redone.len());
                         self.reload_assets(cx);
                     }
+                }
+                OperationHistoryEntry::SmartFolders(snapshot) => {
+                    let current = self.replace_smart_folders_from_snapshot(&snapshot);
+                    self.operation_undo
+                        .push(OperationHistoryEntry::SmartFolders(current));
+                    self.status = "Redid smart folder edit".into();
+                    self.reload_assets(cx);
                 }
             }
             self.persist_operation_history();
@@ -4894,6 +4934,7 @@ impl Aerie {
                     .and_then(|existing| existing.sort_increase)
             }),
         };
+        self.push_smart_folder_history();
         if let Some(library) = self.library.as_mut() {
             match library.save_smart_folder(&folder) {
                 Ok(()) => {
@@ -5002,6 +5043,7 @@ impl Aerie {
         let SidebarSelection::SmartFolder(id) = self.selection.clone() else {
             return;
         };
+        self.push_smart_folder_history();
         if let Some(library) = self.library.as_mut() {
             match library.remove_smart_folder(&id) {
                 Ok(()) => {
