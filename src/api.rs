@@ -353,6 +353,8 @@ fn validate_payload_schema(path: &str, body: &Value) -> Result<(), String> {
                         "folders",
                         "order",
                         "pinned",
+                        "attribution",
+                        "license",
                     ]
                     .contains(&key.as_str())
                 }) {
@@ -3569,6 +3571,20 @@ mod tests {
                 &json!({ "items": [{ "path": "/tmp/a.png" }] }),
             )
             .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/item/batchSave",
+                &json!({ "items": [{ "id": "asset", "attribution": "Example Author", "license": "CC0-1.0" }] }),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_payload_schema(
+                "/api/item/batchSave",
+                &json!({ "items": [{ "id": "asset", "license": 7 }] }),
+            )
+            .is_err()
         );
     }
 }
