@@ -188,6 +188,9 @@ impl Library {
             }
         }
         for (column, definition) in [
+            ("tags_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("password", "TEXT"),
+            ("password_tips", "TEXT"),
             ("cover_id", "TEXT"),
             ("order_by", "TEXT"),
             ("sort_increase", "INTEGER"),
@@ -3445,6 +3448,46 @@ mod tests {
         let comments = library.comments("asset-id").unwrap();
         assert_eq!(comments[0].x, Some(2.0));
         assert_eq!(comments[0].height, Some(10.0));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn migrates_legacy_folder_entries_for_folder_metadata() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-folder-migration-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        {
+            let conn = Connection::open(root.join("library.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE folder_entries (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    parent TEXT
+                );",
+            )
+            .unwrap();
+        }
+
+        let library = Library::open(root.clone()).unwrap();
+        assert!(library.folder_entries().unwrap().is_empty());
+        let columns = library
+            .conn
+            .prepare("PRAGMA table_info(folder_entries)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        for column in [
+            "tags_json",
+            "password",
+            "password_tips",
+            "cover_id",
+            "order_by",
+            "sort_increase",
+        ] {
+            assert!(columns.iter().any(|candidate| candidate == column));
+        }
         let _ = fs::remove_dir_all(root);
     }
 

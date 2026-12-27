@@ -108,7 +108,9 @@ fn handle(
     let root = &root_path;
 
     let result = match (method.clone(), path.as_str()) {
-        (Method::Get, "/") | (Method::Get, "/api/v2/app/info") => Ok(json!({
+        (Method::Get, "/")
+        | (Method::Get, "/api/v2/app/info")
+        | (Method::Get, "/api/application/info") => Ok(json!({
             "name": "Aerie",
             "version": env!("CARGO_PKG_VERSION"),
             "api": "v2-compatible subset",
@@ -126,6 +128,23 @@ fn handle(
                 "trashCount": assets.iter().filter(|asset| asset.trashed).count(),
             }))
         }),
+        (Method::Get, "/api/library/icon") => {
+            let library_path = string_arg(&query, &body_json, "libraryPath");
+            let path = if library_path.is_empty() {
+                root.join("icon.png")
+            } else {
+                PathBuf::from(library_path).join("icon.png")
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    return Response::from_data(bytes).with_header(
+                        tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"image/png"[..])
+                            .unwrap(),
+                    );
+                }
+                Err(error) => Err(anyhow::anyhow!("library icon unavailable: {error}")),
+            }
+        }
         (Method::Get, "/api/v2/item/get")
         | (Method::Post, "/api/v2/item/get")
         | (Method::Get, "/api/item/list")
@@ -451,6 +470,14 @@ fn handle(
                 )?))
             })
         }
+        (Method::Post, "/api/item/refreshPalette")
+        | (Method::Post, "/api/v2/item/refreshPalette") => with_library_mut(root, |library| {
+            let id = string_arg(&query, &body_json, "id");
+            if id.is_empty() {
+                anyhow::bail!("missing asset id");
+            }
+            Ok(json!(library.refresh_thumbnail(&id)?))
+        }),
         (Method::Post, "/api/v2/item/refreshThumbnail")
         | (Method::Post, "/api/item/refreshThumbnail") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");
@@ -586,6 +613,39 @@ fn handle(
         | (Method::Get, "/api/tag/list") => with_library(root, |library| {
             paginate(tag_values(library)?, &query, &body_json)
         }),
+        (Method::Get, "/api/folder/listRecent") | (Method::Get, "/api/v2/folder/listRecent") => {
+            with_library(root, |library| {
+                let mut folders = folder_values(library)?;
+                folders.truncate(16);
+                paginate(folders, &query, &body_json)
+            })
+        }
+        (Method::Post, "/api/folder/unlock") | (Method::Post, "/api/v2/folder/unlock") => {
+            with_library(root, |library| {
+                use base64::Engine as _;
+                let folder_id = string_arg(&query, &body_json, "folderId");
+                let folder_id = if folder_id.is_empty() {
+                    string_arg(&query, &body_json, "id")
+                } else {
+                    folder_id
+                };
+                let password = string_arg(&query, &body_json, "password");
+                let entries = library.folder_entries()?;
+                let entry = entries
+                    .iter()
+                    .find(|entry| entry.id == folder_id || entry.name == folder_id)
+                    .ok_or_else(|| anyhow::anyhow!("folder does not exist"))?;
+                let Some(expected) = &entry.password else {
+                    return Ok(json!({ "unlocked": true, "passwordRequired": false }));
+                };
+                let encoded = base64::engine::general_purpose::STANDARD.encode(password);
+                if encoded == *expected {
+                    Ok(json!({ "unlocked": true, "passwordRequired": true }))
+                } else {
+                    anyhow::bail!("password is incorrect")
+                }
+            })
+        }
         (Method::Post, "/api/v2/folder/create") | (Method::Post, "/api/folder/create") => {
             with_library_mut(root, |library| {
                 let name = string_arg(&query, &body_json, "name");
