@@ -27,6 +27,41 @@ pub struct PluginThumbnailResult {
     pub height: Option<u32>,
 }
 
+const MAX_PLUGIN_THUMBNAIL_BYTES: u64 = 32 * 1024 * 1024;
+
+struct HookStagingDirectory(PathBuf);
+
+impl HookStagingDirectory {
+    fn create() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "aerie-plugin-hook-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for HookStagingDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn resolve_executable(program: &std::ffi::OsStr) -> Option<PathBuf> {
+    let program_path = Path::new(program);
+    if program_path.components().count() > 1 {
+        return program_path.canonicalize().ok();
+    }
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|directory| directory.join(program))
+            .find(|candidate| candidate.is_file())
+            .and_then(|candidate| candidate.canonicalize().ok())
+    })
+}
+
 pub fn plugins_root() -> PathBuf {
     if let Some(path) = std::env::var_os("AERIE_PLUGIN_ROOT") {
         return PathBuf::from(path);
@@ -342,29 +377,149 @@ const item = JSON.parse(itemJson);
   process.exit(1);
 });
 "#;
-    let mut command = Command::new(node);
+    let explicit_unsafe_unsandboxed =
+        std::env::var("AERIE_ALLOW_UNSANDBOXED_PLUGIN_HOOKS").is_ok_and(|value| value == "1");
+    let bubblewrap_available = Command::new("bwrap")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let sandboxed = !explicit_unsafe_unsandboxed;
+    if sandboxed && !bubblewrap_available {
+        bail!(
+            "plugin thumbnail sandbox requires bubblewrap; install bubblewrap or set AERIE_ALLOW_UNSANDBOXED_PLUGIN_HOOKS=1 to explicitly permit unsafe supervised execution"
+        );
+    }
+
+    let canonical_plugin = hook.plugin_directory.canonicalize()?;
+    let canonical_script = hook.script.canonicalize()?;
+    let script_relative = canonical_script
+        .strip_prefix(&canonical_plugin)
+        .context("plugin thumbnail hook escaped its plugin directory")?
+        .to_path_buf();
+    let canonical_source = source
+        .canonicalize()
+        .context("plugin thumbnail source is unavailable")?;
+    if !canonical_source.is_file() {
+        bail!("plugin thumbnail source is not a regular file");
+    }
+
+    let staging = sandboxed.then(HookStagingDirectory::create).transpose()?;
+    let output_name = destination
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("plugin thumbnail destination has no file name"))?
+        .to_os_string();
+    let input_name = canonical_source
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("plugin thumbnail source has no file name"))?
+        .to_os_string();
+    let execution_destination = if let Some(staging) = staging.as_ref() {
+        staging.0.join("output").join(&output_name)
+    } else {
+        destination.to_path_buf()
+    };
+    if let Some(parent) = execution_destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let mut command = if sandboxed {
+        let staging = staging.as_ref().expect("sandbox staging exists");
+        let canonical_node = resolve_executable(&node).ok_or_else(|| {
+            anyhow::anyhow!("Node.js executable is unavailable for plugin sandbox")
+        })?;
+        let sandbox_script = Path::new("/tmp/plugin").join(&script_relative);
+        let sandbox_source = Path::new("/tmp/input").join(&input_name);
+        let sandbox_destination = Path::new("/tmp/output").join(&output_name);
+        let mut command = Command::new("bwrap");
+        command
+            .env_clear()
+            .arg("--unshare-all")
+            .arg("--die-with-parent")
+            .arg("--new-session")
+            .arg("--ro-bind")
+            .arg("/")
+            .arg("/")
+            .arg("--tmpfs")
+            .arg("/home")
+            .arg("--tmpfs")
+            .arg("/run")
+            .arg("--tmpfs")
+            .arg("/tmp")
+            .arg("--tmpfs")
+            .arg("/proc")
+            .arg("--tmpfs")
+            .arg("/sys")
+            .arg("--dev")
+            .arg("/dev")
+            .arg("--ro-bind")
+            .arg(&canonical_node)
+            .arg("/tmp/node")
+            .arg("--ro-bind")
+            .arg(&canonical_plugin)
+            .arg("/tmp/plugin")
+            .arg("--dir")
+            .arg("/tmp/input")
+            .arg("--ro-bind")
+            .arg(&canonical_source)
+            .arg(&sandbox_source)
+            .arg("--bind")
+            .arg(staging.0.join("output"))
+            .arg("/tmp/output")
+            .arg("--chdir")
+            .arg("/tmp/plugin")
+            .arg("--setenv")
+            .arg("PATH")
+            .arg("/tmp")
+            .arg("--setenv")
+            .arg("HOME")
+            .arg("/tmp/plugin")
+            .arg("--setenv")
+            .arg("NO_COLOR")
+            .arg("1")
+            .arg("/tmp/node")
+            .arg("-e")
+            .arg(runner)
+            .arg(sandbox_script)
+            .arg(sandbox_source)
+            .arg(sandbox_destination)
+            .arg(item.to_string());
+        command
+    } else {
+        let mut command = Command::new(&node);
+        command
+            .arg("-e")
+            .arg(runner)
+            .arg(&hook.script)
+            .arg(source)
+            .arg(&execution_destination)
+            .arg(item.to_string())
+            .current_dir(&hook.plugin_directory)
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .env("HOME", &hook.plugin_directory)
+            .env("NO_COLOR", "1");
+        command
+    };
     command
-        .arg("-e")
-        .arg(runner)
-        .arg(&hook.script)
-        .arg(source)
-        .arg(destination)
-        .arg(item.to_string())
-        .current_dir(&hook.plugin_directory)
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", &hook.plugin_directory)
-        .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt as _;
-        // SAFETY: the child only invokes the async-signal-safe setpgid syscall before exec;
+        // SAFETY: the child only invokes the async-signal-safe setpgid/setrlimit syscalls before exec;
         // it does not touch memory shared with the parent.
         command.pre_exec(|| {
             if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let limit = libc::rlimit {
+                rlim_cur: MAX_PLUGIN_THUMBNAIL_BYTES,
+                rlim_max: MAX_PLUGIN_THUMBNAIL_BYTES,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -433,8 +588,30 @@ const item = JSON.parse(itemJson);
                 .unwrap_or("unknown error")
         );
     }
-    if !destination.is_file() {
+    if !execution_destination.is_file() {
         bail!("plugin thumbnail hook did not create a thumbnail");
+    }
+    if sandboxed {
+        let metadata = std::fs::symlink_metadata(&execution_destination)?;
+        if !metadata.file_type().is_file() {
+            bail!("plugin thumbnail hook output is not a regular file");
+        }
+        if metadata.len() > MAX_PLUGIN_THUMBNAIL_BYTES {
+            bail!("plugin thumbnail hook output is too large");
+        }
+        let temporary_destination = destination.with_file_name(format!(
+            ".{}.tmp",
+            destination
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "thumbnail".into())
+        ));
+        let copy_result = std::fs::copy(&execution_destination, &temporary_destination)
+            .and_then(|_| std::fs::rename(&temporary_destination, destination));
+        if copy_result.is_err() {
+            let _ = std::fs::remove_file(&temporary_destination);
+        }
+        copy_result?;
     }
     let stdout = String::from_utf8_lossy(&stdout);
     let result = stdout
@@ -580,6 +757,70 @@ mod tests {
     }
 
     #[test]
+    fn sandboxed_thumbnail_hook_writes_bounded_output_without_home_access() {
+        if Command::new("bwrap")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aerie-plugin-sandbox-success-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("hook.js");
+        std::fs::write(
+            &script,
+            r#"module.exports = async ({ dest }) => {
+  const fs = require('fs');
+  if (fs.existsSync('/home') && fs.readdirSync('/home').length !== 0) throw new Error('home is visible');
+  await new Promise((resolve, reject) => {
+    const socket = require('net').connect(80, '1.1.1.1');
+    socket.once('connect', () => reject(new Error('network is available')));
+    socket.once('error', () => resolve());
+    setTimeout(() => reject(new Error('network probe did not fail')), 1000).unref();
+  });
+  fs.writeFileSync(dest, 'sandboxed-thumbnail');
+  return { width: 7, height: 5 };
+};"#,
+        )
+        .unwrap();
+        let source = root.join("input.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
+        let destination = root.join("out.png");
+        let hook = ThumbnailHook {
+            plugin_directory: root.clone(),
+            script,
+            size: None,
+        };
+        let result = run_thumbnail_hook_with_timeout(
+            &hook,
+            &source,
+            &destination,
+            "xtest",
+            "input.xtest",
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            PluginThumbnailResult {
+                width: Some(7),
+                height: Some(5)
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "sandboxed-thumbnail"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn thumbnail_hook_timeout_kills_process_and_bounds_output() {
         let root =
             std::env::temp_dir().join(format!("aerie-plugin-timeout-test-{}", std::process::id()));
@@ -596,16 +837,21 @@ mod tests {
             size: None,
         };
         let destination = root.join("out.png");
+        let source = root.join("missing.xtest");
+        std::fs::write(&source, b"fixture").unwrap();
         let error = run_thumbnail_hook_with_timeout(
             &hook,
-            Path::new("missing.xtest"),
+            &source,
             &destination,
             "xtest",
             "missing.xtest",
             150,
         )
         .unwrap_err();
-        assert!(format!("{error:#}").contains("timed out"));
+        assert!(
+            format!("{error:#}").contains("timed out"),
+            "unexpected error: {error:#}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

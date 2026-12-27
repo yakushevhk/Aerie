@@ -418,14 +418,102 @@ fn is_extension_origin(origin: &str) -> bool {
     origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
 }
 
+fn valid_plugin_host_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && label
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && label
+            .bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn plugin_subdomain_label(host: &str, port: u16) -> Option<String> {
+    let suffix = format!(".localhost:{port}");
+    let label = host.strip_suffix(&suffix)?;
+    valid_plugin_host_label(label).then(|| label.to_string())
+}
+
+fn localhost_subdomain_origin(origin: &str, port: u16) -> bool {
+    origin
+        .strip_prefix("http://")
+        .and_then(|host| plugin_subdomain_label(host, port))
+        .is_some()
+}
+
 fn allowed_browser_origin(origin: &str, port: u16) -> bool {
     is_extension_origin(origin)
         || origin == format!("http://127.0.0.1:{port}")
         || origin == format!("http://localhost:{port}")
+        || localhost_subdomain_origin(origin, port)
 }
 
 fn valid_host_header(host: &str, port: u16) -> bool {
-    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+    host == format!("127.0.0.1:{port}")
+        || host == format!("localhost:{port}")
+        || plugin_subdomain_label(host, port).is_some()
+}
+
+fn plugin_host_label(directory_name: &str) -> String {
+    use sha2::Digest as _;
+    let mut slug = directory_name
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() {
+                byte.to_ascii_lowercase() as char
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("-");
+    if slug.is_empty() {
+        slug = "plugin".into();
+    }
+    slug.truncate(24);
+    let digest = sha2::Sha256::digest(directory_name.as_bytes());
+    format!("p{}-{}", slug.trim_matches('-'), hex::encode(&digest[..4]))
+}
+
+fn enabled_plugin_host_label(label: &str) -> bool {
+    std::fs::read_dir(plugins_root())
+        .ok()
+        .into_iter()
+        .flat_map(|entries| entries.filter_map(std::result::Result::ok))
+        .any(|entry| {
+            let directory = entry.path();
+            directory.is_dir()
+                && plugin_host_label(&entry.file_name().to_string_lossy()) == label
+                && policy_for_plugin_id(&plugin_identity(&directory)).enabled
+        })
+}
+
+fn plugin_session_token(security: &Arc<RwLock<ApiSecurityConfig>>, label: &str) -> Option<String> {
+    if let Some(token) = security
+        .read()
+        .ok()
+        .and_then(|config| config.plugin_tokens.get(label).cloned())
+    {
+        return Some(token);
+    }
+    let mut config = security.write().ok()?;
+    let was_present = config.plugin_tokens.contains_key(label);
+    let token = config.plugin_token(label);
+    if !was_present && save_security(&config).is_err() {
+        config.plugin_tokens.remove(label);
+        return None;
+    }
+    Some(token)
 }
 
 fn security_error(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -702,11 +790,19 @@ fn handle(
         || path == "/plugins/"
         || path.starts_with("/plugins/");
     let localhost_host = host == format!("localhost:{port}");
+    let plugin_host = plugin_subdomain_label(&host, port);
+    let plugin_index_path = path == "/plugins" || path == "/plugins/";
     if localhost_host && !plugin_static_path && path != "/api/health" {
         return security_error(403, "API requests must use the 127.0.0.1 origin");
     }
-    if !localhost_host && plugin_static_path {
-        return security_error(403, "plugin pages are isolated on the localhost origin");
+    if plugin_host.is_some() && !plugin_static_path {
+        return security_error(403, "plugin origins only serve static plugin pages");
+    }
+    if host == format!("127.0.0.1:{port}") && plugin_static_path {
+        return security_error(403, "plugin pages are isolated on localhost plugin origins");
+    }
+    if localhost_host && path.starts_with("/plugins/") && !plugin_index_path {
+        return security_error(403, "plugin pages require their isolated subdomain origin");
     }
     if method == Method::Options {
         return json_response(StatusCode(204), json!({}));
@@ -885,11 +981,25 @@ async function send(){const out=document.getElementById('output');out.textConten
         if !config.enabled {
             return security_error(403, "local API is disabled in security.json");
         }
+        let paired_plugin = config
+            .plugin_tokens
+            .iter()
+            .find(|(_, paired)| crate::security::token_matches(paired, &supplied));
         let paired_extension = config
             .extension_tokens
             .iter()
             .find(|(_, paired)| crate::security::token_matches(paired, &supplied));
-        let granted = if let Some((paired_origin, _)) = paired_extension {
+        let granted = if let Some((label, _)) = paired_plugin {
+            let expected_origin = format!("http://{label}.localhost:{port}");
+            if origin
+                .as_deref()
+                .is_some_and(|origin| origin != expected_origin)
+            {
+                None
+            } else {
+                Some(ApiScope::Read)
+            }
+        } else if let Some((paired_origin, _)) = paired_extension {
             if origin
                 .as_deref()
                 .is_some_and(|origin| is_extension_origin(origin) && origin != paired_origin)
@@ -977,13 +1087,25 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 
     if method == Method::Get && path == "/plugin-host.js" {
-        let mut script = plugin_host_javascript();
-        if let Ok(config) = security.read() {
-            script = script
-                .replace("__AERIE_READ_TOKEN__", &config.read_token)
-                .replace("__AERIE_API_ORIGIN__", &format!("http://127.0.0.1:{port}"));
+        let token = plugin_host
+            .as_deref()
+            .filter(|label| enabled_plugin_host_label(label))
+            .and_then(|label| plugin_session_token(security, label))
+            .unwrap_or_default();
+        let script = plugin_host_javascript()
+            .replace("__AERIE_READ_TOKEN__", &token)
+            .replace("__AERIE_API_ORIGIN__", &format!("http://127.0.0.1:{port}"));
+        let mut response = text_response(script, "application/javascript; charset=utf-8");
+        for (name, value) in [
+            ("Cross-Origin-Resource-Policy", "same-origin"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Cache-Control", "no-store"),
+        ] {
+            if let Ok(header) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+                response.add_header(header);
+            }
         }
-        return text_response(script, "application/javascript; charset=utf-8");
+        return response;
     }
     if method == Method::Get && path == "/api/v2/plugins" {
         return json_response(
@@ -992,10 +1114,10 @@ async function send(){const out=document.getElementById('output');out.textConten
         );
     }
     if method == Method::Get && (path == "/plugins" || path == "/plugins/") {
-        return text_response(plugin_index_html(), "text/html; charset=utf-8");
+        return text_response(plugin_index_html(port), "text/html; charset=utf-8");
     }
     if method == Method::Get && path.starts_with("/plugins/") {
-        if let Some(response) = serve_plugin_file(&path, port) {
+        if let Some(response) = serve_plugin_file(&path, port, plugin_host.as_deref()) {
             return response;
         }
         return text_response("Plugin file not found".into(), "text/plain; charset=utf-8")
@@ -3149,7 +3271,7 @@ fn percent_encode(value: &str) -> String {
     output
 }
 
-fn plugin_index_html() -> String {
+fn plugin_index_html(port: u16) -> String {
     let plugins = scan_plugins();
     let mut cards = String::new();
     for plugin in &plugins {
@@ -3158,6 +3280,7 @@ fn plugin_index_html() -> String {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let encoded = percent_encode(directory);
+        let plugin_origin = format!("http://{}.localhost:{port}", plugin_host_label(directory));
         let name = html_escape(
             plugin
                 .get("name")
@@ -3171,7 +3294,8 @@ fn plugin_index_html() -> String {
             "<div class=\"logo empty\">A</div>".to_string()
         } else {
             format!(
-                "<img class=\"logo\" src=\"/plugins/{}/{}\" alt=\"\">",
+                "<img class=\"logo\" src=\"{}/plugins/{}/{}\" alt=\"\">",
+                plugin_origin,
                 encoded,
                 html_escape(logo.trim_start_matches('/'))
             )
@@ -3187,7 +3311,8 @@ fn plugin_index_html() -> String {
             "<span class=\"disabled\">No launchable page</span>".to_string()
         } else {
             format!(
-                "<a href=\"/plugins/{}/{}\">Open plugin</a>",
+                "<a href=\"{}/plugins/{}/{}\">Open plugin</a>",
+                plugin_origin,
                 encoded,
                 html_escape(launch)
             )
@@ -3203,7 +3328,7 @@ fn plugin_index_html() -> String {
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>Aerie plugins</title><style>
 body{{margin:0;background:#f4f6f9;color:#20242b;font-family:system-ui,sans-serif}}main{{max-width:920px;margin:0 auto;padding:36px}}h1{{margin:0 0 8px;font-size:28px}}p{{color:#68707c}}article{{display:flex;gap:16px;align-items:center;background:white;border:1px solid #e1e5eb;border-radius:16px;padding:16px;margin:14px 0;box-shadow:0 8px 24px #1c27330a}}article div{{min-width:0}}h2{{margin:0 0 4px;font-size:17px}}article p{{margin:0 0 10px;font-size:13px}}.logo{{width:48px;height:48px;border-radius:12px;object-fit:cover}}.empty.logo{{display:flex;align-items:center;justify-content:center;background:#3975f5;color:white;font-weight:700}}a{{color:#3975f5;font-weight:600;text-decoration:none}}.disabled{{color:#9aa1ab;font-size:13px}}code{{background:#e9edf3;border-radius:6px;padding:2px 5px}}</style></head>
-<body><main><h1>Plugins</h1><p>Install Eagle-style web plugins by copying their directories into <code>{root}</code>. Aerie serves explicitly enabled plugins on an isolated localhost origin with read-only item access. Thumbnail hooks are disabled unless both the manifest declares <code>thumbnail-hook</code> and plugin-security.json opts in; hooks are not a filesystem or network sandbox.</p>{cards}</main></body></html>"#
+<body><main><h1>Plugins</h1><p>Install Eagle-style web plugins by copying their directories into <code>{root}</code>. Aerie serves explicitly enabled plugins on separate per-plugin localhost subdomain origins with scoped read-only item access. Thumbnail hooks are disabled unless both the manifest declares <code>thumbnail-hook</code> and plugin-security.json opts in; Linux hooks run in a networkless bubblewrap sandbox when bubblewrap is installed.</p>{cards}</main></body></html>"#
     )
 }
 
@@ -3260,7 +3385,11 @@ fn with_plugin_security_headers(
     response
 }
 
-fn serve_plugin_file(path: &str, port: u16) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
+fn serve_plugin_file(
+    path: &str,
+    port: u16,
+    expected_host_label: Option<&str>,
+) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
     let raw = path.strip_prefix("/plugins/")?;
     let segments = raw
         .split('/')
@@ -3269,6 +3398,12 @@ fn serve_plugin_file(path: &str, port: u16) -> Option<Response<std::io::Cursor<V
         .collect::<Vec<_>>();
     let id = segments.first()?;
     let directory = plugin_directory(id)?;
+    let directory_name = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())?;
+    if expected_host_label != Some(plugin_host_label(&directory_name).as_str()) {
+        return None;
+    }
     let plugin_id = plugin_identity(&directory);
     if !policy_for_plugin_id(&plugin_id).enabled {
         return None;
@@ -3816,6 +3951,20 @@ mod tests {
         assert!(safe_plugin_relative_path(&["index.html".into()]).is_some());
         assert!(safe_plugin_relative_path(&["..".into(), "secret".into()]).is_none());
         assert!(safe_plugin_relative_path(&["nested\\secret".into()]).is_none());
+    }
+
+    #[test]
+    fn plugin_host_labels_are_dns_safe_stable_and_distinct() {
+        let library = plugin_host_label("library-summary");
+        assert!(valid_plugin_host_label(&library));
+        assert_eq!(library, plugin_host_label("library-summary"));
+        assert_ne!(library, plugin_host_label("text-preview"));
+        assert_eq!(
+            plugin_subdomain_label(&format!("{library}.localhost:41595"), 41595).as_deref(),
+            Some(library.as_str())
+        );
+        assert!(plugin_subdomain_label("evil.example:41595", 41595).is_none());
+        assert!(plugin_subdomain_label("a..localhost:41595", 41595).is_none());
     }
 
     #[test]

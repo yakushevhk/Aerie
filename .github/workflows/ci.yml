@@ -27,7 +27,7 @@ jobs:
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev \
             libxcb-xinerama0-dev libxi-dev libxcursor-dev libxrandr-dev \
             libxinerama-dev libxrender-dev libxext-dev libxfixes-dev \
-            ffmpeg imagemagick poppler-utils nodejs \
+            ffmpeg imagemagick poppler-utils nodejs bubblewrap \
             libasound2-dev libssl-dev libdbus-1-dev libreoffice-writer
 
       - name: Cache Rust artifacts

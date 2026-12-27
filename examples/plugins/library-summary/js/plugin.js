@@ -10,10 +10,14 @@ function render(items) {
   }
   results.innerHTML = items.map(item => `
     <article class="card" title="${escapeHtml(item.name)}">
-      <img src="/api/v2/item/thumbnail?id=${encodeURIComponent(item.id)}" alt="">
+      <img data-thumbnail-id="${escapeHtml(item.id)}" alt="">
       <div>${escapeHtml(item.name)}.${escapeHtml(item.ext || '')}</div>
     </article>
   `).join('');
+  items.forEach(async item => {
+    const image = results.querySelector(`[data-thumbnail-id="${CSS.escape(item.id)}"]`);
+    if (image) image.src = await item.thumbnailObjectURL();
+  });
 }
 
 async function search(query) {

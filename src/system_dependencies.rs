@@ -40,6 +40,12 @@ pub fn dependency_rows() -> Vec<SystemDependency> {
             installed: executable_available("node"),
             install_command: "sudo apt install nodejs",
         },
+        SystemDependency {
+            name: "bubblewrap",
+            capability: "sandboxed plugin thumbnail execution",
+            installed: executable_available("bwrap"),
+            install_command: "sudo apt install bubblewrap",
+        },
     ]
 }
 

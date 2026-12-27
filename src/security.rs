@@ -10,6 +10,8 @@ pub struct ApiSecurityConfig {
     #[serde(default)]
     pub extension_tokens: BTreeMap<String, String>,
     #[serde(default)]
+    pub plugin_tokens: BTreeMap<String, String>,
+    #[serde(default)]
     pub pairing_code: String,
 }
 
@@ -20,7 +22,7 @@ pub enum ApiScope {
     Admin,
 }
 
-fn token() -> String {
+pub fn random_token() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -49,6 +51,11 @@ pub fn load_or_create() -> ApiSecurityConfig {
                         || origin.starts_with("moz-extension://"))
                         && token.len() >= 32
                 });
+                config.plugin_tokens.retain(|label, token| {
+                    label.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    }) && token.len() >= 32
+                });
                 if config.pairing_code.len() < 12 {
                     config.pairing_code = pairing_code();
                     let _ = save(&config);
@@ -59,9 +66,10 @@ pub fn load_or_create() -> ApiSecurityConfig {
     }
     let config = ApiSecurityConfig {
         enabled: false,
-        read_token: token(),
-        mutate_token: token(),
+        read_token: random_token(),
+        mutate_token: random_token(),
         extension_tokens: BTreeMap::new(),
+        plugin_tokens: BTreeMap::new(),
         pairing_code: pairing_code(),
     };
     let _ = save(&config);
@@ -116,9 +124,18 @@ impl ApiSecurityConfig {
         if let Some(existing) = self.extension_tokens.get(origin) {
             return existing.clone();
         }
-        let paired = token();
+        let paired = random_token();
         self.extension_tokens
             .insert(origin.to_string(), paired.clone());
+        paired
+    }
+
+    pub fn plugin_token(&mut self, label: &str) -> String {
+        if let Some(existing) = self.plugin_tokens.get(label) {
+            return existing.clone();
+        }
+        let paired = random_token();
+        self.plugin_tokens.insert(label.to_string(), paired.clone());
         paired
     }
 }
@@ -172,6 +189,7 @@ mod tests {
             read_token: "r".repeat(32),
             mutate_token: "m".repeat(32),
             extension_tokens: BTreeMap::new(),
+            plugin_tokens: BTreeMap::new(),
             pairing_code: "ABCDEF123456".into(),
         };
         assert!(config.pairing_code_matches("ABCDEF123456"));
@@ -179,6 +197,21 @@ mod tests {
         let first = config.pair_extension("chrome-extension://fixture");
         assert_eq!(first, config.pair_extension("chrome-extension://fixture"));
         assert_ne!(first, config.pair_extension("chrome-extension://other"));
+    }
+
+    #[test]
+    fn plugin_tokens_are_stable_per_label() {
+        let mut config = ApiSecurityConfig {
+            enabled: true,
+            read_token: "r".repeat(32),
+            mutate_token: "m".repeat(32),
+            extension_tokens: BTreeMap::new(),
+            plugin_tokens: BTreeMap::new(),
+            pairing_code: "ABCDEF123456".into(),
+        };
+        let first = config.plugin_token("pfixture-abcdef12");
+        assert_eq!(first, config.plugin_token("pfixture-abcdef12"));
+        assert_ne!(first, config.plugin_token("pother-abcdef12"));
     }
 
     #[test]
