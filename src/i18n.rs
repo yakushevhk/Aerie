@@ -109,6 +109,8 @@ pub fn tr(english: &'static str) -> &'static str {
         "Retry export" => "Повторить экспорт",
         "Retry" => "Повторить",
         "Exporting custom images" => "Экспорт изображений",
+        "Cancelling" => "Отмена…",
+        "Cancelling custom export" => "Отмена экспорта",
         "Custom export cancelled" => "Экспорт отменён",
         "Custom export completed" => "Экспорт завершён",
         "Custom export completed with errors" => "Экспорт завершён с ошибками",

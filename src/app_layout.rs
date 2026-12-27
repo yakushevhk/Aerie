@@ -1507,11 +1507,14 @@ impl Aerie {
         }
         if let Some(control) = &self.export_control {
             let (completed, total) = control.progress();
+            let cancelling = control.is_cancelled();
             operation_controls.push(
                 Button::new("cancel-custom-export")
                     .danger()
                     .xsmall()
-                    .label(if total == 0 {
+                    .label(if cancelling {
+                        tr("Cancelling").to_string()
+                    } else if total == 0 {
                         tr(if compact { "Cancel" } else { "Cancel export" }).to_string()
                     } else {
                         format!(
@@ -1519,6 +1522,7 @@ impl Aerie {
                             tr(if compact { "Cancel" } else { "Cancel export" })
                         )
                     })
+                    .disabled(cancelling)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_custom_export(cx)))
                     .into_any_element(),
             );

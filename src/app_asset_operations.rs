@@ -715,7 +715,7 @@ impl Aerie {
     pub(crate) fn cancel_custom_export(&mut self, cx: &mut Context<Self>) {
         if let Some(control) = &self.export_control {
             control.cancel();
-            self.status = "Cancelling custom export…".into();
+            self.status = tr("Cancelling custom export").into();
         }
         cx.notify();
     }
@@ -786,8 +786,11 @@ impl Aerie {
                             return false;
                         }
                         let (completed, total) = progress_control.progress();
-                        app.status =
-                            format!("{} · {completed}/{total}", tr("Exporting custom images"));
+                        app.status = if progress_control.is_cancelled() {
+                            format!("{} · {completed}/{total}", tr("Cancelling custom export"))
+                        } else {
+                            format!("{} · {completed}/{total}", tr("Exporting custom images"))
+                        };
                         cx.notify();
                         true
                     })
