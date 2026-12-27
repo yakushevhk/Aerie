@@ -3151,8 +3151,26 @@ impl Aerie {
         for (index, id) in ids.iter().enumerate() {
             if let Some(asset_index) = self.assets.iter().position(|asset| &asset.id == id) {
                 let asset = &mut self.assets[asset_index];
-                let mut name = pattern.replace("{n}", &(index + 1).to_string());
-                if ids.len() > 1 && !pattern.contains("{n}") {
+                let original_stem = asset
+                    .name
+                    .strip_suffix(&format!(".{}", asset.extension))
+                    .unwrap_or(&asset.name);
+                let mut name = pattern
+                    .replace("{name}", original_stem)
+                    .replace("{ext}", &asset.extension)
+                    .replace("{index}", &(index + 1).to_string());
+                let numbered = regex::Regex::new(r"\{n(?::(\d+))?\}")
+                    .unwrap()
+                    .replace_all(&name, |captures: &regex::Captures<'_>| {
+                        let width = captures
+                            .get(1)
+                            .and_then(|capture| capture.as_str().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        format!("{:0width$}", index + 1, width = width)
+                    })
+                    .to_string();
+                name = numbered;
+                if ids.len() > 1 && !pattern.contains("{n}") && !pattern.contains("{index}") {
                     let path = std::path::Path::new(&name);
                     let stem = path
                         .file_stem()
