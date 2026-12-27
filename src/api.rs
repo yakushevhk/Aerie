@@ -1229,11 +1229,16 @@ fn handle(
                 )
             })
         }
-        (Method::Post, "/api/sync/full") => with_library(root, |library| {
+        (Method::Post, "/api/sync/full") => with_library_mut(root, |library| {
+            let assets = library.assets()?;
+            let embedded = library.ensure_visual_embeddings(&assets);
+            let asset_count = assets.len();
+            library.ensure_perceptual_hashes(&assets);
             Ok(json!({
                 "triggered": true,
                 "state": "ready",
-                "assetCount": library.assets()?.len(),
+                "assetCount": asset_count,
+                "embedded": embedded,
             }))
         }),
         (Method::Get, "/api/preferences/collect/on")

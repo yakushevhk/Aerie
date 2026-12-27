@@ -2589,6 +2589,40 @@ impl Library {
         let _ = self.perceptual_hash_for_asset(asset);
     }
 
+    pub fn ensure_visual_embeddings(&mut self, assets: &[Asset]) -> usize {
+        let missing = assets
+            .iter()
+            .filter(|asset| {
+                self.conn
+                    .query_row(
+                        "SELECT 1 FROM visual_embeddings WHERE asset_id=?1",
+                        params![asset.id],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_none()
+            })
+            .collect::<Vec<_>>();
+        let computed = missing
+            .par_iter()
+            .filter_map(|asset| {
+                calculate_visual_embedding(asset).map(|embedding| (asset.id.clone(), embedding))
+            })
+            .collect::<Vec<_>>();
+        let count = computed.len();
+        for (asset_id, embedding) in computed {
+            if let Ok(json) = serde_json::to_string(&embedding) {
+                let _ = self.conn.execute(
+                    "INSERT OR REPLACE INTO visual_embeddings (asset_id,vector_json) VALUES (?1,?2)",
+                    params![asset_id, json],
+                );
+            }
+        }
+        count
+    }
+
     pub fn visual_embedding_for_asset(&self, asset: &Asset) -> Option<Vec<f32>> {
         if let Some(stored) = self
             .conn
