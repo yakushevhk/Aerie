@@ -1156,6 +1156,43 @@ impl Library {
         Ok(())
     }
 
+    pub fn merge_folders(&mut self, source: &str, target: &str) -> Result<()> {
+        let target = target.trim().trim_matches('/');
+        if source.trim().is_empty() || target.is_empty() {
+            bail!("missing folder name");
+        }
+        let prefix = format!("{source}/");
+        let entries = self.folder_entries()?;
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.name == source || entry.name.starts_with(&prefix))
+        {
+            self.conn.execute(
+                "DELETE FROM folder_entries WHERE name=?1",
+                params![entry.name],
+            )?;
+        }
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let mut changed = false;
+            for folder in &mut asset.folders {
+                if folder == source {
+                    *folder = target.to_string();
+                    changed = true;
+                } else if let Some(rest) = folder.strip_prefix(&prefix) {
+                    *folder = format!("{target}/{rest}");
+                    changed = true;
+                }
+            }
+            if changed {
+                asset.folders.sort();
+                asset.folders.dedup();
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn delete_folder(&mut self, name: &str) -> Result<()> {
         if name.trim().is_empty() {
             bail!("missing folder name");
@@ -5984,6 +6021,23 @@ mod tests {
                 .iter()
                 .all(|entry| !entry.name.starts_with("parent"))
         );
+        let mut asset = library
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        asset.folders = vec!["source".into(), "source/child".into()];
+        library.update_asset(&asset).unwrap();
+        library.create_folder("source/child", None).unwrap();
+        library.merge_folders("source", "other").unwrap();
+        let asset = library
+            .assets()
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.id == asset.id)
+            .unwrap();
+        assert_eq!(asset.folders, vec!["other", "other/child"]);
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }

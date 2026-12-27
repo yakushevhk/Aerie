@@ -4684,6 +4684,31 @@ impl Aerie {
         cx.notify();
     }
 
+    fn merge_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SidebarSelection::Folder(source) = self.selection.clone() else {
+            return;
+        };
+        let target = self.new_folder_input.read(cx).value().trim().to_string();
+        if target.is_empty() {
+            self.status = "Type the merge target folder first".into();
+            cx.notify();
+            return;
+        }
+        if let Some(library) = self.library.as_mut() {
+            match library.merge_folders(&source, &target) {
+                Ok(()) => {
+                    self.selection = SidebarSelection::Folder(target.clone());
+                    self.status = format!("Folder merged · {source} → {target}");
+                    self.new_folder_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reload_assets(cx);
+                }
+                Err(error) => self.status = format!("Folder merge failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     fn delete_selected_folder(&mut self, cx: &mut Context<Self>) {
         let SidebarSelection::Folder(folder) = self.selection.clone() else {
             return;
@@ -5733,6 +5758,14 @@ impl Aerie {
                                 .label("Rename from input")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.rename_selected_folder(window, cx)
+                                }))
+                                .into_any_element(),
+                            Button::new("merge-selected-folder")
+                                .ghost()
+                                .xsmall()
+                                .label("Merge into input")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.merge_selected_folder(window, cx)
                                 }))
                                 .into_any_element(),
                             Button::new("delete-selected-folder")
