@@ -27,7 +27,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; PDF/RAW/design/modern-Office previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, legacy Office text extraction plus OBJ/STL/GLB wireframe thumbnails
 - Library switching, local library history and per-library preferences
 - Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
-- Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface plus a streamable-HTTP MCP endpoint at `/mcp`
+- Local HTTP API on port 41595 (fallback 41695/41795) with an Eagle-inspired v2 surface, a streamable-HTTP MCP endpoint at `/mcp`, and a local Eagle-style web plugin host
 - CLI importer: `cargo run --bin aerie-import -- <paths...>`
 
 ## Run
@@ -89,6 +89,19 @@ curl -X POST http://127.0.0.1:41595/api/v2/item/update \
 ```
 
 Implemented route groups include app/library info/history/switch, item get/query/count/add/update/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. The exact API is still evolving toward broader compatibility.
+
+## Plugins
+
+Aerie can serve Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://127.0.0.1:41595/plugins/` while the app is running. HTML pages are served locally and automatically receive `/plugin-host.js`, which implements a practical subset of the browser-side `eagle` object: plugin lifecycle callbacks, library info/history, item query/get/add/save helpers, folder/tag reads, notifications, clipboard helpers and CLIP AI text search.
+
+An independent example plugin lives in `examples/plugins/library-summary`:
+
+```bash
+mkdir -p ~/.local/share/aerie/plugins
+cp -r examples/plugins/library-summary ~/.local/share/aerie/plugins/
+```
+
+The host is a compatibility layer, not Electron: Node.js filesystem access, native modules, preview/inspector rendering hooks and the full Eagle window/context-menu API are not implemented.
 
 ## Library format
 

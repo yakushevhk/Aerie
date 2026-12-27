@@ -1,0 +1,15 @@
+{
+  "id": "aerie-library-summary",
+  "version": "1.0.0",
+  "platform": "all",
+  "arch": "all",
+  "name": "Library Summary",
+  "logo": "logo.svg",
+  "keywords": ["aerie", "example", "library"],
+  "devTools": true,
+  "main": {
+    "url": "index.html",
+    "width": 760,
+    "height": 560
+  }
+}

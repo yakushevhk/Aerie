@@ -689,6 +689,7 @@ struct Aerie {
     library: Option<Library>,
     focus_handle: FocusHandle,
     library_root: Arc<RwLock<PathBuf>>,
+    api_port: Option<u16>,
     assets: Vec<Asset>,
     smart_folders: Vec<SmartFolder>,
     selection: SidebarSelection,
@@ -1014,10 +1015,11 @@ impl Aerie {
 
         let initial_root = Library::default_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
-        let (library, assets, status) = match Library::open(initial_root) {
+        let (library, assets, status, api_port) = match Library::open(initial_root) {
             Ok(library) => {
                 let assets = library.assets().unwrap_or_default();
-                let api_status = api::start(library_root.clone())
+                let api_port = api::start(library_root.clone());
+                let api_status = api_port
                     .map(|port| format!(" · API :{port}"))
                     .unwrap_or_else(|| " · API unavailable".to_string());
                 let root = library.root.display().to_string();
@@ -1025,9 +1027,10 @@ impl Aerie {
                     Some(library),
                     assets,
                     format!("Library ready · {root}{api_status}"),
+                    api_port,
                 )
             }
-            Err(error) => (None, Vec::new(), format!("Library error: {error:#}")),
+            Err(error) => (None, Vec::new(), format!("Library error: {error:#}"), None),
         };
 
         let smart_folders = library
@@ -1149,6 +1152,7 @@ impl Aerie {
         Self {
             library,
             library_root,
+            api_port,
             focus_handle,
             assets,
             smart_folders,
@@ -6424,6 +6428,20 @@ impl Aerie {
                             .label("Keyboard shortcuts…")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_shortcut_editor(window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("open-plugins")
+                            .ghost()
+                            .xsmall()
+                            .label("Plugins…")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(port) = this.api_port {
+                                    cx.open_url(&format!("http://127.0.0.1:{port}/plugins/"));
+                                } else {
+                                    this.status =
+                                        "Plugin host unavailable · API is not running".into();
+                                }
                             })),
                     )
                     .children(

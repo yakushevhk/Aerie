@@ -145,6 +145,29 @@ async function send(){const out=document.getElementById('output');out.textConten
         };
     }
 
+    if method == Method::Get && path == "/plugin-host.js" {
+        return text_response(
+            plugin_host_javascript(),
+            "application/javascript; charset=utf-8",
+        );
+    }
+    if method == Method::Get && path == "/api/v2/plugins" {
+        return json_response(
+            StatusCode(200),
+            json!({ "status": "success", "data": scan_plugins() }),
+        );
+    }
+    if method == Method::Get && (path == "/plugins" || path == "/plugins/") {
+        return text_response(plugin_index_html(), "text/html; charset=utf-8");
+    }
+    if method == Method::Get && path.starts_with("/plugins/") {
+        if let Some(response) = serve_plugin_file(&path) {
+            return response;
+        }
+        return text_response("Plugin file not found".into(), "text/plain; charset=utf-8")
+            .with_status_code(StatusCode(404));
+    }
+
     let root_path = shared_root
         .read()
         .map(|root| root.clone())
@@ -469,6 +492,29 @@ async function send(){const out=document.getElementById('output');out.textConten
                 Ok(json!(asset))
             })
         }
+        (Method::Post, "/api/v2/plugin/open-path") => (|| {
+            let value = string_arg(&query, &body_json, "path");
+            if value.is_empty() {
+                Err(anyhow::anyhow!("missing path"))
+            } else {
+                let path = PathBuf::from(value);
+                let canonical = path
+                    .canonicalize()
+                    .map_err(|error| anyhow::anyhow!("path unavailable: {error}"))?;
+                let library_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+                let plugin_root = plugins_root()
+                    .canonicalize()
+                    .unwrap_or_else(|_| plugins_root());
+                if !canonical.starts_with(&library_root) && !canonical.starts_with(&plugin_root) {
+                    Err(anyhow::anyhow!(
+                        "only library and plugin files can be opened through the plugin host"
+                    ))
+                } else {
+                    open_path_with_system(&canonical)?;
+                    Ok(json!({ "opened": true }))
+                }
+            }
+        })(),
         (Method::Post, "/api/v2/item/transform") | (Method::Post, "/api/item/transform") => {
             with_library_mut(root, |library| {
                 let id = string_arg(&query, &body_json, "id");
@@ -1163,7 +1209,15 @@ async function send(){const out=document.getElementById('output');out.textConten
                     .collect::<Vec<_>>();
                 ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 paginate(
-                    ranked.into_iter().map(|(_, asset)| asset).collect(),
+                    ranked
+                        .into_iter()
+                        .map(|(score, asset)| {
+                            let mut value =
+                                serde_json::to_value(asset).unwrap_or_else(|_| json!({}));
+                            value["aiScore"] = json!(score);
+                            value
+                        })
+                        .collect(),
                     &query,
                     &body_json,
                 )
@@ -2015,6 +2069,507 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
+fn plugins_root() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("aerie")
+        .join("plugins")
+}
+
+fn scan_plugins() -> Vec<Value> {
+    let mut plugins = Vec::new();
+    let Ok(entries) = std::fs::read_dir(plugins_root()) else {
+        return plugins;
+    };
+    for entry in entries.filter_map(std::result::Result::ok) {
+        let directory = entry.path();
+        if !directory.is_dir() {
+            continue;
+        }
+        let manifest_path = directory.join("manifest.json");
+        let Ok(manifest_text) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text) else {
+            continue;
+        };
+        let directory_name = entry.file_name().to_string_lossy().to_string();
+        let launch = plugin_launch_path(&manifest);
+        plugins.push(json!({
+            "id": manifest.get("id").and_then(Value::as_str).unwrap_or(&directory_name),
+            "directory": directory_name,
+            "name": manifest.get("name").and_then(Value::as_str).unwrap_or(&directory_name),
+            "version": manifest.get("version").and_then(Value::as_str).unwrap_or(""),
+            "logo": manifest.get("logo").and_then(Value::as_str).unwrap_or(""),
+            "launch": launch,
+            "path": directory,
+            "manifest": manifest,
+        }));
+    }
+    plugins.sort_by(|left, right| {
+        left.get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .cmp(
+                right
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
+    });
+    plugins
+}
+
+fn plugin_launch_path(manifest: &Value) -> Option<String> {
+    if let Some(url) = manifest
+        .get("main")
+        .and_then(|main| main.get("url"))
+        .and_then(Value::as_str)
+    {
+        return Some(url.trim_start_matches('/').to_string());
+    }
+    let preview = manifest.get("preview")?;
+    for mode in ["viewer", "inspector"] {
+        let mut candidates = Vec::new();
+        collect_plugin_preview_paths(preview, mode, &mut candidates);
+        if let Some(path) = candidates.into_iter().next() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn collect_plugin_preview_paths(value: &Value, mode: &str, output: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(path) = value
+                .get(mode)
+                .and_then(|entry| entry.get("path"))
+                .and_then(Value::as_str)
+            {
+                output.push(path.trim_start_matches('/').to_string());
+            }
+            for child in map.values() {
+                collect_plugin_preview_paths(child, mode, output);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                collect_plugin_preview_paths(child, mode, output);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
+fn plugin_index_html() -> String {
+    let plugins = scan_plugins();
+    let mut cards = String::new();
+    for plugin in &plugins {
+        let directory = plugin
+            .get("directory")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let encoded = percent_encode(directory);
+        let name = html_escape(
+            plugin
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Plugin"),
+        );
+        let version = html_escape(plugin.get("version").and_then(Value::as_str).unwrap_or(""));
+        let launch = plugin.get("launch").and_then(Value::as_str).unwrap_or("");
+        let logo = plugin.get("logo").and_then(Value::as_str).unwrap_or("");
+        let logo_html = if logo.is_empty() {
+            "<div class=\"logo empty\">A</div>".to_string()
+        } else {
+            format!(
+                "<img class=\"logo\" src=\"/plugins/{}/{}\" alt=\"\">",
+                encoded,
+                html_escape(logo.trim_start_matches('/'))
+            )
+        };
+        let action = if launch.is_empty() {
+            "<span class=\"disabled\">No launchable page</span>".to_string()
+        } else {
+            format!(
+                "<a href=\"/plugins/{}/{}\">Open plugin</a>",
+                encoded,
+                html_escape(launch)
+            )
+        };
+        cards.push_str(&format!(
+            "<article>{logo_html}<div><h2>{name}</h2><p>v{version}</p>{action}</div></article>"
+        ));
+    }
+    if plugins.is_empty() {
+        cards = "<p class=\"empty\">No plugins installed yet.</p>".into();
+    }
+    let root = html_escape(&plugins_root().display().to_string());
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>Aerie plugins</title><style>
+body{{margin:0;background:#f4f6f9;color:#20242b;font-family:system-ui,sans-serif}}main{{max-width:920px;margin:0 auto;padding:36px}}h1{{margin:0 0 8px;font-size:28px}}p{{color:#68707c}}article{{display:flex;gap:16px;align-items:center;background:white;border:1px solid #e1e5eb;border-radius:16px;padding:16px;margin:14px 0;box-shadow:0 8px 24px #1c27330a}}article div{{min-width:0}}h2{{margin:0 0 4px;font-size:17px}}article p{{margin:0 0 10px;font-size:13px}}.logo{{width:48px;height:48px;border-radius:12px;object-fit:cover}}.empty.logo{{display:flex;align-items:center;justify-content:center;background:#3975f5;color:white;font-weight:700}}a{{color:#3975f5;font-weight:600;text-decoration:none}}.disabled{{color:#9aa1ab;font-size:13px}}code{{background:#e9edf3;border-radius:6px;padding:2px 5px}}</style></head>
+<body><main><h1>Plugins</h1><p>Install Eagle-style web plugins by copying their directories into <code>{root}</code>. Aerie serves them locally and injects a compatibility host for common <code>eagle</code> APIs.</p>{cards}</main></body></html>"#
+    )
+}
+
+fn plugin_directory(id_or_directory: &str) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(plugins_root())
+        .ok()?
+        .filter_map(std::result::Result::ok)
+    {
+        let directory = entry.path();
+        if !directory.is_dir() {
+            continue;
+        }
+        if entry.file_name().to_string_lossy() == id_or_directory {
+            return Some(directory);
+        }
+        if let Ok(manifest_text) = std::fs::read_to_string(directory.join("manifest.json")) {
+            if let Ok(manifest) = serde_json::from_str::<Value>(&manifest_text) {
+                if manifest.get("id").and_then(Value::as_str) == Some(id_or_directory) {
+                    return Some(directory);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn safe_plugin_relative_path(parts: &[String]) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
+fn serve_plugin_file(path: &str) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
+    let raw = path.strip_prefix("/plugins/")?;
+    let segments = raw
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(percent_decode)
+        .collect::<Vec<_>>();
+    let id = segments.first()?;
+    let directory = plugin_directory(id)?;
+    let manifest = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(directory.join("manifest.json")).ok()?,
+    )
+    .ok()?;
+    let mut file_parts = segments[1..].to_vec();
+    if file_parts.is_empty() {
+        let launch = plugin_launch_path(&manifest).unwrap_or_else(|| "index.html".into());
+        file_parts = launch.split('/').map(str::to_string).collect();
+    }
+    if file_parts.last().is_some_and(|part| part.is_empty()) {
+        file_parts.push("index.html".into());
+    }
+    let relative = safe_plugin_relative_path(&file_parts)?;
+    let file_path = directory.join(relative);
+    let canonical_directory = directory.canonicalize().ok()?;
+    let canonical_file = file_path.canonicalize().ok()?;
+    if !canonical_file.starts_with(&canonical_directory) {
+        return None;
+    }
+    let bytes = std::fs::read(&canonical_file).ok()?;
+    let file_path = canonical_file;
+    let content_type = mime_guess::from_path(&file_path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string();
+    if file_path
+        .extension()
+        .is_some_and(|extension| extension == "html")
+    {
+        if let Ok(mut html) = String::from_utf8(bytes.clone()) {
+            let injection = r#"<script src="/plugin-host.js"></script>"#;
+            if !html.contains("/plugin-host.js") {
+                let lowercase = html.to_lowercase();
+                if let Some(start) = lowercase.find("<head") {
+                    if let Some(offset) = lowercase[start..].find('>') {
+                        html.insert_str(start + offset + 1, injection);
+                    } else {
+                        html = format!("{injection}{html}");
+                    }
+                } else {
+                    html = format!("{injection}{html}");
+                }
+            }
+            return Some(text_response(html, "text/html; charset=utf-8"));
+        }
+    }
+    Some(Response::from_data(bytes).with_header(
+        tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).ok()?,
+    ))
+}
+
+fn open_path_with_system(path: &std::path::Path) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(path);
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("system open command failed")
+    }
+}
+
+fn text_response(text: String, content_type: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(text.into_bytes()).with_header(
+        tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap(),
+    )
+}
+
+fn plugin_host_javascript() -> String {
+    r##"(() => {
+const callbacks = { create: [], run: [], show: [], hide: [], exit: [], theme: [], library: [] };
+const query = new URLSearchParams(location.search);
+const selectedIds = (query.get('selected') || '').split(',').filter(Boolean);
+const pluginKey = decodeURIComponent(location.pathname.split('/')[2] || '');
+async function request(path, options = {}) {
+  const init = { method: options.method || 'GET', headers: { 'content-type': 'application/json' } };
+  if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  const response = await fetch(path, init);
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.status === 'error') throw new Error(payload.message || response.statusText);
+  return payload.data;
+}
+async function folderEntries() {
+  const payload = await request('/api/v2/folder/get?limit=1000');
+  return payload.data || [];
+}
+async function folderIds(names) {
+  const folders = await folderEntries();
+  return (names || []).map(name => (folders.find(folder => folder.name === name || folder.id === name) || {}).id || name);
+}
+async function folderNames(ids) {
+  const folders = await folderEntries();
+  return (ids || []).map(id => (folders.find(folder => folder.id === id || folder.name === id) || {}).name || id);
+}
+function splitName(raw) {
+  const extension = raw.extension || '';
+  const suffix = extension ? `.${extension}` : '';
+  return extension && raw.name && raw.name.toLowerCase().endsWith(suffix.toLowerCase()) ? raw.name.slice(0, -suffix.length) : raw.name;
+}
+class PluginItem {
+  constructor(raw, folderIdList) {
+    this.id = raw.id;
+    this.name = splitName(raw);
+    this.ext = raw.extension;
+    this.width = raw.width;
+    this.height = raw.height;
+    this.url = raw.url || '';
+    this.isDeleted = !!raw.trashed;
+    this.annotation = raw.notes || '';
+    this.tags = raw.tags || [];
+    this.folders = folderIdList || raw.folders || [];
+    this.palettes = raw.palette || [];
+    this.size = raw.size_bytes || 0;
+    this.star = raw.rating || 0;
+    this.importedAt = Date.parse(raw.imported_at || '') || 0;
+    this.modifiedAt = Date.parse(raw.modified_at || '') || 0;
+    this.comments = [];
+    this.filePath = raw.managed_path || '';
+    this.fileURL = this.filePath ? `file://${this.filePath}` : '';
+    this.thumbnailPath = raw.thumbnail_path || this.filePath;
+    this.thumbnailURL = this.thumbnailPath ? `file://${this.thumbnailPath}` : '';
+    this.aiScore = raw.aiScore;
+  }
+  async save() {
+    const folders = await folderNames(this.folders);
+    const hasExtension = this.ext && this.name.toLowerCase().endsWith(`.${this.ext}`.toLowerCase());
+    await request('/api/v2/item/update', { method: 'POST', body: {
+      id: this.id,
+      name: hasExtension || !this.ext ? this.name : `${this.name}.${this.ext}`,
+      annotation: this.annotation,
+      url: this.url,
+      tags: this.tags,
+      folders,
+      star: this.star,
+      isDeleted: this.isDeleted,
+    }});
+    return true;
+  }
+  async moveToTrash() { this.isDeleted = true; return this.save(); }
+  async refreshThumbnail() { return request('/api/v2/item/refreshThumbnail', { method: 'POST', body: { id: this.id } }); }
+  async open() { if (this.filePath) return eagle.shell.openPath(this.filePath); }
+  async select() { return eagle.item.select([this.id]); }
+}
+async function convertItems(items) {
+  const names = [...new Set(items.flatMap(item => item.folders || []))];
+  const ids = await folderIds(names);
+  const mapping = Object.fromEntries(names.map((name, index) => [name, ids[index]]));
+  return items.map(item => new PluginItem(item, (item.folders || []).map(name => mapping[name] || name)));
+}
+async function applyItemOptions(id, options = {}) {
+  if (!id) return;
+  const body = { id };
+  if (options.name) body.name = options.name;
+  if (options.annotation) body.annotation = options.annotation;
+  if (options.website) body.url = options.website;
+  if (options.tags) body.tags = options.tags;
+  if (options.folders) body.folders = await folderNames(options.folders);
+  if (Object.keys(body).length > 1) await request('/api/v2/item/update', { method: 'POST', body });
+}
+const eagle = {
+  manifest: {},
+  plugin: { path: pluginKey },
+  app: {
+    theme: query.get('theme') || 'LIGHT', locale: query.get('locale') || navigator.language,
+    version: '0.1.0', build: 'aerie', platform: 'linux', arch: 'x64', env: {},
+    isDarkColors: () => matchMedia('(prefers-color-scheme: dark)').matches,
+  },
+  library: {
+    path: '',
+    info: async () => request('/api/v2/library/info'),
+    history: async () => request('/api/v2/library/history'),
+    switch: async libraryPath => request('/api/v2/library/switch', { method: 'POST', body: { libraryPath } }),
+  },
+  item: {
+    async get(options = {}) {
+      let payload;
+      if (options.query) payload = await request('/api/v2/item/query', { method: 'POST', body: { query: options.query, limit: options.limit || 1000 } });
+      else payload = await request(`/api/v2/item/get?limit=${options.limit || 1000}`);
+      let items = payload.data || [];
+      if (options.id) items = items.filter(item => item.id === options.id);
+      if (options.ids) items = items.filter(item => options.ids.includes(item.id));
+      if (options.isSelected) items = items.filter(item => selectedIds.includes(item.id));
+      return convertItems(items);
+    },
+    async query(options = {}) { return this.get({ ...options, query: options.query || '' }); },
+    async getAll() { return this.get(); },
+    async getById(id) { return (await this.get({ id }))[0]; },
+    async getByIds(ids) { return this.get({ ids }); },
+    async getSelected() { return this.get({ isSelected: true }); },
+    async count(options = {}) { return (await this.get(options)).length; },
+    async countSelected() { return (await this.getSelected()).length; },
+    async countAll() { return this.count(); },
+    async addFromPath(path, options = {}) {
+      const result = await request('/api/v2/item/add', { method: 'POST', body: { path } });
+      const id = (result.ids || [])[0];
+      await applyItemOptions(id, options);
+      return id;
+    },
+    async addFromURL(url, options = {}) {
+      const result = await request('/api/item/addFromURL', { method: 'POST', body: { url } });
+      const id = (result.ids || [])[0] || result.id;
+      await applyItemOptions(id, options);
+      return id;
+    },
+    async addBookmark(bookmarkURL, options = {}) {
+      const result = await request('/api/item/addBookmark', { method: 'POST', body: { url: bookmarkURL, name: options.name || bookmarkURL } });
+      const id = (result.ids || [])[0] || result.id;
+      await applyItemOptions(id, options);
+      return id;
+    },
+    async addFromBase64(base64, options = {}) {
+      const result = await request('/api/item/addFromBase64', { method: 'POST', body: { base64, name: options.name || 'clipboard.png' } });
+      const id = (result.ids || [])[0] || result.id;
+      await applyItemOptions(id, options);
+      return id;
+    },
+    async open(itemId) { const item = await this.getById(itemId); if (item) return item.open(); },
+    async select() { console.warn('Aerie host cannot yet change desktop selection'); return false; },
+  },
+  folder: {
+    async get() { return folderEntries(); },
+    async create(params = {}) { return request('/api/v2/folder/create', { method: 'POST', body: params }); },
+  },
+  tag: {
+    async get() { const payload = await request('/api/v2/tag/get?limit=1000'); return payload.data || []; },
+  },
+  notification: {
+    async show(params = {}) {
+      if (!('Notification' in window)) return false;
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission === 'granted') new Notification(params.title || 'Aerie plugin', { body: params.body || '' });
+      return true;
+    }
+  },
+  clipboard: {
+    readText: () => navigator.clipboard.readText(),
+    writeText: text => navigator.clipboard.writeText(text),
+  },
+  shell: {
+    openExternal: url => { window.open(url, '_blank', 'noopener'); return true; },
+    openPath: async path => { await request('/api/v2/plugin/open-path', { method: 'POST', body: { path } }); return true; },
+    showItemInFolder: path => eagle.shell.openPath(path),
+  },
+  dialog: {
+    showMessageBox: async options => { alert(options.message || options.title || ''); return { response: 0 }; },
+    showErrorBox: async (title, content) => alert(`${title}\n${content || ''}`),
+  },
+  log: {
+    debug: value => console.debug(value), info: value => console.info(value),
+    warn: value => console.warn(value), error: value => console.error(value),
+  },
+  guid: () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)).toUpperCase(),
+  onPluginCreate: callback => callbacks.create.push(callback),
+  onPluginRun: callback => callbacks.run.push(callback),
+  onPluginShow: callback => callbacks.show.push(callback),
+  onPluginHide: callback => callbacks.hide.push(callback),
+  onPluginBeforeExit: callback => callbacks.exit.push(callback),
+  onThemeChanged: callback => callbacks.theme.push(callback),
+  onLibraryChanged: callback => callbacks.library.push(callback),
+  extraModule: {
+    aiSearch: {
+      isInstalled: async () => true,
+      isReady: async () => true,
+      searchByText: async (queryText, options = {}) => {
+        const payload = await request('/api/v2/aiSearch/searchByText', { method: 'POST', body: { query: queryText, limit: options.limit || 100 } });
+        const items = await convertItems(payload.data || []);
+        return { results: items.map((item, index) => ({ item, score: item.aiScore ?? 1 / (index + 1) })) };
+      },
+    },
+  },
+};
+window.eagle = eagle;
+async function initialize() {
+  try {
+    const plugins = await request('/api/v2/plugins');
+    const plugin = (plugins || []).find(entry => entry.directory === pluginKey || entry.id === pluginKey) || {};
+    eagle.manifest = plugin.manifest || {};
+    eagle.plugin = plugin;
+    const info = await eagle.library.info().catch(() => null);
+    if (info) eagle.library.path = info.path || '';
+    for (const callback of callbacks.create) await callback(eagle.plugin);
+    for (const callback of callbacks.run) await callback(eagle.plugin);
+    for (const callback of callbacks.show) await callback(eagle.plugin);
+  } catch (error) { console.error('Aerie plugin host initialization failed', error); }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize);
+else initialize();
+window.addEventListener('beforeunload', () => callbacks.exit.forEach(callback => callback(eagle.plugin)));
+})();
+"##
+    .to_string()
+}
+
 fn parse_query(url: &str) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     if let Some((_, query)) = url.split_once('?') {
@@ -2093,4 +2648,31 @@ fn json_response(status: StatusCode, value: Value) -> Response<std::io::Cursor<V
             )
             .unwrap(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_launch_prefers_main_then_preview_pages() {
+        let main = json!({ "main": { "url": "/index.html" } });
+        assert_eq!(plugin_launch_path(&main).as_deref(), Some("index.html"));
+        let viewer = json!({
+            "preview": {
+                "icns": { "viewer": { "path": "viewer/icns.html" } }
+            }
+        });
+        assert_eq!(
+            plugin_launch_path(&viewer).as_deref(),
+            Some("viewer/icns.html")
+        );
+    }
+
+    #[test]
+    fn plugin_paths_reject_traversal() {
+        assert!(safe_plugin_relative_path(&["index.html".into()]).is_some());
+        assert!(safe_plugin_relative_path(&["..".into(), "secret".into()]).is_none());
+        assert!(safe_plugin_relative_path(&["nested\\secret".into()]).is_none());
+    }
 }
