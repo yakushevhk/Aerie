@@ -8793,9 +8793,11 @@ impl Aerie {
                     v_flex()
                         .id("asset-context-menu")
                         .absolute()
-                        .left(px(x.min(760.0)))
-                        .top(px(y.min(500.0)))
-                        .w(px(214.0))
+                        .left(px(x.min(1184.0)))
+                        .top(px(y.min(360.0)))
+                        .w(px(236.0))
+                        .h(px(540.0))
+                        .overflow_y_scroll()
                         .p_1()
                         .gap(px(1.0))
                         .rounded_lg()
@@ -8832,6 +8834,149 @@ impl Aerie {
                             "context-copy-image",
                             "Copy image",
                             Rc::new(|this, _, cx| this.copy_selected_image(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-copy-tags",
+                            "Copy tags",
+                            Rc::new(|this, _, cx| this.copy_tags(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-paste-tags",
+                            "Paste tags",
+                            Rc::new(|this, _, cx| this.paste_tags(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-clear-tags",
+                            "Clear tags",
+                            Rc::new(|this, _, cx| this.clear_tags(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-copy-folders",
+                            "Copy folders",
+                            Rc::new(|this, _, cx| this.copy_folders(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-paste-folders",
+                            "Paste folders",
+                            Rc::new(|this, _, cx| this.paste_folders(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-clear-folders",
+                            "Clear folders",
+                            Rc::new(|this, _, cx| this.clear_folders(cx)),
+                            cx,
+                        ))
+                        .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
+                        .child(item(
+                            "context-pin",
+                            "Pin / unpin in folder",
+                            Rc::new(|this, _, cx| this.toggle_pin_selected(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-folder-cover",
+                            "Set as folder cover",
+                            Rc::new(|this, _, cx| this.set_selected_folder_cover(cx)),
+                            cx,
+                        ))
+                        .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
+                        .child(item(
+                            "context-no-rating",
+                            "No rating",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 0)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rating-1",
+                            "Rating 1",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 1)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rating-2",
+                            "Rating 2",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 2)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rating-3",
+                            "Rating 3",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 3)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rating-4",
+                            "Rating 4",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 4)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rating-5",
+                            "Rating 5",
+                            Rc::new(|this, _, cx| {
+                                this.mutate_selected(cx, |asset| asset.rating = 5)
+                            }),
+                            cx,
+                        ))
+                        .child(div().h(px(1.0)).mx_2().bg(rgb(0xe8eaef)))
+                        .child(item(
+                            "context-refresh-thumbnail",
+                            "Refresh thumbnail",
+                            Rc::new(|this, _, cx| this.refresh_selected_thumbnail(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-custom-thumbnail",
+                            "Use clipboard as thumbnail",
+                            Rc::new(|this, _, cx| this.set_custom_thumbnail_from_clipboard(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rotate-left",
+                            "Rotate left",
+                            Rc::new(|this, _, cx| this.transform_selected_images("rotate270", cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-rotate-right",
+                            "Rotate right",
+                            Rc::new(|this, _, cx| this.transform_selected_images("rotate90", cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-flip-horizontal",
+                            "Flip horizontal",
+                            Rc::new(|this, _, cx| {
+                                this.transform_selected_images("flip-horizontal", cx)
+                            }),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-convert-webp",
+                            "Convert image to WebP",
+                            Rc::new(|this, _, cx| this.convert_selected_images(cx)),
+                            cx,
+                        ))
+                        .child(item(
+                            "context-export",
+                            "Export selected…",
+                            Rc::new(|this, _, cx| this.export_selected(cx)),
                             cx,
                         ))
                         .child(item(
