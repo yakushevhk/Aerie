@@ -35,6 +35,63 @@ async function captureScreenshot() {
   status("Screenshot saved to Aerie");
 }
 
+
+async function captureFullPage() {
+  const tab = await activeTab();
+  const [{ result: metrics }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => ({
+      scrollHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0),
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      originalX: window.scrollX,
+      originalY: window.scrollY,
+    }),
+  });
+  const captures = [];
+  try {
+    for (let y = 0; y < metrics.scrollHeight; y += metrics.viewportHeight) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: (x, y) => window.scrollTo(x, y),
+        args: [0, y],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      captures.push({ dataUrl, y });
+    }
+  } finally {
+    chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (x, y) => window.scrollTo(x, y),
+      args: [metrics.originalX, metrics.originalY],
+    }).catch(() => undefined);
+  }
+  const images = [];
+  for (const capture of captures) {
+    const image = new Image();
+    image.src = capture.dataUrl;
+    await image.decode();
+    images.push({ image, y: capture.y });
+  }
+  const first = images[0]?.image;
+  if (!first) throw new Error("No screenshot segments captured");
+  const scale = first.naturalWidth / Math.max(1, metrics.viewportWidth);
+  const canvas = document.createElement("canvas");
+  canvas.width = first.naturalWidth;
+  canvas.height = Math.max(first.naturalHeight, Math.round(metrics.scrollHeight * scale));
+  const context = canvas.getContext("2d");
+  for (const { image, y } of images) {
+    context.drawImage(image, 0, Math.round(y * scale));
+  }
+  await post("/api/item/addFromBase64", {
+    base64: canvas.toDataURL("image/png"),
+    name: `browser-fullpage-${Date.now()}.png`,
+    url: tab.url || "",
+  });
+  status("Full-page screenshot saved to Aerie");
+}
+
 async function savePage() {
   const tab = await activeTab();
   if (!tab.url) throw new Error("No active page URL");
@@ -55,6 +112,10 @@ async function checkApi() {
 document.getElementById("screenshot").addEventListener("click", () => {
   status("Capturing…");
   captureScreenshot().catch((error) => status(error.message));
+});
+document.getElementById("fullpage").addEventListener("click", () => {
+  status("Capturing full page…");
+  captureFullPage().catch((error) => status(error.message));
 });
 document.getElementById("page").addEventListener("click", () => {
   status("Saving…");

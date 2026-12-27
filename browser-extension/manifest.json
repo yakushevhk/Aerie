@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aerie Web Capture",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Save images, links, pages, and visible-tab screenshots to a local Aerie library.",
   "permissions": [
     "activeTab",
