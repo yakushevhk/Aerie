@@ -140,6 +140,185 @@ actions!(
     ]
 );
 
+struct ShortcutSpec {
+    action: &'static str,
+    label: &'static str,
+    default: &'static str,
+}
+
+const SHORTCUT_SPECS: &[ShortcutSpec] = &[
+    ShortcutSpec {
+        action: "NextAsset",
+        label: "Next asset",
+        default: "right",
+    },
+    ShortcutSpec {
+        action: "PreviousAsset",
+        label: "Previous asset",
+        default: "left",
+    },
+    ShortcutSpec {
+        action: "TogglePreview",
+        label: "Quick preview",
+        default: "space",
+    },
+    ShortcutSpec {
+        action: "ToggleSlideshow",
+        label: "Slideshow",
+        default: "f5",
+    },
+    ShortcutSpec {
+        action: "ClosePreview",
+        label: "Close preview",
+        default: "escape",
+    },
+    ShortcutSpec {
+        action: "TrashSelection",
+        label: "Trash selection",
+        default: "delete",
+    },
+    ShortcutSpec {
+        action: "DuplicateAsset",
+        label: "Duplicate asset",
+        default: "ctrl-d",
+    },
+    ShortcutSpec {
+        action: "SelectAllAssets",
+        label: "Select all",
+        default: "ctrl-a",
+    },
+    ShortcutSpec {
+        action: "FocusSearch",
+        label: "Focus search",
+        default: "ctrl-f",
+    },
+    ShortcutSpec {
+        action: "QuickSearchOpen",
+        label: "Quick search",
+        default: "ctrl-j",
+    },
+    ShortcutSpec {
+        action: "PasteImport",
+        label: "Paste/import",
+        default: "ctrl-v",
+    },
+    ShortcutSpec {
+        action: "ToggleFilterPanel",
+        label: "Filter panel",
+        default: "ctrl-shift-f",
+    },
+    ShortcutSpec {
+        action: "ResetFilterPanel",
+        label: "Reset filters",
+        default: "ctrl-shift-alt-f",
+    },
+    ShortcutSpec {
+        action: "CopyTagsShortcut",
+        label: "Copy tags",
+        default: "ctrl-shift-c",
+    },
+    ShortcutSpec {
+        action: "PasteTagsShortcut",
+        label: "Paste tags",
+        default: "ctrl-shift-v",
+    },
+    ShortcutSpec {
+        action: "LayoutGridMode",
+        label: "Grid layout",
+        default: "alt-1",
+    },
+    ShortcutSpec {
+        action: "LayoutJustifiedMode",
+        label: "Justified layout",
+        default: "alt-2",
+    },
+    ShortcutSpec {
+        action: "LayoutWaterfallMode",
+        label: "Waterfall layout",
+        default: "alt-3",
+    },
+    ShortcutSpec {
+        action: "LayoutListMode",
+        label: "List layout",
+        default: "alt-4",
+    },
+    ShortcutSpec {
+        action: "ViewAllMode",
+        label: "All assets",
+        default: "ctrl-1",
+    },
+    ShortcutSpec {
+        action: "ViewUnfiledMode",
+        label: "Unfiled assets",
+        default: "ctrl-2",
+    },
+    ShortcutSpec {
+        action: "ViewUntaggedMode",
+        label: "Untagged assets",
+        default: "ctrl-3",
+    },
+    ShortcutSpec {
+        action: "ViewRecentMode",
+        label: "Recent assets",
+        default: "ctrl-4",
+    },
+    ShortcutSpec {
+        action: "ViewRandomMode",
+        label: "Random assets",
+        default: "ctrl-5",
+    },
+    ShortcutSpec {
+        action: "ViewTrashMode",
+        label: "Trash",
+        default: "ctrl-7",
+    },
+    ShortcutSpec {
+        action: "ZoomInShortcut",
+        label: "Zoom in",
+        default: "ctrl-=",
+    },
+    ShortcutSpec {
+        action: "ZoomOutShortcut",
+        label: "Zoom out",
+        default: "ctrl--",
+    },
+    ShortcutSpec {
+        action: "ZoomActualSize",
+        label: "Actual size",
+        default: "ctrl-0",
+    },
+    ShortcutSpec {
+        action: "OpenSelectedAsset",
+        label: "Open externally",
+        default: "shift-enter",
+    },
+    ShortcutSpec {
+        action: "ToggleSidebarPanel",
+        label: "Toggle sidebar",
+        default: "ctrl-alt-1",
+    },
+    ShortcutSpec {
+        action: "ToggleInspectorPanel",
+        label: "Toggle inspector",
+        default: "ctrl-alt-2",
+    },
+    ShortcutSpec {
+        action: "ToggleAllPanels",
+        label: "Toggle both panels",
+        default: "ctrl-alt-3",
+    },
+    ShortcutSpec {
+        action: "UndoImageEdit",
+        label: "Undo operation",
+        default: "ctrl-z",
+    },
+    ShortcutSpec {
+        action: "RedoImageEdit",
+        label: "Redo operation",
+        default: "ctrl-shift-z",
+    },
+];
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Preferences {
     sort_mode: Option<SortMode>,
@@ -594,6 +773,10 @@ struct Aerie {
     password_input: Entity<InputState>,
     new_password_input: Entity<InputState>,
     password_status: String,
+    shortcut_editor_open: bool,
+    shortcut_action_index: usize,
+    shortcut_input: Entity<InputState>,
+    shortcut_status: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -702,6 +885,8 @@ impl Aerie {
         let new_password_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("New password (for protecting/changing)")
         });
+        let shortcut_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ctrl-shift-c, alt-1, space…"));
         let duration_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Duration sec · >10 or 10-120"));
         let size_filter_input =
@@ -1023,6 +1208,10 @@ impl Aerie {
             password_input,
             new_password_input,
             password_status: String::new(),
+            shortcut_editor_open: false,
+            shortcut_action_index: 0,
+            shortcut_input,
+            shortcut_status: String::new(),
             _subscriptions: vec![
                 search_events,
                 quick_search_events,
@@ -6046,6 +6235,15 @@ impl Aerie {
                                 }
                             })),
                     )
+                    .child(
+                        Button::new("edit-shortcuts")
+                            .ghost()
+                            .xsmall()
+                            .label("Keyboard shortcuts…")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_shortcut_editor(window, cx)
+                            })),
+                    )
                     .children(
                         if matches!(
                             self.selection,
@@ -8760,6 +8958,261 @@ impl Aerie {
         )
     }
 
+    fn effective_shortcut(&self, spec: &ShortcutSpec) -> String {
+        shortcut_overrides()
+            .get(spec.action)
+            .cloned()
+            .unwrap_or_else(|| spec.default.to_string())
+    }
+
+    fn sync_shortcut_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = SHORTCUT_SPECS.get(self.shortcut_action_index) else {
+            return;
+        };
+        let value = self.effective_shortcut(spec);
+        self.shortcut_input
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+    }
+
+    fn open_shortcut_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shortcut_editor_open = true;
+        self.shortcut_status.clear();
+        self.sync_shortcut_input(window, cx);
+        cx.notify();
+    }
+
+    fn select_shortcut_action(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shortcut_action_index = index;
+        self.shortcut_status.clear();
+        self.sync_shortcut_input(window, cx);
+        let handle = self.shortcut_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    fn save_selected_shortcut(&mut self, reset: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = SHORTCUT_SPECS.get(self.shortcut_action_index) else {
+            return;
+        };
+        let value = self.shortcut_input.read(cx).value().trim().to_string();
+        let validation_value: &'static str = Box::leak(value.clone().into_boxed_str());
+        if !reset && gpui::Keystroke::parse(validation_value).is_err() {
+            self.shortcut_status = "Invalid GPUI keystroke syntax".into();
+            cx.notify();
+            return;
+        }
+        let path = shortcut_overrides_path();
+        let mut object = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        if reset {
+            object.remove(spec.action);
+        } else {
+            object.insert(
+                spec.action.to_string(),
+                serde_json::Value::String(value.clone()),
+            );
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&object).unwrap_or_default(),
+        ) {
+            Ok(()) => {
+                register_key_bindings(cx);
+                self.shortcut_status = if reset {
+                    format!("{} reset to {}", spec.label, spec.default)
+                } else {
+                    format!("{} now uses {value}", spec.label)
+                };
+                self.sync_shortcut_input(window, cx);
+            }
+            Err(error) => self.shortcut_status = format!("Shortcut save failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    fn shortcut_overlay(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if !self.shortcut_editor_open {
+            return None;
+        }
+        let overrides = shortcut_overrides();
+        let selected = SHORTCUT_SPECS.get(self.shortcut_action_index);
+        let rows = SHORTCUT_SPECS
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let is_selected = index == self.shortcut_action_index;
+                let effective = overrides
+                    .get(spec.action)
+                    .cloned()
+                    .unwrap_or_else(|| spec.default.to_string());
+                div()
+                    .id(("shortcut-row", index))
+                    .h(px(34.0))
+                    .px_3()
+                    .rounded_md()
+                    .bg(if is_selected {
+                        rgb(0xeaf1ff)
+                    } else {
+                        rgb(0xffffff)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_shortcut_action(index, window, cx)
+                    }))
+                    .child(div().text_sm().child(spec.label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if overrides.contains_key(spec.action) {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if overrides.contains_key(spec.action) {
+                                rgb(0x3975f5)
+                            } else {
+                                rgb(0x626873)
+                            })
+                            .child(effective),
+                    )
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .child(
+                    v_flex()
+                        .id("shortcut-panel")
+                        .w(px(560.0))
+                        .h(px(620.0))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(0xffffff))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Keyboard shortcuts"),
+                                )
+                                .child(
+                                    Button::new("close-shortcuts")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Close")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.shortcut_editor_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x626873))
+                                .child("Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json."),
+                        )
+                        .child(
+                            v_flex()
+                                .id("shortcut-list")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .gap_1()
+                                .overflow_y_scroll()
+                                .children(rows),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(rgb(0xe6e8ec))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(selected.map(|spec| spec.label).unwrap_or("Shortcut")),
+                                )
+                                .child(Input::new(&self.shortcut_input).small())
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("save-shortcut")
+                                                .primary()
+                                                .xsmall()
+                                                .label("Save shortcut")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.save_selected_shortcut(false, window, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("clear-shortcut-input")
+                                                .outline()
+                                                .xsmall()
+                                                .label("Clear input")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.shortcut_input.update(cx, |input, cx| {
+                                                        input.set_value("", window, cx)
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("reset-shortcut")
+                                                .outline()
+                                                .xsmall()
+                                                .label("Reset default")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.save_selected_shortcut(true, window, cx)
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x626873))
+                                        .child(if self.shortcut_status.is_empty() {
+                                            "Examples: ctrl-shift-c, alt-1, shift-enter, space".into()
+                                        } else {
+                                            self.shortcut_status.clone()
+                                        }),
+                                ),
+                        ),
+                ),
+        )
+    }
+
     fn password_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let folder = self.password_folder.clone()?;
         let entry = self.library.as_ref().and_then(|library| {
@@ -9437,15 +9890,20 @@ impl Render for Aerie {
             .children(self.asset_context_menu_overlay(cx))
             .children(self.quick_search_overlay(cx))
             .children(self.preview_overlay(window, cx))
+            .children(self.shortcut_overlay(window, cx))
             .children(self.password_overlay(cx))
     }
 }
 
-fn shortcut_overrides() -> HashMap<String, String> {
-    let path = dirs::data_local_dir()
+fn shortcut_overrides_path() -> PathBuf {
+    dirs::data_local_dir()
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
         .join("aerie")
-        .join("shortcuts.json");
+        .join("shortcuts.json")
+}
+
+fn shortcut_overrides() -> HashMap<String, String> {
+    let path = shortcut_overrides_path();
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -9481,127 +9939,132 @@ fn binding<A: gpui::Action>(
     KeyBinding::new(keystrokes, action, None)
 }
 
+fn register_key_bindings(cx: &mut gpui::App) {
+    let overrides = shortcut_overrides();
+    cx.clear_key_bindings();
+    cx.bind_keys([
+        binding(cx, &overrides, "NextAsset", "right", NextAsset),
+        binding(cx, &overrides, "PreviousAsset", "left", PreviousAsset),
+        binding(cx, &overrides, "TogglePreview", "space", TogglePreview),
+        binding(cx, &overrides, "ToggleSlideshow", "f5", ToggleSlideshow),
+        binding(cx, &overrides, "ClosePreview", "escape", ClosePreview),
+        binding(cx, &overrides, "TrashSelection", "delete", TrashSelection),
+        binding(
+            cx,
+            &overrides,
+            "TrashSelection",
+            "backspace",
+            TrashSelection,
+        ),
+        binding(cx, &overrides, "DuplicateAsset", "ctrl-d", DuplicateAsset),
+        binding(cx, &overrides, "SelectAllAssets", "ctrl-a", SelectAllAssets),
+        binding(cx, &overrides, "FocusSearch", "ctrl-f", FocusSearch),
+        binding(cx, &overrides, "QuickSearchOpen", "ctrl-j", QuickSearchOpen),
+        binding(cx, &overrides, "PasteImport", "ctrl-v", PasteImport),
+        binding(
+            cx,
+            &overrides,
+            "ToggleFilterPanel",
+            "ctrl-shift-f",
+            ToggleFilterPanel,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ResetFilterPanel",
+            "ctrl-shift-alt-f",
+            ResetFilterPanel,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "CopyTagsShortcut",
+            "ctrl-shift-c",
+            CopyTagsShortcut,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "PasteTagsShortcut",
+            "ctrl-shift-v",
+            PasteTagsShortcut,
+        ),
+        binding(cx, &overrides, "LayoutGridMode", "alt-1", LayoutGridMode),
+        binding(
+            cx,
+            &overrides,
+            "LayoutJustifiedMode",
+            "alt-2",
+            LayoutJustifiedMode,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "LayoutWaterfallMode",
+            "alt-3",
+            LayoutWaterfallMode,
+        ),
+        binding(cx, &overrides, "LayoutListMode", "alt-4", LayoutListMode),
+        binding(cx, &overrides, "ViewAllMode", "ctrl-1", ViewAllMode),
+        binding(cx, &overrides, "ViewUnfiledMode", "ctrl-2", ViewUnfiledMode),
+        binding(
+            cx,
+            &overrides,
+            "ViewUntaggedMode",
+            "ctrl-3",
+            ViewUntaggedMode,
+        ),
+        binding(cx, &overrides, "ViewRecentMode", "ctrl-4", ViewRecentMode),
+        binding(cx, &overrides, "ViewRandomMode", "ctrl-5", ViewRandomMode),
+        binding(cx, &overrides, "ViewTrashMode", "ctrl-7", ViewTrashMode),
+        binding(cx, &overrides, "ZoomInShortcut", "ctrl-=", ZoomInShortcut),
+        binding(cx, &overrides, "ZoomOutShortcut", "ctrl--", ZoomOutShortcut),
+        binding(cx, &overrides, "ZoomActualSize", "ctrl-0", ZoomActualSize),
+        binding(
+            cx,
+            &overrides,
+            "OpenSelectedAsset",
+            "shift-enter",
+            OpenSelectedAsset,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ToggleSidebarPanel",
+            "ctrl-alt-1",
+            ToggleSidebarPanel,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ToggleInspectorPanel",
+            "ctrl-alt-2",
+            ToggleInspectorPanel,
+        ),
+        binding(
+            cx,
+            &overrides,
+            "ToggleAllPanels",
+            "ctrl-alt-3",
+            ToggleAllPanels,
+        ),
+        binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
+        binding(
+            cx,
+            &overrides,
+            "RedoImageEdit",
+            "ctrl-shift-z",
+            RedoImageEdit,
+        ),
+    ]);
+}
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
-            let overrides = shortcut_overrides();
-            cx.bind_keys([
-                binding(cx, &overrides, "NextAsset", "right", NextAsset),
-                binding(cx, &overrides, "PreviousAsset", "left", PreviousAsset),
-                binding(cx, &overrides, "TogglePreview", "space", TogglePreview),
-                binding(cx, &overrides, "ToggleSlideshow", "f5", ToggleSlideshow),
-                binding(cx, &overrides, "ClosePreview", "escape", ClosePreview),
-                binding(cx, &overrides, "TrashSelection", "delete", TrashSelection),
-                binding(
-                    cx,
-                    &overrides,
-                    "TrashSelection",
-                    "backspace",
-                    TrashSelection,
-                ),
-                binding(cx, &overrides, "DuplicateAsset", "ctrl-d", DuplicateAsset),
-                binding(cx, &overrides, "SelectAllAssets", "ctrl-a", SelectAllAssets),
-                binding(cx, &overrides, "FocusSearch", "ctrl-f", FocusSearch),
-                binding(cx, &overrides, "QuickSearchOpen", "ctrl-j", QuickSearchOpen),
-                binding(cx, &overrides, "PasteImport", "ctrl-v", PasteImport),
-                binding(
-                    cx,
-                    &overrides,
-                    "ToggleFilterPanel",
-                    "ctrl-shift-f",
-                    ToggleFilterPanel,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "ResetFilterPanel",
-                    "ctrl-shift-alt-f",
-                    ResetFilterPanel,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "CopyTagsShortcut",
-                    "ctrl-shift-c",
-                    CopyTagsShortcut,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "PasteTagsShortcut",
-                    "ctrl-shift-v",
-                    PasteTagsShortcut,
-                ),
-                binding(cx, &overrides, "LayoutGridMode", "alt-1", LayoutGridMode),
-                binding(
-                    cx,
-                    &overrides,
-                    "LayoutJustifiedMode",
-                    "alt-2",
-                    LayoutJustifiedMode,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "LayoutWaterfallMode",
-                    "alt-3",
-                    LayoutWaterfallMode,
-                ),
-                binding(cx, &overrides, "LayoutListMode", "alt-4", LayoutListMode),
-                binding(cx, &overrides, "ViewAllMode", "ctrl-1", ViewAllMode),
-                binding(cx, &overrides, "ViewUnfiledMode", "ctrl-2", ViewUnfiledMode),
-                binding(
-                    cx,
-                    &overrides,
-                    "ViewUntaggedMode",
-                    "ctrl-3",
-                    ViewUntaggedMode,
-                ),
-                binding(cx, &overrides, "ViewRecentMode", "ctrl-4", ViewRecentMode),
-                binding(cx, &overrides, "ViewRandomMode", "ctrl-5", ViewRandomMode),
-                binding(cx, &overrides, "ViewTrashMode", "ctrl-7", ViewTrashMode),
-                binding(cx, &overrides, "ZoomInShortcut", "ctrl-=", ZoomInShortcut),
-                binding(cx, &overrides, "ZoomOutShortcut", "ctrl--", ZoomOutShortcut),
-                binding(cx, &overrides, "ZoomActualSize", "ctrl-0", ZoomActualSize),
-                binding(
-                    cx,
-                    &overrides,
-                    "OpenSelectedAsset",
-                    "shift-enter",
-                    OpenSelectedAsset,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "ToggleSidebarPanel",
-                    "ctrl-alt-1",
-                    ToggleSidebarPanel,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "ToggleInspectorPanel",
-                    "ctrl-alt-2",
-                    ToggleInspectorPanel,
-                ),
-                binding(
-                    cx,
-                    &overrides,
-                    "ToggleAllPanels",
-                    "ctrl-alt-3",
-                    ToggleAllPanels,
-                ),
-                binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
-                binding(
-                    cx,
-                    &overrides,
-                    "RedoImageEdit",
-                    "ctrl-shift-z",
-                    RedoImageEdit,
-                ),
-            ]);
+            register_key_bindings(cx);
             let bounds = Bounds::centered(None, size(px(1440.0), px(920.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
