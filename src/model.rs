@@ -985,9 +985,6 @@ pub fn palette_color_similarity_match_with_accuracy(
     target_hex: &str,
     accuracy: f64,
 ) -> bool {
-    let Some(target) = parse_hex_rgb(target_hex) else {
-        return false;
-    };
     let accuracy = accuracy.clamp(5.0, 40.0);
     if target_hex.trim().eq_ignore_ascii_case("gray")
         || target_hex.trim().eq_ignore_ascii_case("grayscale")
@@ -1010,6 +1007,9 @@ pub fn palette_color_similarity_match_with_accuracy(
                 maximum - minimum <= maximum_spread
             });
     }
+    let Some(target) = parse_hex_rgb(target_hex) else {
+        return false;
+    };
     let target_lab = srgb_to_lab(target);
     asset
         .palette
