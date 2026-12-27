@@ -196,6 +196,7 @@ actions!(
         OpenPreferences,
         ToggleSubfolderItems,
         ToggleCardAnnotations,
+        TogglePreviewNavigator,
         UndoImageEdit,
         RedoImageEdit
     ]
@@ -764,6 +765,11 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-alt-6",
     },
     ShortcutSpec {
+        action: "TogglePreviewNavigator",
+        label: "Toggle preview navigator",
+        default: "ctrl-alt-8",
+    },
+    ShortcutSpec {
         action: "UndoImageEdit",
         label: "Undo operation",
         default: "ctrl-z",
@@ -789,6 +795,7 @@ struct Preferences {
     show_card_metadata: Option<bool>,
     include_subfolders: Option<bool>,
     show_card_annotations: Option<bool>,
+    show_preview_navigator: Option<bool>,
     selection: Option<SidebarSelection>,
     filter_panel_open: Option<bool>,
     shape_filter: Option<ShapeFilter>,
@@ -1281,6 +1288,7 @@ struct Aerie {
     show_card_metadata: bool,
     include_subfolders: bool,
     show_card_annotations: bool,
+    show_preview_navigator: bool,
     playback_process: Option<Child>,
     audio_stream: Option<rodio::OutputStream>,
     audio_sink: Option<rodio::Sink>,
@@ -2080,6 +2088,7 @@ impl Aerie {
             show_card_metadata: preferences.show_card_metadata.unwrap_or(true),
             include_subfolders: preferences.include_subfolders.unwrap_or(true),
             show_card_annotations: preferences.show_card_annotations.unwrap_or(true),
+            show_preview_navigator: preferences.show_preview_navigator.unwrap_or(true),
             playback_process: None,
             audio_stream: None,
             audio_sink: None,
@@ -3798,6 +3807,7 @@ impl Aerie {
                 show_card_metadata: Some(self.show_card_metadata),
                 include_subfolders: Some(self.include_subfolders),
                 show_card_annotations: Some(self.show_card_annotations),
+                show_preview_navigator: Some(self.show_preview_navigator),
                 selection: Some(self.selection.clone()),
                 filter_panel_open: Some(self.filter_panel_open),
                 shape_filter: Some(self.shape_filter),
@@ -4488,6 +4498,22 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.show_card_annotations = !self.show_card_annotations;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    fn on_toggle_preview_navigator(
+        &mut self,
+        _: &TogglePreviewNavigator,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_preview_navigator = !self.show_preview_navigator;
+        self.status = if self.show_preview_navigator {
+            "Preview navigator shown".into()
+        } else {
+            "Preview navigator hidden".into()
+        };
         self.save_preferences();
         cx.notify();
     }
@@ -6032,6 +6058,8 @@ impl Aerie {
                                         preferences.include_subfolders.unwrap_or(true);
                                     app.show_card_annotations =
                                         preferences.show_card_annotations.unwrap_or(true);
+                                    app.show_preview_navigator =
+                                        preferences.show_preview_navigator.unwrap_or(true);
                                     app.selected_color = preferences.selected_color.clone();
                                     app.color_accuracy =
                                         preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
@@ -13601,6 +13629,78 @@ impl Aerie {
             1.0
         };
         let effective_zoom_percent = preview_fit_scale * self.preview_zoom * 100.0;
+        let navigator = if self.show_preview_navigator {
+            let assets = self.active_assets();
+            let selected_index = assets
+                .iter()
+                .position(|candidate| candidate.id == asset.id)
+                .unwrap_or(0);
+            let mut start = selected_index.saturating_sub(4);
+            let end = (start + 9).min(assets.len());
+            start = end.saturating_sub(9);
+            let items = (start..end)
+                .filter_map(|index| {
+                    let item = assets.get(index)?.clone();
+                    let click_id = item.id.clone();
+                    let selected_item = item.id == asset.id;
+                    let image_path = item
+                        .thumbnail_path
+                        .clone()
+                        .or_else(|| item.is_image().then(|| item.managed_path.clone()));
+                    let mut tile = div()
+                        .id(("preview-navigator-item", index))
+                        .size(px(52.0))
+                        .rounded_md()
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(rgb(th(0x252830, 0xd8dce2)))
+                        .border_2()
+                        .border_color(if selected_item {
+                            rgb(0x3975f5)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.selected_assets.clear();
+                            this.selected_asset = Some(click_id.clone());
+                            this.preview_open = true;
+                            this.preview_zoom = 1.0;
+                            this.preview_pan_x = 0.0;
+                            this.preview_pan_y = 0.0;
+                            this.preview_pan_drag = None;
+                            this.sync_inspector_inputs(window, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }));
+                    if let Some(path) = image_path {
+                        tile = tile.child(img(path).object_fit(ObjectFit::Cover).size_full());
+                    } else {
+                        tile = tile.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0xdde2ea, 0x4d5562)))
+                                .child(item.extension.to_uppercase()),
+                        );
+                    }
+                    Some(tile.into_any_element())
+                })
+                .collect::<Vec<_>>();
+            vec![
+                h_flex()
+                    .id("preview-navigator")
+                    .gap_1()
+                    .p_1()
+                    .rounded_lg()
+                    .bg(rgba(0x17181cd8))
+                    .children(items)
+                    .into_any_element(),
+            ]
+        } else {
+            Vec::new()
+        };
         Some(
             div()
                 .id("preview-backdrop")
@@ -13814,7 +13914,8 @@ impl Aerie {
                             ]
                         } else {
                             Vec::new()
-                        }),
+                        })
+                        .children(navigator),
                 ),
         )
     }
@@ -13939,6 +14040,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_open_preferences))
             .on_action(cx.listener(Self::on_toggle_subfolder_items))
             .on_action(cx.listener(Self::on_toggle_card_annotations))
+            .on_action(cx.listener(Self::on_toggle_preview_navigator))
             .on_action(cx.listener(Self::on_undo_image_edit))
             .on_action(cx.listener(Self::on_redo_image_edit))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -14416,6 +14518,13 @@ fn register_key_bindings(cx: &mut gpui::App) {
                 "ToggleCardAnnotations",
                 "ctrl-alt-6",
                 ToggleCardAnnotations,
+            ),
+            binding(
+                cx,
+                &overrides,
+                "TogglePreviewNavigator",
+                "ctrl-alt-8",
+                TogglePreviewNavigator,
             ),
             binding(cx, &overrides, "UndoImageEdit", "ctrl-z", UndoImageEdit),
             binding(
