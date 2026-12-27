@@ -44,6 +44,7 @@ impl Library {
         fs::create_dir_all(root.join("metadata"))?;
         fs::create_dir_all(root.join("history"))?;
         let conn = Connection::open(root.join("library.db"))?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(
@@ -2112,15 +2113,78 @@ impl Library {
         files.sort();
         files.dedup();
 
-        for file in files {
-            match self.import_file(&file) {
-                Ok(asset) => {
-                    report.imported += 1;
-                    report.assets.push(asset);
+        let worker_count = if files.len() >= 8 {
+            std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(4)
+                .min(6)
+                .min(files.len())
+        } else {
+            1
+        };
+        if worker_count <= 1 {
+            for file in files {
+                match self.import_file(&file) {
+                    Ok(asset) => {
+                        report.imported += 1;
+                        report.assets.push(asset);
+                    }
+                    Err(error) => {
+                        report.failed += 1;
+                        report.errors.push(format!("{}: {error:#}", file.display()));
+                    }
                 }
+            }
+            return Ok(report);
+        }
+
+        let mut chunks = vec![Vec::new(); worker_count];
+        for (index, file) in files.into_iter().enumerate() {
+            chunks[index % worker_count].push(file);
+        }
+        let root = self.root.clone();
+        let worker_reports = std::thread::scope(|scope| {
+            let handles = chunks
+                .iter()
+                .filter(|chunk| !chunk.is_empty())
+                .map(|chunk| {
+                    let root = root.clone();
+                    scope.spawn(move || -> Result<ImportReport> {
+                        let mut worker_library = Library::open(root)?;
+                        let mut report = ImportReport::default();
+                        for file in chunk {
+                            match worker_library.import_file(file) {
+                                Ok(asset) => {
+                                    report.imported += 1;
+                                    report.assets.push(asset);
+                                }
+                                Err(error) => {
+                                    report.failed += 1;
+                                    report.errors.push(format!("{}: {error:#}", file.display()));
+                                }
+                            }
+                        }
+                        Ok(report)
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut reports = Vec::new();
+            for handle in handles {
+                match handle.join() {
+                    Ok(report) => reports.push(report),
+                    Err(_) => reports.push(Err(anyhow::anyhow!("import worker panicked"))),
+                }
+            }
+            reports
+        });
+        for worker_report in worker_reports {
+            match worker_report {
+                Ok(source_report) => merge_report(&mut report, source_report),
                 Err(error) => {
                     report.failed += 1;
-                    report.errors.push(format!("{}: {error:#}", file.display()));
+                    report
+                        .errors
+                        .push(format!("parallel import worker: {error:#}"));
                 }
             }
         }
@@ -6359,6 +6423,48 @@ mod tests {
             "expected about 50%, got {:?}",
             ratios
         );
+    }
+
+    #[test]
+    fn imports_batches_in_parallel_workers() {
+        let root = std::env::temp_dir().join(format!("aerie-parallel-test-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-parallel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let mut sources = Vec::new();
+        for index in 0..10 {
+            let source = seed_dir.join(format!("parallel-{index}.png"));
+            image::RgbImage::from_fn(48, 48, |x, y| {
+                image::Rgb([
+                    (index * 19 + x) as u8,
+                    (index * 31 + y) as u8,
+                    (index * 47 + x + y) as u8,
+                ])
+            })
+            .save(&source)
+            .unwrap();
+            sources.push(source);
+        }
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&sources).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(report.imported, 10);
+        assert_eq!(library.assets().unwrap().len(), 10);
+        let mut ids = report
+            .assets
+            .iter()
+            .map(|asset| asset.id.clone())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 10);
+        assert!(report.assets.iter().all(|asset| {
+            asset
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.exists())
+        }));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 
     #[test]

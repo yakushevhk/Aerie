@@ -5,7 +5,7 @@ Aerie is being built as a clean-room analog. This matrix distinguishes implement
 | Area | Status | Notes |
 |---|---:|---|
 | Local asset library | Implemented | `.aerielib`, managed copies, SQLite/FTS5, JSON sidecars |
-| Import files/folders | Implemented | Recursive folder scan; asynchronous UI import; Eagle-style per-library auto-import watch folders; Eagle/Aerie library directories detected and merged |
+| Import files/folders | Implemented | Recursive folder scan; asynchronous multi-worker UI import with parallel thumbnail/metadata generation; Eagle-style per-library auto-import watch folders; Eagle/Aerie library directories detected and merged |
 | Raster thumbnails | Implemented | PNG/JPEG/GIF/WebP/BMP/ICO/TIFF decoding through `image` with EXIF orientation normalization |
 | Video thumbnails | Implemented | FFmpeg frame extraction and FFprobe dimensions |
 | Color palette extraction/filter | Implemented | Hue-bucketed palettes with Eagle-compatible ratio metadata roundtrips, CIEDE2000 color matching and palette filter bar |
