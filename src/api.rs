@@ -503,6 +503,13 @@ fn handle(
             }
             Ok(json!(library.refresh_thumbnail(&id)?))
         }),
+        (Method::Post, "/api/v2/item/duplicate") | (Method::Post, "/api/item/duplicate") => {
+            with_library_mut(root, |library| {
+                let id = string_arg(&query, &body_json, "id");
+                let duplicate = library.duplicate_asset(&id)?;
+                Ok(json!({ "duplicated": true, "id": duplicate.id, "item": duplicate }))
+            })
+        }
         (Method::Post, "/api/v2/item/refreshThumbnail")
         | (Method::Post, "/api/item/refreshThumbnail") => with_library_mut(root, |library| {
             let id = string_arg(&query, &body_json, "id");

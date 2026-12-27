@@ -107,6 +107,7 @@ actions!(
         TogglePreview,
         ClosePreview,
         TrashSelection,
+        DuplicateAsset,
         SelectAllAssets,
         FocusSearch,
         PasteImport,
@@ -2525,6 +2526,10 @@ impl Aerie {
         cx.notify();
     }
 
+    fn on_duplicate_asset(&mut self, _: &DuplicateAsset, _: &mut Window, cx: &mut Context<Self>) {
+        self.duplicate_selected(cx);
+    }
+
     fn on_paste_import(&mut self, _: &PasteImport, _: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             self.status = "Clipboard is empty".into();
@@ -3130,6 +3135,27 @@ impl Aerie {
     fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());
+    }
+
+    fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let mut duplicated = Vec::new();
+        if let Some(library) = self.library.as_mut() {
+            for id in ids {
+                match library.duplicate_asset(&id) {
+                    Ok(asset) => duplicated.push(asset),
+                    Err(error) => self.status = format!("Duplicate failed: {error:#}"),
+                }
+            }
+        }
+        if !duplicated.is_empty() {
+            self.status = format!("Duplicated {} assets", duplicated.len());
+            self.reload_assets(cx);
+        }
+        cx.notify();
     }
 
     fn trash_or_restore(&mut self, cx: &mut Context<Self>) {
@@ -7177,6 +7203,13 @@ impl Aerie {
                         Vec::new()
                     })
                     .child(
+                        Button::new("duplicate-file")
+                            .outline()
+                            .xsmall()
+                            .label("Duplicate")
+                            .on_click(cx.listener(|this, _, _, cx| this.duplicate_selected(cx))),
+                    )
+                    .child(
                         Button::new("trash-file")
                             .danger()
                             .xsmall()
@@ -7935,6 +7968,7 @@ impl Render for Aerie {
             .on_action(cx.listener(Self::on_toggle_preview))
             .on_action(cx.listener(Self::on_close_preview))
             .on_action(cx.listener(Self::on_trash_selection))
+            .on_action(cx.listener(Self::on_duplicate_asset))
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(Self::on_focus_search))
             .on_action(cx.listener(Self::on_paste_import))
@@ -8082,6 +8116,7 @@ fn main() {
                     "backspace",
                     TrashSelection,
                 ),
+                binding(cx, &overrides, "DuplicateAsset", "ctrl-d", DuplicateAsset),
                 binding(cx, &overrides, "SelectAllAssets", "ctrl-a", SelectAllAssets),
                 binding(cx, &overrides, "FocusSearch", "ctrl-f", FocusSearch),
                 binding(cx, &overrides, "QuickSearchOpen", "ctrl-j", QuickSearchOpen),

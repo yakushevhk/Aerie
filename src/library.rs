@@ -1345,6 +1345,43 @@ impl Library {
         Ok(())
     }
 
+    pub fn duplicate_asset(&mut self, id: &str) -> Result<Asset> {
+        let source = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        let new_id = Uuid::new_v4().simple().to_string();
+        let managed_path = self
+            .root
+            .join("objects")
+            .join(format!("{new_id}.{}", source.extension));
+        fs::copy(&source.managed_path, &managed_path)?;
+        let thumbnail_path = source.thumbnail_path.as_ref().and_then(|thumbnail| {
+            let extension = thumbnail.extension()?.to_str()?.to_string();
+            let target = self
+                .root
+                .join("thumbnails")
+                .join(format!("{new_id}.{extension}"));
+            fs::copy(thumbnail, &target).ok().map(|_| target)
+        });
+        let mut duplicate = source.clone();
+        duplicate.id = new_id;
+        duplicate.managed_path = managed_path;
+        duplicate.thumbnail_path = thumbnail_path;
+        duplicate.imported_at = Utc::now();
+        duplicate.modified_at = Some(Utc::now());
+        self.insert_asset(&duplicate)?;
+        self.write_sidecar(&duplicate)?;
+        for comment in self.comments(&source.id)? {
+            let mut cloned = comment;
+            cloned.id = Uuid::new_v4().simple().to_string();
+            cloned.asset_id = duplicate.id.clone();
+            self.save_comment(&cloned)?;
+        }
+        Ok(duplicate)
+    }
+
     pub fn set_custom_thumbnail(&mut self, id: &str, source: &Path) -> Result<Asset> {
         let mut asset = self
             .assets()?
@@ -5717,6 +5754,35 @@ mod tests {
         let redone = library.redo_image_edit(&asset.id).unwrap();
         assert_eq!(redone.extension, "webp");
         assert!(redone.managed_path.exists());
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn duplicates_assets_with_files_metadata_and_comments() {
+        let root = std::env::temp_dir().join(format!("aerie-duplicate-test-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-duplicate-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("duplicate.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([100, 30, 220]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[seed]).unwrap();
+        let mut asset = report.assets[0].clone();
+        asset.rating = 4;
+        asset.tags = vec!["duplicate".into()];
+        library.update_asset(&asset).unwrap();
+        library.add_comment(&asset.id, "cloned comment").unwrap();
+        let duplicate = library.duplicate_asset(&asset.id).unwrap();
+        assert_ne!(duplicate.id, asset.id);
+        assert!(duplicate.managed_path.exists());
+        assert_eq!(duplicate.sha256, asset.sha256);
+        assert_eq!(duplicate.rating, 4);
+        assert_eq!(duplicate.tags, vec!["duplicate"]);
+        assert_eq!(library.comments(&duplicate.id).unwrap().len(), 1);
+        assert_eq!(library.assets().unwrap().len(), 2);
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
     }
