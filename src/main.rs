@@ -3137,6 +3137,92 @@ impl Aerie {
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());
     }
 
+    fn copy_selected_files(&mut self, cx: &mut Context<Self>) {
+        let paths = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| {
+                self.assets
+                    .iter()
+                    .find(|asset| asset.id == id)
+                    .map(|asset| asset.managed_path.clone())
+            })
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return;
+        }
+        let mut external = gpui::ExternalPaths(Default::default());
+        for path in &paths {
+            external.0.push(path.clone());
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(external)],
+        });
+        self.status = format!("Copied {} file(s)", paths.len());
+        cx.notify();
+    }
+
+    fn copy_selected_paths(&mut self, cx: &mut Context<Self>) {
+        let paths = self
+            .selected_ids()
+            .into_iter()
+            .filter_map(|id| {
+                self.assets
+                    .iter()
+                    .find(|asset| asset.id == id)
+                    .map(|asset| asset.managed_path.display().to_string())
+            })
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(paths.join(
+            "
+",
+        )));
+        self.status = format!("Copied {} path(s)", paths.len());
+        cx.notify();
+    }
+
+    fn copy_selected_image(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let path = asset
+            .thumbnail_path
+            .clone()
+            .filter(|path| path.is_file())
+            .unwrap_or_else(|| asset.managed_path.clone());
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default();
+        let format = match extension.to_ascii_lowercase().as_str() {
+            "png" => gpui::ImageFormat::Png,
+            "jpg" | "jpeg" | "jfif" => gpui::ImageFormat::Jpeg,
+            "webp" => gpui::ImageFormat::Webp,
+            "gif" => gpui::ImageFormat::Gif,
+            "svg" => gpui::ImageFormat::Svg,
+            "bmp" => gpui::ImageFormat::Bmp,
+            "tif" | "tiff" => gpui::ImageFormat::Tiff,
+            "ico" => gpui::ImageFormat::Ico,
+            _ => {
+                self.status = "Clipboard image format unsupported".into();
+                cx.notify();
+                return;
+            }
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let image = gpui::Image::from_bytes(format, bytes);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                self.status = format!("Copied image · {}", asset.name);
+            }
+            Err(error) => self.status = format!("Copy image failed: {error:#}"),
+        }
+        cx.notify();
+    }
+
     fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -7202,6 +7288,37 @@ impl Aerie {
                     } else {
                         Vec::new()
                     })
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("copy-files")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy file")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_files(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-paths")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy path")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_paths(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("copy-image")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Copy image")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_selected_image(cx)),
+                                    ),
+                            ),
+                    )
                     .child(
                         Button::new("duplicate-file")
                             .outline()
