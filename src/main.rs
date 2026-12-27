@@ -2754,6 +2754,15 @@ impl Aerie {
 
     fn mutate_selected(&mut self, cx: &mut Context<Self>, mutate: impl Fn(&mut Asset)) {
         let ids = self.selected_ids();
+        self.mutate_assets(ids, cx, mutate);
+    }
+
+    fn mutate_assets(
+        &mut self,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+        mutate: impl Fn(&mut Asset),
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -2785,6 +2794,42 @@ impl Aerie {
                 )
             };
         }
+        cx.notify();
+    }
+
+    fn assign_dragged_assets_to_folder(
+        &mut self,
+        ids: Vec<String>,
+        folder: String,
+        cx: &mut Context<Self>,
+    ) {
+        let count = ids.len();
+        let target = folder.clone();
+        self.mutate_assets(ids, cx, |asset| {
+            if !asset.folders.iter().any(|existing| existing == &target) {
+                asset.folders.push(target.clone());
+                asset.folders.sort();
+            }
+        });
+        self.status = format!("Assigned {count} assets to {folder}");
+        cx.notify();
+    }
+
+    fn assign_dragged_assets_to_tag(
+        &mut self,
+        ids: Vec<String>,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        let count = ids.len();
+        let target = tag.clone();
+        self.mutate_assets(ids, cx, |asset| {
+            if !asset.tags.iter().any(|existing| existing == &target) {
+                asset.tags.push(target.clone());
+                asset.tags.sort();
+            }
+        });
+        self.status = format!("Tagged {count} assets with {tag}");
         cx.notify();
     }
 
@@ -5442,7 +5487,8 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selection == selection;
-        h_flex()
+        let click_selection = selection.clone();
+        let row = h_flex()
             .id(id)
             .w_full()
             .h(px(29.0))
@@ -5470,13 +5516,13 @@ impl Aerie {
                 rgb(0x4a4e56)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let SidebarSelection::Folder(folder) = &selection {
+                if let SidebarSelection::Folder(folder) = &click_selection {
                     if this.folder_is_locked(folder) {
                         this.password_folder = Some(folder.clone());
                         this.password_status.clear();
                     }
                 }
-                this.selection = selection.clone();
+                this.selection = click_selection.clone();
                 this.selected_color = None;
                 this.save_preferences();
                 cx.notify();
@@ -5515,8 +5561,24 @@ impl Aerie {
                     .text_xs()
                     .text_color(rgb(0x8a8f99))
                     .child(count.to_string()),
-            )
-            .into_any_element()
+            );
+        match selection {
+            SidebarSelection::Folder(folder) => row
+                .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                    this.assign_dragged_assets_to_folder(
+                        drag.asset_ids.clone(),
+                        folder.clone(),
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            SidebarSelection::Tag(tag) => row
+                .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                    this.assign_dragged_assets_to_tag(drag.asset_ids.clone(), tag.clone(), cx);
+                }))
+                .into_any_element(),
+            _ => row.into_any_element(),
+        }
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
