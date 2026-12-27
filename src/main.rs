@@ -14,7 +14,10 @@ use aerie::model::{
     SortMode, TagGroup, date_query_match, palette_color_similarity_match_with_accuracy,
     sort_assets_by_order_direction, sort_assets_manual_order_direction, sort_assets_pinned,
 };
-use aerie::{api, library::Library};
+use aerie::{
+    api,
+    library::{ImportControl, Library},
+};
 use chrono::{Duration, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -710,6 +713,8 @@ struct Aerie {
     url_import_open: bool,
     library_actions_open: bool,
     pending_restore: Option<PathBuf>,
+    import_control: Option<Arc<ImportControl>>,
+    pending_import_resume: Vec<PathBuf>,
     status: String,
     search_input: Entity<InputState>,
     color_filter_input: Entity<InputState>,
@@ -1524,6 +1529,8 @@ impl Aerie {
             url_import_open: false,
             library_actions_open: false,
             pending_restore: None,
+            import_control: None,
+            pending_import_resume: Vec::new(),
             status,
             search_input,
             color_filter_input,
@@ -3078,37 +3085,109 @@ impl Aerie {
             cx.notify();
             return;
         };
+        if self.import_control.is_some() {
+            self.status = "An import is already running".into();
+            cx.notify();
+            return;
+        }
+        let control = Arc::new(ImportControl::default());
+        self.import_control = Some(control.clone());
         self.status = format!("Importing {} paths…", paths.len());
         cx.notify();
+        let task_control = control.clone();
         let task = cx.background_spawn(async move {
             let mut library = Library::open(root)?;
-            library.import_paths(&paths)
+            library.import_paths_with_control(&paths, Some(task_control))
         });
+        let progress_control = control.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .import_control
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &progress_control));
+                        if !active {
+                            return false;
+                        }
+                        let (completed, total) = progress_control.progress();
+                        app.status = if total == 0 {
+                            "Preparing import…".to_string()
+                        } else {
+                            format!("Importing · {completed}/{total} files")
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |app, cx| match result {
-                Ok(report) => {
-                    app.status = if report.failed == 0 {
-                        format!("Imported {} assets", report.imported)
-                    } else {
-                        format!(
-                            "Imported {} assets · {} failed",
-                            report.imported, report.failed
-                        )
-                    };
-                    app.reload_assets(cx);
-                    if let Some(first) = report.assets.first() {
-                        app.selected_asset = Some(first.id.clone());
+            this.update(cx, |app, cx| {
+                app.import_control = None;
+                match result {
+                    Ok(report) => {
+                        app.pending_import_resume = if report.cancelled {
+                            report.skipped_paths.clone()
+                        } else {
+                            Vec::new()
+                        };
+                        app.status = if report.cancelled {
+                            format!(
+                                "Import cancelled · {} imported · {} skipped",
+                                report.imported, report.skipped
+                            )
+                        } else if report.failed == 0 {
+                            format!("Imported {} assets", report.imported)
+                        } else {
+                            format!(
+                                "Imported {} assets · {} failed",
+                                report.imported, report.failed
+                            )
+                        };
+                        app.reload_assets(cx);
+                        if let Some(first) = report.assets.first() {
+                            app.selected_asset = Some(first.id.clone());
+                        }
                     }
-                }
-                Err(error) => {
-                    app.status = format!("Import failed: {error:#}");
-                    cx.notify();
+                    Err(error) => {
+                        app.status = format!("Import failed: {error:#}");
+                        cx.notify();
+                    }
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    fn cancel_import(&mut self, cx: &mut Context<Self>) {
+        if let Some(control) = &self.import_control {
+            control.cancel();
+            self.status = "Cancelling import after the current file…".into();
+        } else {
+            self.status = "No import is running".into();
+        }
+        cx.notify();
+    }
+
+    fn resume_import(&mut self, cx: &mut Context<Self>) {
+        if self.pending_import_resume.is_empty() {
+            self.status = "No cancelled import is waiting to resume".into();
+            cx.notify();
+            return;
+        }
+        let paths = std::mem::take(&mut self.pending_import_resume);
+        self.import_paths(paths, cx);
     }
 
     fn scan_auto_import(&mut self, cx: &mut Context<Self>) {
@@ -8852,6 +8931,40 @@ impl Aerie {
                             .small()
                             .label("Import folder")
                             .on_click(cx.listener(|this, _, _, cx| this.import_with(true, cx))),
+                    )
+                    .children(if let Some(control) = &self.import_control {
+                        let (completed, total) = control.progress();
+                        vec![
+                            Button::new("cancel-import")
+                                .danger()
+                                .small()
+                                .label(if total == 0 {
+                                    "Cancel import".to_string()
+                                } else {
+                                    format!("Cancel · {completed}/{total}")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_import(cx)))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
+                    })
+                    .children(
+                        if self.import_control.is_none() && !self.pending_import_resume.is_empty() {
+                            vec![
+                                Button::new("resume-import")
+                                    .outline()
+                                    .small()
+                                    .label(format!(
+                                        "Resume import · {}",
+                                        self.pending_import_resume.len()
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| this.resume_import(cx)))
+                                    .into_any_element(),
+                            ]
+                        } else {
+                            Vec::new()
+                        },
                     )
                     .child(
                         Button::new("cycle-sort")

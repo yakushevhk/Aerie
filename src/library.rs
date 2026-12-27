@@ -15,7 +15,8 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write};
 use std::net::ToSocketAddrs as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 use walkdir::WalkDir;
@@ -33,6 +34,38 @@ pub enum CatalogValue {
 pub struct CatalogTableSnapshot {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<CatalogValue>>,
+}
+
+#[derive(Debug, Default)]
+pub struct ImportControl {
+    cancelled: AtomicBool,
+    completed: AtomicUsize,
+    total: AtomicUsize,
+}
+
+impl ImportControl {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, AtomicOrdering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(AtomicOrdering::Relaxed)
+    }
+
+    pub fn progress(&self) -> (usize, usize) {
+        (
+            self.completed.load(AtomicOrdering::Relaxed),
+            self.total.load(AtomicOrdering::Relaxed),
+        )
+    }
+
+    fn set_total(&self, total: usize) {
+        self.total.store(total, AtomicOrdering::Relaxed);
+    }
+
+    fn complete_one(&self) {
+        self.completed.fetch_add(1, AtomicOrdering::Relaxed);
+    }
 }
 
 fn catalog_value(value: rusqlite::types::Value) -> CatalogValue {
@@ -3253,9 +3286,20 @@ impl Library {
     }
 
     pub fn import_paths(&mut self, paths: &[PathBuf]) -> Result<ImportReport> {
+        self.import_paths_with_control(paths, None)
+    }
+
+    pub fn import_paths_with_control(
+        &mut self,
+        paths: &[PathBuf],
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<ImportReport> {
         fn merge_report(target: &mut ImportReport, source: ImportReport) {
             target.imported += source.imported;
             target.failed += source.failed;
+            target.skipped += source.skipped;
+            target.cancelled |= source.cancelled;
+            target.skipped_paths.extend(source.skipped_paths);
             target.errors.extend(source.errors);
             target.assets.extend(source.assets);
         }
@@ -3327,6 +3371,9 @@ impl Library {
         }
         files.sort();
         files.dedup();
+        if let Some(control) = &control {
+            control.set_total(files.len());
+        }
 
         let worker_count = if files.len() >= 8 {
             std::thread::available_parallelism()
@@ -3339,6 +3386,15 @@ impl Library {
         };
         if worker_count <= 1 {
             for file in files {
+                if control
+                    .as_ref()
+                    .is_some_and(|control| control.is_cancelled())
+                {
+                    report.cancelled = true;
+                    report.skipped += 1;
+                    report.skipped_paths.push(file.clone());
+                    continue;
+                }
                 match self.import_file(&file) {
                     Ok(asset) => {
                         report.imported += 1;
@@ -3348,6 +3404,9 @@ impl Library {
                         report.failed += 1;
                         report.errors.push(format!("{}: {error:#}", file.display()));
                     }
+                }
+                if let Some(control) = &control {
+                    control.complete_one();
                 }
             }
             return Ok(report);
@@ -3364,10 +3423,20 @@ impl Library {
                 .filter(|chunk| !chunk.is_empty())
                 .map(|chunk| {
                     let root = root.clone();
+                    let control = control.clone();
                     scope.spawn(move || -> Result<ImportReport> {
                         let mut worker_library = Library::open(root)?;
                         let mut report = ImportReport::default();
                         for file in chunk {
+                            if control
+                                .as_ref()
+                                .is_some_and(|control| control.is_cancelled())
+                            {
+                                report.cancelled = true;
+                                report.skipped += 1;
+                                report.skipped_paths.push(file.clone());
+                                continue;
+                            }
                             match worker_library.import_file(file) {
                                 Ok(asset) => {
                                     report.imported += 1;
@@ -3377,6 +3446,9 @@ impl Library {
                                     report.failed += 1;
                                     report.errors.push(format!("{}: {error:#}", file.display()));
                                 }
+                            }
+                            if let Some(control) = &control {
+                                control.complete_one();
                             }
                         }
                         Ok(report)
@@ -3552,6 +3624,9 @@ impl Library {
         Ok(ImportReport {
             imported: 1,
             failed: 0,
+            skipped: 0,
+            cancelled: false,
+            skipped_paths: Vec::new(),
             assets: vec![asset],
             errors: Vec::new(),
         })
@@ -8488,6 +8563,9 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
 pub struct ImportReport {
     pub imported: usize,
     pub failed: usize,
+    pub skipped: usize,
+    pub cancelled: bool,
+    pub skipped_paths: Vec<PathBuf>,
     pub assets: Vec<Asset>,
     pub errors: Vec<String>,
 }
@@ -9464,6 +9542,34 @@ mod tests {
         let library = Library::open(root.clone()).unwrap();
         drop(library);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn import_control_cooperatively_cancels_before_files() {
+        let root = std::env::temp_dir().join(format!("aerie-import-cancel-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-import-cancel-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let mut paths = Vec::new();
+        for index in 0..6 {
+            let source = seed_dir.join(format!("cancel-{index}.png"));
+            image::RgbImage::from_fn(8, 8, |x, _| image::Rgb([x as u8, index, 20]))
+                .save(&source)
+                .unwrap();
+            paths.push(source);
+        }
+        let control = Arc::new(ImportControl::default());
+        control.cancel();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library
+            .import_paths_with_control(&paths, Some(control))
+            .unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 6);
+        assert_eq!(report.skipped_paths.len(), 6);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 
     #[test]
