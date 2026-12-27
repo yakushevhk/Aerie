@@ -4,7 +4,7 @@ use crate::neural::{
     active_neural_model_id, neural_cache_ready, neural_download_consent,
     neural_image_embedding_bytes, neural_text_embedding, neural_uses_mock,
 };
-use crate::plugins::{manifest_declares_thumbnail_hook, plugin_identity, policy_for_plugin_id};
+use crate::plugins::{manifest_declares_thumbnail_hook, policy_for_directory};
 use crate::security::{
     ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
 };
@@ -494,7 +494,7 @@ fn enabled_plugin_host_label(label: &str) -> bool {
             let directory = entry.path();
             directory.is_dir()
                 && plugin_host_label(&entry.file_name().to_string_lossy()) == label
-                && policy_for_plugin_id(&plugin_identity(&directory)).enabled
+                && policy_for_directory(&directory).enabled
         })
 }
 
@@ -1087,6 +1087,13 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 
     if method == Method::Get && path == "/plugin-host.js" {
+        if headers
+            .iter()
+            .find(|header| header.field.equiv("Sec-Fetch-Site"))
+            .is_some_and(|header| header.value.as_str().eq_ignore_ascii_case("cross-site"))
+        {
+            return security_error(403, "plugin host scripts cannot be embedded cross-site");
+        }
         let token = plugin_host
             .as_deref()
             .filter(|label| enabled_plugin_host_label(label))
@@ -1114,7 +1121,10 @@ async function send(){const out=document.getElementById('output');out.textConten
         );
     }
     if method == Method::Get && (path == "/plugins" || path == "/plugins/") {
-        return text_response(plugin_index_html(port), "text/html; charset=utf-8");
+        return with_plugin_index_security_headers(
+            text_response(plugin_index_html(port), "text/html; charset=utf-8"),
+            port,
+        );
     }
     if method == Method::Get && path.starts_with("/plugins/") {
         if let Some(response) = serve_plugin_file(&path, port, plugin_host.as_deref()) {
@@ -3186,7 +3196,7 @@ fn scan_plugins() -> Vec<Value> {
             .and_then(Value::as_str)
             .unwrap_or(&directory_name)
             .to_string();
-        let policy = policy_for_plugin_id(&id);
+        let policy = policy_for_directory(&directory);
         plugins.push(json!({
             "id": id,
             "directory": directory_name,
@@ -3269,6 +3279,24 @@ fn percent_encode(value: &str) -> String {
         }
     }
     output
+}
+
+pub fn isolated_plugin_url(id_or_directory: &str, path: &str, port: u16) -> Option<String> {
+    let directory = plugin_directory(id_or_directory)?;
+    let directory_name = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())?;
+    let host = plugin_host_label(&directory_name);
+    let directory_part = percent_encode(&directory_name);
+    let path_part = path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(percent_encode)
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(format!(
+        "http://{host}.localhost:{port}/plugins/{directory_part}/{path_part}"
+    ))
 }
 
 fn plugin_index_html(port: u16) -> String {
@@ -3366,6 +3394,25 @@ fn safe_plugin_relative_path(parts: &[String]) -> Option<PathBuf> {
     Some(path)
 }
 
+fn with_plugin_index_security_headers(
+    mut response: Response<std::io::Cursor<Vec<u8>>>,
+    port: u16,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let csp = format!(
+        "default-src 'none'; img-src 'self' data: http://*.localhost:{port}; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    );
+    for (name, value) in [
+        ("Content-Security-Policy", csp.as_str()),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+    ] {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
+    }
+    response
+}
+
 fn with_plugin_security_headers(
     mut response: Response<std::io::Cursor<Vec<u8>>>,
     port: u16,
@@ -3404,8 +3451,7 @@ fn serve_plugin_file(
     if expected_host_label != Some(plugin_host_label(&directory_name).as_str()) {
         return None;
     }
-    let plugin_id = plugin_identity(&directory);
-    if !policy_for_plugin_id(&plugin_id).enabled {
+    if !policy_for_directory(&directory).enabled {
         return None;
     }
     let manifest = serde_json::from_str::<Value>(

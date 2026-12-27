@@ -837,24 +837,6 @@ fn asset_bookmark_url(asset: &Asset) -> Option<String> {
     None
 }
 
-fn url_encode_component(text: &str) -> String {
-    text.bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
-}
-
-fn url_encode_path(path: &str) -> String {
-    path.split('/')
-        .map(url_encode_component)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 fn scan_video_frames(directory: &std::path::Path) -> Vec<PathBuf> {
     let mut frames = std::fs::read_dir(directory)
         .ok()
@@ -10169,17 +10151,22 @@ impl Aerie {
                             .text_ellipsis()
                             .child(asset.name.clone()),
                     )
-                    .child(div().text_xs().text_color(rgb(th(0x828792, 0x9aa1ad))).child(format!(
-                        "{} · {} · {}{}",
-                        asset.kind(),
-                        asset.extension.to_uppercase(),
-                        format_size(asset.size_bytes),
-                        if selection_count > 1 {
-                            format!(" · {selection_count} selected")
-                        } else {
-                            String::new()
-                        }
-                    ))),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th(0x828792, 0x9aa1ad)))
+                            .child(format!(
+                                "{} · {} · {}{}",
+                                asset.kind(),
+                                asset.extension.to_uppercase(),
+                                format_size(asset.size_bytes),
+                                if selection_count > 1 {
+                                    format!(" · {selection_count} selected")
+                                } else {
+                                    String::new()
+                                }
+                            )),
+                    ),
             )
             .child(
                 v_flex()
@@ -10202,8 +10189,16 @@ impl Aerie {
                         .size(px(22.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(if active { rgb(0xe2a917) } else { rgb(th(0xd8dbe1, 0x454b58)) })
-                        .bg(if active { rgb(0xffc94d) } else { rgb(th(0xf6f7f9, 0x24272e)) })
+                        .border_color(if active {
+                            rgb(0xe2a917)
+                        } else {
+                            rgb(th(0xd8dbe1, 0x454b58))
+                        })
+                        .bg(if active {
+                            rgb(0xffc94d)
+                        } else {
+                            rgb(th(0xf6f7f9, 0x24272e))
+                        })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.mutate_selected(cx, |asset| {
@@ -10427,7 +10422,9 @@ impl Aerie {
                                                     .text_xs()
                                                     .text_color(rgb(th(0x878d98, 0xa3a9b4)))
                                                     .cursor_pointer()
-                                                    .hover(|row| row.text_color(rgb(th(0x3866b8, 0x8fb5ff))))
+                                                    .hover(|row| {
+                                                        row.text_color(rgb(th(0x3866b8, 0x8fb5ff)))
+                                                    })
                                                     .child(format!(
                                                         "{}{}",
                                                         comment
@@ -10439,11 +10436,16 @@ impl Aerie {
                                                             .unwrap_or_default(),
                                                         comment.created_at.format("%Y/%m/%d %H:%M")
                                                     ))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        if let Some(duration) = comment_duration {
-                                                            this.seek_playback_position(duration, cx);
-                                                        }
-                                                    })),
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            if let Some(duration) = comment_duration
+                                                            {
+                                                                this.seek_playback_position(
+                                                                    duration, cx,
+                                                                );
+                                                            }
+                                                        },
+                                                    )),
                                             )
                                             .child(
                                                 h_flex()
@@ -10549,12 +10551,18 @@ impl Aerie {
                     } else {
                         vec![meta_row("URL", asset.url.clone()).into_any_element()]
                     })
-                    .children(asset.attribution.as_ref().map(|value| {
-                        meta_row("Attribution", value.clone()).into_any_element()
-                    }))
-                    .children(asset.license.as_ref().map(|value| {
-                        meta_row("License", value.clone()).into_any_element()
-                    }))
+                    .children(
+                        asset
+                            .attribution
+                            .as_ref()
+                            .map(|value| meta_row("Attribution", value.clone()).into_any_element()),
+                    )
+                    .children(
+                        asset
+                            .license
+                            .as_ref()
+                            .map(|value| meta_row("License", value.clone()).into_any_element()),
+                    )
                     .child(meta_row(
                         "Imported",
                         asset.imported_at.format("%Y/%m/%d %H:%M").to_string(),
@@ -10595,11 +10603,11 @@ impl Aerie {
                                 let Some(port) = api_port else {
                                     return;
                                 };
-                                let plugin = url_encode_component(&hook.plugin_id);
-                                let path = url_encode_path(&hook.path);
-                                cx.open_url(&format!(
-                                    "http://localhost:{port}/plugins/{plugin}/{path}?itemId={asset_id}"
-                                ));
+                                if let Some(url) =
+                                    api::isolated_plugin_url(&hook.directory_name, &hook.path, port)
+                                {
+                                    cx.open_url(&format!("{url}?itemId={asset_id}"));
+                                }
                             }))
                     }))
                     .children(if playable {

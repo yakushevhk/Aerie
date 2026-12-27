@@ -19,6 +19,7 @@ pub struct PreviewPageHook {
     pub plugin_id: String,
     pub plugin_name: String,
     pub path: String,
+    pub directory_name: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,10 +95,49 @@ pub fn plugin_settings_path() -> PathBuf {
 }
 
 pub fn load_plugin_settings() -> PluginSettings {
-    std::fs::read_to_string(plugin_settings_path())
+    let mut settings = std::fs::read_to_string(plugin_settings_path())
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if migrate_legacy_policy_identities(&mut settings) {
+        let _ = save_plugin_settings(&settings);
+    }
+    settings
+}
+
+fn migrate_legacy_policy_identities(settings: &mut PluginSettings) -> bool {
+    let mut migrated = false;
+    let Ok(entries) = std::fs::read_dir(plugins_root()) else {
+        return false;
+    };
+    let mut legacy_identities = Vec::new();
+    for directory in entries
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|directory| directory.is_dir())
+    {
+        let Some(directory_name) = directory
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+        else {
+            continue;
+        };
+        let manifest_identity = plugin_identity(&directory);
+        if manifest_identity == directory_name {
+            continue;
+        }
+        if let Some(policy) = settings.plugins.get(&manifest_identity).copied() {
+            if !settings.plugins.contains_key(&directory_name) {
+                settings.plugins.insert(directory_name, policy);
+                migrated = true;
+            }
+            legacy_identities.push(manifest_identity);
+        }
+    }
+    for identity in legacy_identities {
+        migrated |= settings.plugins.remove(&identity).is_some();
+    }
+    migrated
 }
 
 pub fn save_plugin_settings(settings: &PluginSettings) -> std::io::Result<()> {
@@ -141,7 +181,11 @@ pub fn policy_for_plugin_id(plugin_id: &str) -> PluginPolicy {
 }
 
 pub fn policy_for_directory(directory: &Path) -> PluginPolicy {
-    policy_for_plugin_id(&plugin_identity(directory))
+    let directory_name = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "plugin".into());
+    policy_for_plugin_id(&directory_name)
 }
 
 pub fn set_plugin_policy(plugin_id: &str, policy: PluginPolicy) -> std::io::Result<()> {
@@ -321,6 +365,7 @@ fn preview_page_in_root_with_policy(
                     .unwrap_or(&directory_name)
                     .to_string(),
                 path: relative.trim_start_matches('/').to_string(),
+                directory_name,
             });
         }
     }
