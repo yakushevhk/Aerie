@@ -63,14 +63,17 @@ async function saveFullPageScreenshot(tab) {
   const captures = [];
   try {
     for (let y = 0; y < metrics.scrollHeight; y += metrics.viewportHeight) {
-      await chrome.scripting.executeScript({
+      const [{ result: actual }] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: (x, y) => window.scrollTo(x, y),
+        func: (x, y) => {
+          window.scrollTo(x, y);
+          return { x: window.scrollX, y: window.scrollY };
+        },
         args: [0, y],
       });
       await delay(220);
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-      captures.push({ dataUrl, y });
+      captures.push({ dataUrl, y: actual?.y ?? y });
     }
   } finally {
     await chrome.scripting.executeScript({
