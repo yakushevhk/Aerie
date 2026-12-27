@@ -12281,6 +12281,8 @@ impl Aerie {
                                                         .label(format!("{percent}%"))
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {
+                                                                this.preview_zoom_presets_open =
+                                                                    false;
                                                                 this.set_preview_zoom_percent(
                                                                     percent as f32,
                                                                     window,
