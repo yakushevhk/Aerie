@@ -2493,6 +2493,8 @@ impl Aerie {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.search_input
                                         .update(cx, |input, cx| input.set_value("", window, cx));
+                                    this.query.clear();
+                                    this.ai_search_generation += 1;
                                     this.kind_filter = KindFilter::All;
                                     this.clear_advanced_filters(window, cx);
                                 })),
