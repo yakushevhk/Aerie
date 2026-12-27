@@ -234,6 +234,9 @@ pub fn tr(english: &'static str) -> &'static str {
         "· Use clipboard as thumbnail" => "· Использовать буфер как миниатюру",
         "· Use current video frame" => "· Использовать текущий кадр видео",
         "· Use image file as thumbnail" => "· Использовать файл изображения как миниатюру",
+        "· Remove from this folder" => "· Убрать из этой папки",
+        "· Re-analyze colors" => "· Переанализировать цвета",
+        "· Add to last used folder" => "· Добавить в последнюю папку",
         _ => english,
     }
 }

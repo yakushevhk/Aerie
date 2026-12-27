@@ -338,6 +338,18 @@ impl Aerie {
                     cx,
                 ),
                 item(
+                    "context-add-last-folder",
+                    "· Add to last used folder",
+                    Rc::new(|this, _, cx| this.add_selected_to_last_folder(cx)),
+                    cx,
+                ),
+                item(
+                    "context-remove-from-folder",
+                    "· Remove from this folder",
+                    Rc::new(|this, _, cx| this.remove_selected_from_current_folder(cx)),
+                    cx,
+                ),
+                item(
                     "context-clear-folders",
                     "· Clear folders",
                     Rc::new(|this, _, cx| this.clear_folders(cx)),
@@ -390,6 +402,12 @@ impl Aerie {
                 item(
                     "context-refresh-thumbnail",
                     "· Refresh thumbnail",
+                    Rc::new(|this, _, cx| this.refresh_selected_thumbnail(cx)),
+                    cx,
+                ),
+                item(
+                    "context-reanalyze-colors",
+                    "· Re-analyze colors",
                     Rc::new(|this, _, cx| this.refresh_selected_thumbnail(cx)),
                     cx,
                 ),
@@ -474,9 +492,9 @@ impl Aerie {
                     v_flex()
                         .id("asset-context-menu")
                         .absolute()
-                        .left(px(x.min(1184.0)))
+                        .left(px(x.min(980.0)))
                         .top(px(y.min(330.0)))
-                        .w(px(236.0))
+                        .w(px(280.0))
                         .h(px(470.0))
                         .overflow_y_scroll()
                         .p_1()

@@ -477,6 +477,15 @@ impl Aerie {
         self.reload_assets(cx);
     }
 
+    pub(crate) fn add_selected_to_last_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.last_folder.clone() else {
+            self.status = "No recently used folder".into();
+            cx.notify();
+            return;
+        };
+        self.add_folder_value(folder, cx);
+    }
+
     pub(crate) fn copy_folders(&mut self, cx: &mut Context<Self>) {
         let Some(asset) = self.selected() else {
             return;
@@ -522,6 +531,20 @@ impl Aerie {
 
     pub(crate) fn clear_folders(&mut self, cx: &mut Context<Self>) {
         self.mutate_selected(cx, |asset| asset.folders.clear());
+    }
+
+    pub(crate) fn remove_selected_from_current_folder(&mut self, cx: &mut Context<Self>) {
+        let SidebarSelection::Folder(folder) = self.selection.clone() else {
+            self.status = "Select a folder before removing items from it".into();
+            cx.notify();
+            return;
+        };
+        let count = self.selected_ids().len();
+        self.mutate_selected(cx, |asset| {
+            asset.folders.retain(|existing| existing != &folder);
+        });
+        self.status = format!("Removed {count} assets from {folder}");
+        self.reload_assets(cx);
     }
 
     pub(crate) fn rename_selected(&mut self, cx: &mut Context<Self>) {

@@ -605,12 +605,7 @@ impl Aerie {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.last_folder.clone() else {
-            self.status = "No recently used folder".into();
-            cx.notify();
-            return;
-        };
-        self.add_folder_value(folder, cx);
+        self.add_selected_to_last_folder(cx);
     }
 
     pub(crate) fn on_duplicate_asset(
