@@ -198,4 +198,4 @@ Committed evidence files use `responsive-{size}-{theme}.png` for scale 1 and `re
 | Manual compact overflow | PASS for normal state; horizontally scrollable fallback remains PARTIAL |
 | First-frame/input-to-paint p95/p99 | BLOCKED/UNSUPPORTED, not fabricated |
 | Full accessibility semantics/focus trap | PARTIAL/UNSUPPORTED |
-| Hosted CI | PENDING at the time this documentation was written; do not treat it as green until the exact run completes |
+| Hosted CI | PASS for exact implementation head `d4a61057bdcd26ac91112c8d287040abab8b2d59`: [run 52134886217](https://github.com/yakushevhk/Aerie/actions/runs/52134886217); PASS for closeout head `f7f88ef9184fee4fc01e455ee047d6b811371d79`: [run 52135016513](https://github.com/yakushevhk/Aerie/actions/runs/52135016513) |
