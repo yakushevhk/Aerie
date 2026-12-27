@@ -962,6 +962,7 @@ struct Aerie {
     preview_pan_x: f32,
     preview_pan_y: f32,
     preview_pan_drag: Option<(f32, f32, f32, f32)>,
+    preview_zoom_presets_open: bool,
     text_preview_cache: Rc<RefCell<Option<(String, Rc<String>)>>>,
     random_seed: u64,
     show_sidebar: bool,
@@ -1621,6 +1622,7 @@ impl Aerie {
             preview_pan_x: 0.0,
             preview_pan_y: 0.0,
             preview_pan_drag: None,
+            preview_zoom_presets_open: false,
             text_preview_cache: Rc::new(RefCell::new(None)),
             random_seed: Utc::now().timestamp() as u64,
             show_sidebar: preferences.show_sidebar.unwrap_or(true),
@@ -4675,6 +4677,31 @@ impl Aerie {
             }
         }
         let _ = std::fs::remove_file(temporary);
+        cx.notify();
+    }
+
+    fn copy_current_video_frame(&mut self, cx: &mut Context<Self>) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_video() || self.playback_asset.as_deref() != Some(asset.id.as_str()) {
+            self.status = "Start video playback before copying a frame".into();
+            cx.notify();
+            return;
+        }
+        let Some(frame) = self.video_frames.get(self.video_frame_index).cloned() else {
+            self.status = "No decoded video frame is available yet".into();
+            cx.notify();
+            return;
+        };
+        match std::fs::read(&frame) {
+            Ok(bytes) => {
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                self.status = format!("Copied current video frame · {}", asset.name);
+            }
+            Err(error) => self.status = format!("Copy video frame failed: {error:#}"),
+        }
         cx.notify();
     }
 
@@ -9905,7 +9932,7 @@ impl Aerie {
         if self.selected().is_none_or(|asset| !asset.is_image()) {
             return;
         }
-        self.preview_zoom = zoom.clamp(0.25, 12.0);
+        self.preview_zoom = zoom.clamp(0.05, 32.0);
         if !keep_position || self.preview_zoom <= 1.0 {
             self.preview_pan_x = 0.0;
             self.preview_pan_y = 0.0;
@@ -9917,6 +9944,22 @@ impl Aerie {
 
     fn adjust_preview_zoom(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.preview_zoom * factor;
+        self.set_preview_zoom(zoom, window, cx, true);
+    }
+
+    fn set_preview_zoom_percent(
+        &mut self,
+        percent: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let (fit_scale, _, _) =
+            preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+        let zoom = (percent / 100.0) / fit_scale.max(0.001);
         self.set_preview_zoom(zoom, window, cx, true);
     }
 
@@ -9952,7 +9995,7 @@ impl Aerie {
         let (fit_scale, _, _) =
             preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
         let scale = fit_scale * self.preview_zoom;
-        let (origin_x, origin_y) = preview_image_origin(window, &asset);
+        let (origin_x, origin_y) = preview_scaled_image_origin(window, &asset, self.preview_zoom);
         let source_width = asset.width.unwrap_or(1) as f32;
         let source_height = asset.height.unwrap_or(1) as f32;
         let x = ((position.x.as_f32() - origin_x - self.preview_pan_x) / scale)
@@ -10442,6 +10485,12 @@ impl Aerie {
                     "context-video-frame-thumbnail",
                     "· Use current video frame",
                     Rc::new(|this, _, cx| this.set_video_frame_thumbnail(cx)),
+                    cx,
+                ),
+                item(
+                    "context-copy-video-frame",
+                    "· Copy current frame",
+                    Rc::new(|this, _, cx| this.copy_current_video_frame(cx)),
                     cx,
                 ),
             ]
@@ -11328,6 +11377,8 @@ impl Aerie {
             let source_height = asset.height.unwrap_or(1).max(1) as f32;
             let zoomed_width = (source_width * scale).max(1.0);
             let zoomed_height = (source_height * scale).max(1.0);
+            let center_x = ((preview_width - zoomed_width) / 2.0).max(0.0);
+            let center_y = ((preview_height - zoomed_height) / 2.0).max(0.0);
             let pan_x = self.preview_pan_x;
             let pan_y = self.preview_pan_y;
             let drag_asset = asset.clone();
@@ -11372,8 +11423,11 @@ impl Aerie {
                                     viewport.height.as_f32(),
                                 );
                                 let scale = fit_scale * this.preview_zoom;
-                                let (origin_x, origin_y) =
-                                    preview_image_origin(window, &edit_asset);
+                                let (origin_x, origin_y) = preview_scaled_image_origin(
+                                    window,
+                                    &edit_asset,
+                                    this.preview_zoom,
+                                );
                                 let source_width = edit_asset.width.unwrap_or(1) as f32;
                                 let source_height = edit_asset.height.unwrap_or(1) as f32;
                                 let source_x =
@@ -11488,7 +11542,8 @@ impl Aerie {
                             viewport.height.as_f32(),
                         );
                         let scale = fit_scale * this.preview_zoom;
-                        let (origin_x, origin_y) = preview_image_origin(window, &drag_asset);
+                        let (origin_x, origin_y) =
+                            preview_scaled_image_origin(window, &drag_asset, this.preview_zoom);
                         let source_width = drag_asset.width.unwrap_or(1) as f32;
                         let source_height = drag_asset.height.unwrap_or(1) as f32;
                         let x = ((event.position.x.as_f32() - origin_x - this.preview_pan_x)
@@ -11516,8 +11571,8 @@ impl Aerie {
                 .child(
                     div()
                         .absolute()
-                        .left(px(pan_x))
-                        .top(px(pan_y))
+                        .left(px(pan_x + center_x))
+                        .top(px(pan_y + center_y))
                         .w(px(zoomed_width))
                         .h(px(zoomed_height))
                         .child(
@@ -12039,6 +12094,13 @@ impl Aerie {
                 )
                 .into_any_element()
         };
+        let preview_fit_scale = if asset.is_image() {
+            let viewport = window.viewport_size();
+            preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32()).0
+        } else {
+            1.0
+        };
+        let effective_zoom_percent = preview_fit_scale * self.preview_zoom * 100.0;
         Some(
             div()
                 .id("preview-backdrop")
@@ -12098,9 +12160,16 @@ impl Aerie {
                                     )
                                     .child(
                                         div()
+                                            .id("preview-zoom-percent")
+                                            .cursor_pointer()
                                             .text_xs()
                                             .text_color(rgb(th(0xffffff, 0x24262d)))
-                                            .child(format!("{:.0}%", self.preview_zoom * 100.0)),
+                                            .child(format!("{effective_zoom_percent:.0}%"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.preview_zoom_presets_open =
+                                                    !this.preview_zoom_presets_open;
+                                                cx.notify();
+                                            })),
                                     )
                                     .child(
                                         Button::new("preview-zoom-in")
@@ -12178,6 +12247,55 @@ impl Aerie {
                                             })),
                                     )
                                     .into_any_element(),
+                                if self.preview_zoom_presets_open {
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .children(
+                                            [
+                                                5_usize, 10, 25, 50, 100, 125, 150, 200, 300, 400,
+                                                800,
+                                            ]
+                                            .into_iter()
+                                            .map(
+                                                |percent| {
+                                                    let selected = effective_zoom_percent.round()
+                                                        as usize
+                                                        == percent;
+                                                    let button = if selected {
+                                                        Button::new((
+                                                            "preview-zoom-preset",
+                                                            percent,
+                                                        ))
+                                                        .primary()
+                                                    } else {
+                                                        Button::new((
+                                                            "preview-zoom-preset",
+                                                            percent,
+                                                        ))
+                                                        .outline()
+                                                    };
+                                                    button
+                                                        .xsmall()
+                                                        .label(format!("{percent}%"))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, window, cx| {
+                                                                this.set_preview_zoom_percent(
+                                                                    percent as f32,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .into_any_element()
+                                                },
+                                            ),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                },
                             ]
                         } else {
                             Vec::new()
@@ -12711,6 +12829,20 @@ fn preview_image_origin(window: &Window, asset: &Asset) -> (f32, f32) {
     (
         (viewport.width.as_f32() - preview_width) / 2.0,
         (viewport.height.as_f32() - preview_height - overlay_extra_height) / 2.0,
+    )
+}
+
+fn preview_scaled_image_origin(window: &Window, asset: &Asset, zoom: f32) -> (f32, f32) {
+    let (origin_x, origin_y) = preview_image_origin(window, asset);
+    let viewport = window.viewport_size();
+    let (fit_scale, preview_width, preview_height) =
+        preview_image_metrics(asset, viewport.width.as_f32(), viewport.height.as_f32());
+    let scale = fit_scale * zoom;
+    let zoomed_width = asset.width.unwrap_or(1).max(1) as f32 * scale;
+    let zoomed_height = asset.height.unwrap_or(1).max(1) as f32 * scale;
+    (
+        origin_x + ((preview_width - zoomed_width) / 2.0).max(0.0),
+        origin_y + ((preview_height - zoomed_height) / 2.0).max(0.0),
     )
 }
 
