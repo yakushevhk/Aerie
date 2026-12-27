@@ -138,6 +138,10 @@ impl Library {
                 asset_id TEXT PRIMARY KEY,
                 vector_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS asset_source_metadata (
+                asset_id TEXT PRIMARY KEY,
+                metadata_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS perceptual_hashes (
                 asset_id TEXT PRIMARY KEY,
                 fingerprint TEXT NOT NULL
@@ -440,7 +444,7 @@ impl Library {
         }
         let mut images = Vec::new();
         for asset in assets {
-            let mut metadata = serde_json::Map::new();
+            let mut metadata = self.source_metadata(&asset.id).unwrap_or_default();
             metadata.insert("id".into(), Value::from(asset.id.clone()));
             metadata.insert(
                 "name".into(),
@@ -514,17 +518,24 @@ impl Library {
                 metadata.insert("bpm".into(), Value::from(bpm));
             }
             if asset.camera.is_some() || asset.iso.is_some() {
-                metadata.insert(
-                    "rawMetas".into(),
-                    json!({
-                        "camera": asset.camera,
-                        "isoSpeed": asset.iso,
-                        "aperture": asset.aperture.map(|value| format!("f/{value:.1}")),
-                        "focalLength": asset.focal_length.map(|value| format!("{value:.1} mm")),
-                        "shutter": asset.shutter_speed.map(|value| format!("1/{value:.0}")),
-                        "timestamp": asset.captured_at.map(|value| value.timestamp_millis()),
-                    }),
-                );
+                let mut raw = metadata
+                    .remove("rawMetas")
+                    .and_then(|value| value.as_object().cloned())
+                    .unwrap_or_default();
+                let generated = json!({
+                    "camera": asset.camera,
+                    "isoSpeed": asset.iso,
+                    "aperture": asset.aperture.map(|value| format!("f/{value:.1}")),
+                    "focalLength": asset.focal_length.map(|value| format!("{value:.1} mm")),
+                    "shutter": asset.shutter_speed.map(|value| format!("1/{value:.0}")),
+                    "timestamp": asset.captured_at.map(|value| value.timestamp_millis()),
+                });
+                if let Some(generated) = generated.as_object() {
+                    for (key, value) in generated {
+                        raw.insert(key.clone(), value.clone());
+                    }
+                }
+                metadata.insert("rawMetas".into(), Value::Object(raw));
             }
             let comments = self
                 .comments(&asset.id)?
@@ -849,6 +860,7 @@ impl Library {
             asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
+        self.save_source_metadata(&asset.id, &metadata);
         if let Some(comments) = metadata.get("comments").and_then(Value::as_array) {
             for item in comments {
                 let Some(text) = item.get("annotation").and_then(Value::as_str) else {
@@ -1373,6 +1385,29 @@ impl Library {
         Ok(())
     }
 
+    fn save_source_metadata(&self, asset_id: &str, metadata: &Value) {
+        if let Ok(json) = serde_json::to_string(metadata) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO asset_source_metadata (asset_id,metadata_json) VALUES (?1,?2)",
+                params![asset_id, json],
+            );
+        }
+    }
+
+    fn source_metadata(&self, asset_id: &str) -> Option<serde_json::Map<String, Value>> {
+        self.conn
+            .query_row(
+                "SELECT metadata_json FROM asset_source_metadata WHERE asset_id=?1",
+                params![asset_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+            .and_then(|value| value.as_object().cloned())
+    }
+
     pub fn duplicate_asset(&mut self, id: &str) -> Result<Asset> {
         let source = self
             .assets()?
@@ -1406,6 +1441,9 @@ impl Library {
             cloned.id = Uuid::new_v4().simple().to_string();
             cloned.asset_id = duplicate.id.clone();
             self.save_comment(&cloned)?;
+        }
+        if let Some(metadata) = self.source_metadata(&source.id).map(Value::Object) {
+            self.save_source_metadata(&duplicate.id, &metadata);
         }
         Ok(duplicate)
     }
@@ -2606,6 +2644,10 @@ impl Library {
         )?;
         self.conn.execute(
             "DELETE FROM perceptual_hashes WHERE asset_id=?1",
+            params![asset.id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM asset_source_metadata WHERE asset_id=?1",
             params![asset.id],
         )?;
         let _ = fs::remove_file(&asset.managed_path);
@@ -5280,7 +5322,7 @@ mod tests {
             .unwrap();
         fs::write(
             info.join("metadata.json"),
-            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"palettes":[{"color":[200,40,60],"ratio":72.5}],"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000}}"#,
+            r#"{"id":"ITEM001","name":"reference","ext":"png","tags":["red","print"],"folders":["FOLDER1"],"isDeleted":false,"url":"https://example.com/reference","annotation":"client reference","modificationTime":1760000000000,"comments":[{"id":"COMMENT1","annotation":"rect note","x":2.0,"y":3.0,"width":8.0,"height":6.0,"lastModified":1760000000000}],"star":4,"palettes":[{"color":[200,40,60],"ratio":72.5}],"order":{"FOLDER1":"123.5"},"pinned":{"FOLDER1":1760000000000},"duration":12.5,"bpm":128,"rawMetas":{"camera":"Test Camera","isoSpeed":"400","aperture":"f/2.8","focalLength":"35 mm","shutter":"1/125","timestamp":1760000000000,"cameraSerial":"XYZ"},"orientation":6,"thumbnailBG":"dark","customVendorField":{"nested":true}}"#,
         )
         .unwrap();
 
@@ -5315,6 +5357,43 @@ mod tests {
         assert_eq!(comments[0].width, Some(8.0));
         let persisted = library.assets().unwrap();
         assert_eq!(persisted[0].url, "https://example.com/reference");
+        let source = library.source_metadata(&asset.id).unwrap();
+        assert_eq!(source.get("orientation").and_then(Value::as_i64), Some(6));
+        assert_eq!(
+            source
+                .get("customVendorField")
+                .and_then(|value| value.get("nested"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        let pack_path =
+            std::env::temp_dir().join(format!("aerie-unknown-{}.eaglepack", Uuid::new_v4()));
+        library.export_eaglepack(&persisted, &pack_path).unwrap();
+        let pack_file = fs::File::open(&pack_path).unwrap();
+        let mut archive = zip::ZipArchive::new(pack_file).unwrap();
+        let mut exported_metadata = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("ITEM001.info/metadata.json").unwrap(),
+            &mut exported_metadata,
+        )
+        .unwrap();
+        let exported: Value = serde_json::from_str(&exported_metadata).unwrap();
+        assert_eq!(exported.get("orientation").and_then(Value::as_i64), Some(6));
+        assert_eq!(
+            exported
+                .get("customVendorField")
+                .and_then(|value| value.get("nested"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            exported
+                .get("rawMetas")
+                .and_then(|value| value.get("cameraSerial"))
+                .and_then(Value::as_str),
+            Some("XYZ")
+        );
+        let _ = fs::remove_file(pack_path);
         let folder_entry = library
             .folder_entries()
             .unwrap()
