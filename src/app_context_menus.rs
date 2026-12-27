@@ -585,6 +585,12 @@ impl Aerie {
                             Rc::new(|this, _, cx| this.duplicate_selected(cx)),
                             cx,
                         ))
+                        .child(item(
+                            "context-replace-file",
+                            "Replace with file…",
+                            Rc::new(|this, _, cx| this.pick_replacement_file(cx)),
+                            cx,
+                        ))
                         .child(section(
                             "context-section-copy",
                             "Copy",

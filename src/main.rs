@@ -481,6 +481,7 @@ struct Aerie {
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
+    pending_file_replacement: Option<(String, PathBuf)>,
     password_input: Entity<InputState>,
     new_password_input: Entity<InputState>,
     password_status: String,
@@ -1283,6 +1284,7 @@ impl Aerie {
             auto_import_seen: HashMap::new(),
             unlocked_folders: HashSet::new(),
             password_folder: None,
+            pending_file_replacement: None,
             password_input,
             new_password_input,
             password_status: String::new(),
@@ -1567,6 +1569,7 @@ impl Render for Aerie {
             .children(self.shortcut_overlay(window, cx))
             .children(self.dependencies_overlay(cx))
             .children(self.password_overlay(cx))
+            .children(self.replacement_overlay(cx))
     }
 }
 

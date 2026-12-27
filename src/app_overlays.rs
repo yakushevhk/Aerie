@@ -681,3 +681,81 @@ impl Aerie {
         )
     }
 }
+
+impl Aerie {
+    pub(crate) fn replacement_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (asset_id, path) = self.pending_file_replacement.clone()?;
+        let asset_name = self
+            .assets
+            .iter()
+            .find(|asset| asset.id == asset_id)
+            .map(|asset| asset.name.clone())
+            .unwrap_or_else(|| asset_id.clone());
+        let replacement_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("replacement file")
+            .to_string();
+        Some(
+            div()
+                .id("replacement-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_file_replacement(cx)))
+                .child(
+                    v_flex()
+                        .id("replacement-panel")
+                        .w(px(400.0))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Replace file?")),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(th(0x626873, 0xa0a7b2)))
+                                .child(format!(
+                                    "{} · {} → {}",
+                                    tr("This will overwrite the current file content"),
+                                    asset_name,
+                                    replacement_name
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("replacement-confirm")
+                                        .primary()
+                                        .xsmall()
+                                        .label(tr("Replace file"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_file_replacement(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("replacement-cancel")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_file_replacement(cx)
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+    }
+}

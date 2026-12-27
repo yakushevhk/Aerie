@@ -691,6 +691,84 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn pick_replacement_file(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_ids();
+        if ids.len() != 1 {
+            self.status = "Select exactly one asset to replace its file".into();
+            cx.notify();
+            return;
+        }
+        let Some(asset) = self.assets.iter().find(|asset| asset.id == ids[0]).cloned() else {
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(format!("Choose a replacement file for {}", asset.name).into()),
+        });
+        self.status = "Waiting for replacement file selection…".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                        let path = paths.remove(0);
+                        app.pending_file_replacement = Some((asset.id.clone(), path));
+                        app.status = "Confirm file replacement".into();
+                    }
+                    Ok(Ok(_)) => app.status = "File replacement cancelled".into(),
+                    Ok(Err(error)) => {
+                        app.status = format!("Replacement file picker error: {error:#}")
+                    }
+                    Err(error) => app.status = format!("Replacement file picker closed: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn cancel_file_replacement(&mut self, cx: &mut Context<Self>) {
+        self.pending_file_replacement = None;
+        self.status = "File replacement cancelled".into();
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_file_replacement(&mut self, cx: &mut Context<Self>) {
+        let Some((id, path)) = self.pending_file_replacement.take() else {
+            return;
+        };
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        self.status = format!("Replacing file · {}", path.display());
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let mut library = Library::open(root)?;
+            library.replace_file(&id, &path)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| match result {
+                Ok(asset) => {
+                    app.status = format!("File replaced · {}", asset.name);
+                    app.reload_assets(cx);
+                }
+                Err(error) => {
+                    app.status = format!("File replacement failed: {error:#}");
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());

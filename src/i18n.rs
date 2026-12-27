@@ -136,6 +136,12 @@ pub fn tr(english: &'static str) -> &'static str {
         "Dismiss" => "Скрыть",
         "Down" => "Вниз",
         "Duplicate" => "Дублировать",
+        "Replace with file…" => "Заменить файлом…",
+        "Replace file?" => "Заменить файл?",
+        "Replace file" => "Заменить файл",
+        "This will overwrite the current file content" => {
+            "Текущее содержимое файла будет перезаписано"
+        }
         "Duplicate scan" => "Поиск дубликатов",
         "Edit" => "Редактировать",
         "Edit selected smart folder" => "Редактировать выбранную умную папку",

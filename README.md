@@ -20,6 +20,7 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 - Eagle-inspired keyboard shortcuts for navigation, layouts, panels, filters, zoom and organization, plus quick preview, Ctrl+J quick-search palette, clipboard import and drag-and-drop import
 - Persistent Auto, Light, LightGray, Gray, Dark, Blue and Purple desktop colorways covering native controls and the custom library interface
 - Persistent thumbnail backgrounds (none/white/gray/black/checkerboard) with alpha-preserving PNG thumbnails for transparent images
+- Replace selected asset files through a confirmation workflow with staged rollback, metadata refresh and crash reconciliation
 - Batch export, image-to-WebP conversion, rotate/flip, vertical/horizontal multi-image combining, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
 - Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
 - Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and exact/perceptual duplicate resolution

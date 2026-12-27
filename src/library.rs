@@ -718,6 +718,30 @@ fn cleanup_interrupted_staging(root: &Path) {
     }
 }
 
+fn reconcile_interrupted_file_replacements(root: &Path) {
+    let objects = root.join("objects");
+    let Ok(entries) = fs::read_dir(&objects) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if let Some(rest) = name.strip_prefix('.') {
+            if let Some(target_name) = rest.strip_suffix(".aerie-replace-backup") {
+                let target = objects.join(target_name);
+                if target.exists() {
+                    let _ = fs::remove_file(&path);
+                } else {
+                    let _ = fs::rename(&path, &target);
+                }
+            } else if rest.strip_suffix(".aerie-replacing").is_some() {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
 struct BackupStagingCleanup {
     path: PathBuf,
     committed: bool,
@@ -1127,6 +1151,7 @@ impl Library {
         }
         reconcile_interrupted_restore(&root);
         cleanup_interrupted_staging(&root);
+        reconcile_interrupted_file_replacements(&root);
         fs::create_dir_all(root.join("objects"))?;
         fs::create_dir_all(root.join("thumbnails"))?;
         fs::create_dir_all(root.join("metadata"))?;
@@ -3126,7 +3151,7 @@ impl Library {
             }
         }
         if is_raster_extension(&restored.extension) {
-            if let Ok(image) = image::open(&restored.managed_path) {
+            if let Ok(image) = open_image_guessed(&restored.managed_path) {
                 let thumbnail_path = raster_thumbnail_path(&self.root, &restored.id, &image);
                 if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumbnail_path) {
                     restored.palette = colors;
@@ -3198,7 +3223,7 @@ impl Library {
         if asset.extension == target_extension {
             return Ok(asset);
         }
-        let image = image::open(&asset.managed_path)?;
+        let image = open_image_guessed(&asset.managed_path)?;
         self.clear_image_snapshots(&asset.id, "redo")?;
         self.snapshot_image_state(&asset, &format!("convert to {target_extension}"), "undo")?;
         let old_path = asset.managed_path.clone();
@@ -3246,7 +3271,7 @@ impl Library {
         if !is_raster_extension(&asset.extension) {
             bail!("only raster images can be transformed");
         }
-        let source = image::open(&asset.managed_path)?;
+        let source = open_image_guessed(&asset.managed_path)?;
         let transformed = match operation {
             "rotate90" => image::DynamicImage::ImageRgba8(image::imageops::rotate90(&source)),
             "rotate180" => image::DynamicImage::ImageRgba8(image::imageops::rotate180(&source)),
@@ -3276,7 +3301,7 @@ impl Library {
         if !is_raster_extension(&asset.extension) {
             bail!("only raster images can be cropped");
         }
-        let mut source = image::open(&asset.managed_path)?;
+        let mut source = open_image_guessed(&asset.managed_path)?;
         if width == 0 || height == 0 || x + width > source.width() || y + height > source.height() {
             bail!("crop rectangle is outside the image");
         }
@@ -3345,6 +3370,125 @@ impl Library {
         Ok(asset.clone())
     }
 
+    pub fn replace_file(&mut self, id: &str, replacement: &Path) -> Result<Asset> {
+        if !replacement.is_file() {
+            bail!("replacement file does not exist: {}", replacement.display());
+        }
+        if fs::metadata(replacement)?.len() == 0 {
+            bail!("replacement file is empty");
+        }
+        let mut asset = self
+            .assets()?
+            .into_iter()
+            .find(|asset| asset.id == id)
+            .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+        let replacement_canonical = replacement
+            .canonicalize()
+            .unwrap_or_else(|_| replacement.to_path_buf());
+        let managed_canonical = asset
+            .managed_path
+            .canonicalize()
+            .unwrap_or_else(|_| asset.managed_path.clone());
+        if replacement_canonical == managed_canonical {
+            bail!("replacement file must be different from the current managed file");
+        }
+        let file_name = asset
+            .managed_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("managed asset path has no valid file name"))?;
+        let staged = asset
+            .managed_path
+            .with_file_name(format!(".{file_name}.aerie-replacing"));
+        let backup = asset
+            .managed_path
+            .with_file_name(format!(".{file_name}.aerie-replace-backup"));
+        let _ = fs::remove_file(&staged);
+        if backup.exists() {
+            bail!("a previous file replacement backup still exists");
+        }
+        let (size_bytes, sha256) =
+            match atomic_copy_file_with_sha256(replacement, &staged, &|| false) {
+                Ok(result) => result,
+                Err(error) => {
+                    let _ = fs::remove_file(&staged);
+                    return Err(error).context("could not stage replacement file");
+                }
+            };
+        fs::rename(&asset.managed_path, &backup).with_context(|| {
+            format!(
+                "could not move current file aside before replacement {}",
+                asset.managed_path.display()
+            )
+        })?;
+        if let Err(error) = fs::rename(&staged, &asset.managed_path) {
+            let rollback = fs::rename(&backup, &asset.managed_path);
+            if let Err(rollback_error) = rollback {
+                return Err(error).context(format!(
+                    "replacement failed and rollback also failed: {rollback_error:#}"
+                ));
+            }
+            return Err(error).context("could not install staged replacement file");
+        }
+        let _ = fs::remove_file(&backup);
+        let replacement_extension = replacement
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.trim_start_matches('.').to_lowercase())
+            .filter(|extension| !extension.is_empty())
+            .unwrap_or_else(|| asset.extension.clone());
+        asset.extension = replacement_extension.clone();
+        asset.mime = mime_guess::from_ext(&replacement_extension)
+            .first_or_octet_stream()
+            .to_string();
+        asset.size_bytes = size_bytes;
+        asset.sha256 = sha256;
+        asset.modified_at = Some(Utc::now());
+        asset.original_path = Some(replacement.display().to_string());
+        asset.width = None;
+        asset.height = None;
+        asset.duration_seconds = None;
+        asset.camera = None;
+        asset.iso = None;
+        asset.aperture = None;
+        asset.focal_length = None;
+        asset.shutter_speed = None;
+        asset.captured_at = None;
+        asset.bpm = None;
+        if is_video_extension(&asset.extension) || is_audio_extension(&asset.extension) {
+            asset.duration_seconds = duration_from_ffprobe(&asset.managed_path);
+        }
+        if is_audio_extension(&asset.extension) {
+            asset.bpm = audio_bpm_from_ffprobe(&asset.managed_path);
+        }
+        if is_raster_extension(&asset.extension) || is_raw_extension(&asset.extension) {
+            let exif = exif_metadata(&asset.managed_path);
+            asset.camera = exif.camera;
+            asset.iso = exif.iso;
+            asset.aperture = exif.aperture;
+            asset.focal_length = exif.focal_length;
+            asset.shutter_speed = exif.shutter_speed;
+            asset.captured_at = exif.captured_at;
+        }
+        if is_raster_extension(&asset.extension)
+            && let Ok(image) = open_image_guessed(&asset.managed_path)
+        {
+            let orientation = exif_orientation(&asset.managed_path);
+            if (5..=8).contains(&orientation) {
+                asset.width = Some(image.height());
+                asset.height = Some(image.width());
+            } else {
+                asset.width = Some(image.width());
+                asset.height = Some(image.height());
+            }
+        }
+        self.update_asset(&asset)?;
+        if let Ok(refreshed) = self.refresh_thumbnail(&asset.id) {
+            asset = refreshed;
+        }
+        Ok(asset)
+    }
+
     pub fn refresh_thumbnail(&mut self, id: &str) -> Result<Asset> {
         let mut asset = self
             .assets()?
@@ -3372,7 +3516,7 @@ impl Library {
                 Err(_) => false,
             }
         } else if is_raster_extension(&asset.extension) {
-            image::open(&asset.managed_path)
+            open_image_guessed(&asset.managed_path)
                 .ok()
                 .and_then(|image| {
                     thumb_path = raster_thumbnail_path(&self.root, &asset.id, &image);
@@ -9555,6 +9699,92 @@ mod tests {
         let decoded = image::open(&horizontal).unwrap().to_rgba8();
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
         assert_eq!(decoded.get_pixel(10, 5).0, [0, 0, 255, 255]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn replace_file_swaps_content_extension_and_metadata_atomically() {
+        let root = std::env::temp_dir().join(format!("aerie-replace-lib-{}", Uuid::new_v4()));
+        let seed = std::env::temp_dir().join(format!("aerie-replace-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed).unwrap();
+        let original = seed.join("original.png");
+        let replacement = seed.join("replacement.jpg");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([255, 0, 0, 255]))
+            .save(&original)
+            .unwrap();
+        image::RgbImage::from_pixel(20, 8, image::Rgb([0, 0, 255]))
+            .save(&replacement)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        library.import_paths(&[original]).unwrap();
+        let asset = library.assets().unwrap().remove(0);
+        let managed_path = asset.managed_path.clone();
+        let original_bytes = fs::read(&managed_path).unwrap();
+        assert!(
+            library
+                .replace_file(&asset.id, &seed.join("missing.jpg"))
+                .is_err()
+        );
+        assert_eq!(fs::read(&managed_path).unwrap(), original_bytes);
+        let replaced = library.replace_file(&asset.id, &replacement).unwrap();
+        assert_eq!(replaced.managed_path, managed_path);
+        assert_eq!(replaced.extension, "jpg");
+        assert_eq!((replaced.width, replaced.height), (Some(20), Some(8)));
+        let replacement_bytes = fs::read(&replacement).unwrap();
+        assert_eq!(fs::read(&replaced.managed_path).unwrap(), replacement_bytes);
+        assert_eq!(
+            replaced.sha256,
+            hex::encode(Sha256::digest(&replacement_bytes))
+        );
+        assert!(replaced.thumbnail_path.is_some());
+        assert!(
+            !replaced
+                .managed_path
+                .with_file_name(format!(
+                    ".{}.aerie-replace-backup",
+                    replaced.managed_path.file_name().unwrap().to_string_lossy()
+                ))
+                .exists()
+        );
+        let _ = fs::remove_dir_all(seed);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reopening_library_recovers_interrupted_file_replacement() {
+        let root = std::env::temp_dir().join(format!("aerie-replace-crash-lib-{}", Uuid::new_v4()));
+        let seed =
+            std::env::temp_dir().join(format!("aerie-replace-crash-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed).unwrap();
+        let original = seed.join("original.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .save(&original)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        library.import_paths(&[original]).unwrap();
+        let asset = library.assets().unwrap().remove(0);
+        let original_bytes = fs::read(&asset.managed_path).unwrap();
+        let file_name = asset
+            .managed_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let backup = asset
+            .managed_path
+            .with_file_name(format!(".{file_name}.aerie-replace-backup"));
+        let staged = asset
+            .managed_path
+            .with_file_name(format!(".{file_name}.aerie-replacing"));
+        fs::rename(&asset.managed_path, &backup).unwrap();
+        fs::write(&staged, b"partial replacement").unwrap();
+        drop(library);
+        let library = Library::open(root.clone()).unwrap();
+        assert_eq!(fs::read(&asset.managed_path).unwrap(), original_bytes);
+        assert!(!backup.exists());
+        assert!(!staged.exists());
+        drop(library);
+        let _ = fs::remove_dir_all(seed);
         let _ = fs::remove_dir_all(root);
     }
 
