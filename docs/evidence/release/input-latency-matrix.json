@@ -1,0 +1,6238 @@
+{
+  "generated_at": "2026-12-28T01:58:58.514892+00:00",
+  "git": {
+    "head": "eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75",
+    "dirty": false
+  },
+  "binary": {
+    "path": "/home/ubuntu/repos/Aerie/target/release/aerie",
+    "sha256": "ecd470c3e9db1836f9bbfbcd6b8097aa9ab8f4364e94e151b6809aafe8374100"
+  },
+  "library": {
+    "data_home": "/tmp/aerie-10k-data",
+    "expected_assets": 10000
+  },
+  "methodology": {
+    "input": "X11 key injection into nested Weston/X11 window through persistent xdotool stdin; key --delay 0 followed by getactivewindow acknowledgement brackets the injected key command",
+    "paint": "ffmpeg x11grab raw RGB capture of the toolbar search-input crop, bounded through an fps filter; first glyph-like frame-to-frame diff after input midpoint",
+    "clock": "one Python process/perf_counter for input acknowledgements and capture-frame receipt",
+    "not_measured": "No compositor presentation timestamp or hardware scanout timestamp; results are input-to-captured-screen-pixel-change, not literal display presentation latency"
+  },
+  "tools": {
+    "weston": "weston 9.0.0",
+    "ffmpeg": "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers",
+    "xdotool": "xdotool version 3.20211022.1"
+  },
+  "summaries": [
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.794,
+      "input_bracket_max_ms": 13.475,
+      "p50_ms": 54.022,
+      "p95_ms": 80.273,
+      "p99_ms": 83.705,
+      "min_ms": 36.384,
+      "max_ms": 85.04,
+      "mean_ms": 56.811,
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.805,
+          "input_bracket_max_ms": 3.771,
+          "p50_ms": 61.632,
+          "p95_ms": 76.467,
+          "p99_ms": 83.325,
+          "min_ms": 40.273,
+          "max_ms": 85.04,
+          "mean_ms": 60.161
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.59,
+          "input_bracket_max_ms": 13.475,
+          "p50_ms": 57.754,
+          "p95_ms": 80.528,
+          "p99_ms": 81.086,
+          "min_ms": 41.299,
+          "max_ms": 81.226,
+          "mean_ms": 59.06
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.827,
+          "input_bracket_max_ms": 5.583,
+          "p50_ms": 49.707,
+          "p95_ms": 65.354,
+          "p99_ms": 72.238,
+          "min_ms": 36.384,
+          "max_ms": 73.959,
+          "mean_ms": 51.211
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.762,
+      "input_bracket_max_ms": 6.788,
+      "p50_ms": 52.242,
+      "p95_ms": 70.581,
+      "p99_ms": 80.082,
+      "min_ms": 34.373,
+      "max_ms": 81.805,
+      "mean_ms": 53.046,
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.048,
+          "input_bracket_max_ms": 4.587,
+          "p50_ms": 51.045,
+          "p95_ms": 69.261,
+          "p99_ms": 79.296,
+          "min_ms": 34.838,
+          "max_ms": 81.805,
+          "mean_ms": 52.557
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.68,
+          "input_bracket_max_ms": 6.788,
+          "p50_ms": 52.791,
+          "p95_ms": 63.364,
+          "p99_ms": 65.818,
+          "min_ms": 37.537,
+          "max_ms": 66.432,
+          "mean_ms": 52.52
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.492,
+          "input_bracket_max_ms": 3.891,
+          "p50_ms": 53.156,
+          "p95_ms": 72.261,
+          "p99_ms": 75.958,
+          "min_ms": 34.373,
+          "max_ms": 76.882,
+          "mean_ms": 54.061
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.865,
+      "input_bracket_max_ms": 15.453,
+      "p50_ms": 79.596,
+      "p95_ms": 130.347,
+      "p99_ms": 173.405,
+      "min_ms": 49.675,
+      "max_ms": 195.357,
+      "mean_ms": 91.165,
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.74,
+          "input_bracket_max_ms": 3.919,
+          "p50_ms": 77.008,
+          "p95_ms": 99.985,
+          "p99_ms": 118.977,
+          "min_ms": 49.675,
+          "max_ms": 123.725,
+          "mean_ms": 77.585
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.94,
+          "input_bracket_max_ms": 4.885,
+          "p50_ms": 79.38,
+          "p95_ms": 109.595,
+          "p99_ms": 114.623,
+          "min_ms": 60.374,
+          "max_ms": 115.88,
+          "mean_ms": 80.426
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.008,
+          "input_bracket_max_ms": 15.453,
+          "p50_ms": 113.546,
+          "p95_ms": 160.862,
+          "p99_ms": 188.458,
+          "min_ms": 77.34,
+          "max_ms": 195.357,
+          "mean_ms": 115.486
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.215,
+      "input_bracket_max_ms": 4.529,
+      "p50_ms": 66.139,
+      "p95_ms": 95.664,
+      "p99_ms": 116.222,
+      "min_ms": 43.494,
+      "max_ms": 126.999,
+      "mean_ms": 70.443,
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.272,
+          "input_bracket_max_ms": 4.208,
+          "p50_ms": 64.15,
+          "p95_ms": 91.782,
+          "p99_ms": 92.329,
+          "min_ms": 43.494,
+          "max_ms": 92.466,
+          "mean_ms": 68.928
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.107,
+          "input_bracket_max_ms": 4.122,
+          "p50_ms": 66.107,
+          "p95_ms": 99.135,
+          "p99_ms": 121.426,
+          "min_ms": 46.943,
+          "max_ms": 126.999,
+          "mean_ms": 70.519
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.559,
+          "input_bracket_max_ms": 4.529,
+          "p50_ms": 68.513,
+          "p95_ms": 95.809,
+          "p99_ms": 96.127,
+          "min_ms": 53.01,
+          "max_ms": 96.207,
+          "mean_ms": 71.883
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.415,
+      "input_bracket_max_ms": 15.536,
+      "p50_ms": 77.526,
+      "p95_ms": 115.397,
+      "p99_ms": 122.497,
+      "min_ms": 46.238,
+      "max_ms": 125.388,
+      "mean_ms": 79.683,
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.871,
+          "input_bracket_max_ms": 4.051,
+          "p50_ms": 76.386,
+          "p95_ms": 100.597,
+          "p99_ms": 111.975,
+          "min_ms": 48.717,
+          "max_ms": 114.82,
+          "mean_ms": 77.48
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.688,
+          "input_bracket_max_ms": 15.536,
+          "p50_ms": 78.996,
+          "p95_ms": 112.237,
+          "p99_ms": 122.758,
+          "min_ms": 46.238,
+          "max_ms": 125.388,
+          "mean_ms": 80.447
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.991,
+          "input_bracket_max_ms": 6.314,
+          "p50_ms": 76.316,
+          "p95_ms": 113.577,
+          "p99_ms": 116.419,
+          "min_ms": 64.325,
+          "max_ms": 117.129,
+          "mean_ms": 81.122
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.466,
+      "input_bracket_max_ms": 4.967,
+      "p50_ms": 72.466,
+      "p95_ms": 113.121,
+      "p99_ms": 114.761,
+      "min_ms": 52.442,
+      "max_ms": 114.852,
+      "mean_ms": 77.615,
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.018,
+          "input_bracket_max_ms": 4.214,
+          "p50_ms": 74.767,
+          "p95_ms": 114.71,
+          "p99_ms": 114.824,
+          "min_ms": 52.442,
+          "max_ms": 114.852,
+          "mean_ms": 83.785
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.279,
+          "input_bracket_max_ms": 4.248,
+          "p50_ms": 72.466,
+          "p95_ms": 91.894,
+          "p99_ms": 99.421,
+          "min_ms": 62.868,
+          "max_ms": 101.303,
+          "mean_ms": 75.042
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.929,
+          "input_bracket_max_ms": 4.967,
+          "p50_ms": 68.439,
+          "p95_ms": 91.933,
+          "p99_ms": 96.27,
+          "min_ms": 62.229,
+          "max_ms": 97.354,
+          "mean_ms": 74.019
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.979,
+      "input_bracket_max_ms": 6.018,
+      "p50_ms": 94.121,
+      "p95_ms": 151.715,
+      "p99_ms": 163.871,
+      "min_ms": 59.995,
+      "max_ms": 165.746,
+      "mean_ms": 95.186,
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.159,
+          "input_bracket_max_ms": 3.106,
+          "p50_ms": 94.349,
+          "p95_ms": 121.788,
+          "p99_ms": 143.416,
+          "min_ms": 68.331,
+          "max_ms": 148.823,
+          "mean_ms": 92.173
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.726,
+          "input_bracket_max_ms": 3.127,
+          "p50_ms": 90.205,
+          "p95_ms": 116.076,
+          "p99_ms": 123.207,
+          "min_ms": 67.162,
+          "max_ms": 124.99,
+          "mean_ms": 90.24
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.235,
+          "input_bracket_max_ms": 6.018,
+          "p50_ms": 92.488,
+          "p95_ms": 162.8,
+          "p99_ms": 165.157,
+          "min_ms": 59.995,
+          "max_ms": 165.746,
+          "mean_ms": 103.145
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.904,
+      "input_bracket_max_ms": 13.985,
+      "p50_ms": 84.002,
+      "p95_ms": 105.966,
+      "p99_ms": 111.78,
+      "min_ms": 62.034,
+      "max_ms": 112.576,
+      "mean_ms": 84.801,
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.769,
+          "input_bracket_max_ms": 3.97,
+          "p50_ms": 87.236,
+          "p95_ms": 103.913,
+          "p99_ms": 104.399,
+          "min_ms": 63.383,
+          "max_ms": 104.521,
+          "mean_ms": 86.539
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.657,
+          "input_bracket_max_ms": 3.966,
+          "p50_ms": 83.584,
+          "p95_ms": 105.444,
+          "p99_ms": 109.33,
+          "min_ms": 62.034,
+          "max_ms": 110.301,
+          "mean_ms": 85.348
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 3.576,
+          "input_bracket_max_ms": 13.985,
+          "p50_ms": 81.579,
+          "p95_ms": 101.634,
+          "p99_ms": 110.388,
+          "min_ms": 64.148,
+          "max_ms": 112.576,
+          "mean_ms": 82.515
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "cold",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 640.347,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97764.260813281,
+          "ack_time": 97764.262598173,
+          "input_time": 97764.261705727,
+          "input_bracket_ms": 1.785,
+          "input_uncertainty_ms": 0.892,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 59.263,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97764.564231679,
+          "ack_time": 97764.56530154,
+          "input_time": 97764.5647666095,
+          "input_bracket_ms": 1.07,
+          "input_uncertainty_ms": 0.535,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.001,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97764.866955678,
+          "ack_time": 97764.870334952,
+          "input_time": 97764.868645315,
+          "input_bracket_ms": 3.379,
+          "input_uncertainty_ms": 1.69,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 85.04,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97765.172206529,
+          "ack_time": 97765.173408338,
+          "input_time": 97765.1728074335,
+          "input_bracket_ms": 1.202,
+          "input_uncertainty_ms": 0.601,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 65.329,
+          "paint_frame": {
+            "diff_pixels": 66,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97765.475081474,
+          "ack_time": 97765.476884024,
+          "input_time": 97765.47598274899,
+          "input_bracket_ms": 1.803,
+          "input_uncertainty_ms": 0.901,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.762,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97765.778531689,
+          "ack_time": 97765.779604162,
+          "input_time": 97765.7790679255,
+          "input_bracket_ms": 1.072,
+          "input_uncertainty_ms": 0.536,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 49.669,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97766.081515619,
+          "ack_time": 97766.083322912,
+          "input_time": 97766.0824192655,
+          "input_bracket_ms": 1.807,
+          "input_uncertainty_ms": 0.904,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 69.452,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97766.385106057,
+          "ack_time": 97766.388564716,
+          "input_time": 97766.38683538651,
+          "input_bracket_ms": 3.459,
+          "input_uncertainty_ms": 1.729,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.066,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97766.690226131,
+          "ack_time": 97766.693997421,
+          "input_time": 97766.692111776,
+          "input_bracket_ms": 3.771,
+          "input_uncertainty_ms": 1.886,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 53.041,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97766.995801466,
+          "ack_time": 97766.99827612,
+          "input_time": 97766.997038793,
+          "input_bracket_ms": 2.475,
+          "input_uncertainty_ms": 1.237,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 40.273,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97767.300100206,
+          "ack_time": 97767.303529136,
+          "input_time": 97767.301814671,
+          "input_bracket_ms": 3.429,
+          "input_uncertainty_ms": 1.714,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 51.768,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97767.605384435,
+          "ack_time": 97767.606738576,
+          "input_time": 97767.6060615055,
+          "input_bracket_ms": 1.354,
+          "input_uncertainty_ms": 0.677,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.27,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.805,
+        "input_bracket_max_ms": 3.771,
+        "p50_ms": 61.632,
+        "p95_ms": 76.467,
+        "p99_ms": 83.325,
+        "min_ms": 40.273,
+        "max_ms": 85.04,
+        "mean_ms": 60.161
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -138.531,
+        "last_frame_offset_ms": 4459.73,
+        "capture_span_ms": 4598.261,
+        "effective_fps": 124.177,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-cold-r1/screen.png",
+        "sha256": "5b6233301856fd567e992821ee2cfd922518a15890b1cd2d5919d0bd5776fd99"
+      },
+      "wall_duration_s": 8.492
+    },
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "cold",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 992.666,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97773.119931701,
+          "ack_time": 97773.122595063,
+          "input_time": 97773.121263382,
+          "input_bracket_ms": 2.663,
+          "input_uncertainty_ms": 1.332,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 57.606,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97773.424271029,
+          "ack_time": 97773.42587513,
+          "input_time": 97773.4250730795,
+          "input_bracket_ms": 1.604,
+          "input_uncertainty_ms": 0.802,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 79.956,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97773.72763993,
+          "ack_time": 97773.730601299,
+          "input_time": 97773.7291206145,
+          "input_bracket_ms": 2.961,
+          "input_uncertainty_ms": 1.481,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 57.901,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97774.032089319,
+          "ack_time": 97774.032844924,
+          "input_time": 97774.03246712149,
+          "input_bracket_ms": 0.756,
+          "input_uncertainty_ms": 0.378,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 54.742,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97774.334511898,
+          "ack_time": 97774.335977039,
+          "input_time": 97774.3352444685,
+          "input_bracket_ms": 1.465,
+          "input_uncertainty_ms": 0.733,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 59.254,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97774.637968819,
+          "ack_time": 97774.640397405,
+          "input_time": 97774.63918311201,
+          "input_bracket_ms": 2.429,
+          "input_uncertainty_ms": 1.214,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.226,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97774.942090908,
+          "ack_time": 97774.942790023,
+          "input_time": 97774.9424404655,
+          "input_bracket_ms": 0.699,
+          "input_uncertainty_ms": 0.35,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.828,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97775.244084138,
+          "ack_time": 97775.245660599,
+          "input_time": 97775.2448723685,
+          "input_bracket_ms": 1.576,
+          "input_uncertainty_ms": 0.788,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 51.278,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97775.547304729,
+          "ack_time": 97775.551028055,
+          "input_time": 97775.549166392,
+          "input_bracket_ms": 3.723,
+          "input_uncertainty_ms": 1.862,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 47.368,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97775.852697609,
+          "ack_time": 97775.853560134,
+          "input_time": 97775.8531288715,
+          "input_bracket_ms": 0.863,
+          "input_uncertainty_ms": 0.431,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 58.778,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97776.155427162,
+          "ack_time": 97776.168902561,
+          "input_time": 97776.1621648615,
+          "input_bracket_ms": 13.475,
+          "input_uncertainty_ms": 6.738,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.479,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97776.470013411,
+          "ack_time": 97776.471187874,
+          "input_time": 97776.4706006425,
+          "input_bracket_ms": 1.174,
+          "input_uncertainty_ms": 0.587,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 41.299,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.59,
+        "input_bracket_max_ms": 13.475,
+        "p50_ms": 57.754,
+        "p95_ms": 80.528,
+        "p99_ms": 81.086,
+        "min_ms": 41.299,
+        "max_ms": 81.226,
+        "mean_ms": 59.06
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -137.662,
+        "last_frame_offset_ms": 4469.317,
+        "capture_span_ms": 4606.98,
+        "effective_fps": 123.942,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-cold-r2/screen.png",
+        "sha256": "f3667d8d160db72e614f0c853fb616791f76016ba8311199fa3aee93653018f1"
+      },
+      "wall_duration_s": 8.855
+    },
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "cold",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 807.384,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97781.788454553,
+          "ack_time": 97781.789533234,
+          "input_time": 97781.7889938935,
+          "input_bracket_ms": 1.079,
+          "input_uncertainty_ms": 0.539,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 58.314,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97782.091182312,
+          "ack_time": 97782.09466752,
+          "input_time": 97782.092924916,
+          "input_bracket_ms": 3.485,
+          "input_uncertainty_ms": 1.743,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 46.719,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97782.396425774,
+          "ack_time": 97782.397607971,
+          "input_time": 97782.3970168725,
+          "input_bracket_ms": 1.182,
+          "input_uncertainty_ms": 0.591,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 50.469,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97782.699265476,
+          "ack_time": 97782.704848517,
+          "input_time": 97782.7020569965,
+          "input_bracket_ms": 5.583,
+          "input_uncertainty_ms": 2.792,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 45.152,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97783.006831714,
+          "ack_time": 97783.00848084,
+          "input_time": 97783.007656277,
+          "input_bracket_ms": 1.649,
+          "input_uncertainty_ms": 0.825,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 73.959,
+          "paint_frame": {
+            "diff_pixels": 61,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97783.310151659,
+          "ack_time": 97783.31208438,
+          "input_time": 97783.3111180195,
+          "input_bracket_ms": 1.933,
+          "input_uncertainty_ms": 0.966,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.641,
+          "paint_frame": {
+            "diff_pixels": 38,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97783.613705808,
+          "ack_time": 97783.616543684,
+          "input_time": 97783.615124746,
+          "input_bracket_ms": 2.838,
+          "input_uncertainty_ms": 1.419,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 48.945,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97783.91844927,
+          "ack_time": 97783.919526023,
+          "input_time": 97783.9189876465,
+          "input_bracket_ms": 1.077,
+          "input_uncertainty_ms": 0.538,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 53.302,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97784.223709794,
+          "ack_time": 97784.224803471,
+          "input_time": 97784.2242566325,
+          "input_bracket_ms": 1.094,
+          "input_uncertainty_ms": 0.547,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 47.661,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97784.526457851,
+          "ack_time": 97784.529080109,
+          "input_time": 97784.52776898,
+          "input_bracket_ms": 2.622,
+          "input_uncertainty_ms": 1.311,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 44.025,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97784.830900836,
+          "ack_time": 97784.833502156,
+          "input_time": 97784.832201496,
+          "input_bracket_ms": 2.601,
+          "input_uncertainty_ms": 1.301,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 56.964,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97785.135177442,
+          "ack_time": 97785.136897904,
+          "input_time": 97785.136037673,
+          "input_bracket_ms": 1.72,
+          "input_uncertainty_ms": 0.86,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 36.384,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.827,
+        "input_bracket_max_ms": 5.583,
+        "p50_ms": 49.707,
+        "p95_ms": 65.354,
+        "p99_ms": 72.238,
+        "min_ms": 36.384,
+        "max_ms": 73.959,
+        "mean_ms": 51.211
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -138.264,
+        "last_frame_offset_ms": 4458.333,
+        "capture_span_ms": 4596.598,
+        "effective_fps": 124.222,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-cold-r3/screen.png",
+        "sha256": "f3667d8d160db72e614f0c853fb616791f76016ba8311199fa3aee93653018f1"
+      },
+      "wall_duration_s": 8.605
+    },
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "warm",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 806.511,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97791.896505655,
+          "ack_time": 97791.901092989,
+          "input_time": 97791.89879932199,
+          "input_bracket_ms": 4.587,
+          "input_uncertainty_ms": 2.294,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.805,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97792.20231717,
+          "ack_time": 97792.202849998,
+          "input_time": 97792.202583584,
+          "input_bracket_ms": 0.533,
+          "input_uncertainty_ms": 0.266,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 44.813,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97792.504489375,
+          "ack_time": 97792.508537291,
+          "input_time": 97792.506513333,
+          "input_bracket_ms": 4.048,
+          "input_uncertainty_ms": 2.024,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 49.43,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97792.811436243,
+          "ack_time": 97792.812917019,
+          "input_time": 97792.812176631,
+          "input_bracket_ms": 1.481,
+          "input_uncertainty_ms": 0.74,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 51.465,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97793.114655209,
+          "ack_time": 97793.117125773,
+          "input_time": 97793.115890491,
+          "input_bracket_ms": 2.471,
+          "input_uncertainty_ms": 1.235,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 47.43,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97793.4190503,
+          "ack_time": 97793.419761253,
+          "input_time": 97793.4194057765,
+          "input_bracket_ms": 0.711,
+          "input_uncertainty_ms": 0.355,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.683,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97793.721664024,
+          "ack_time": 97793.722866882,
+          "input_time": 97793.72226545299,
+          "input_bracket_ms": 1.203,
+          "input_uncertainty_ms": 0.601,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 58.998,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97794.024535797,
+          "ack_time": 97794.026672387,
+          "input_time": 97794.02560409199,
+          "input_bracket_ms": 2.137,
+          "input_uncertainty_ms": 1.068,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 47.002,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97794.328456866,
+          "ack_time": 97794.330483815,
+          "input_time": 97794.32947034051,
+          "input_bracket_ms": 2.027,
+          "input_uncertainty_ms": 1.013,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 50.625,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97794.632290594,
+          "ack_time": 97794.634730818,
+          "input_time": 97794.633510706,
+          "input_bracket_ms": 2.44,
+          "input_uncertainty_ms": 1.22,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 55.443,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97794.936238198,
+          "ack_time": 97794.938306242,
+          "input_time": 97794.93727222,
+          "input_bracket_ms": 2.068,
+          "input_uncertainty_ms": 1.034,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 34.838,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97795.240126901,
+          "ack_time": 97795.242126687,
+          "input_time": 97795.24112679399,
+          "input_bracket_ms": 2.0,
+          "input_uncertainty_ms": 1.0,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 56.155,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.048,
+        "input_bracket_max_ms": 4.587,
+        "p50_ms": 51.045,
+        "p95_ms": 69.261,
+        "p99_ms": 79.296,
+        "min_ms": 34.838,
+        "max_ms": 81.805,
+        "mean_ms": 52.557
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -130.393,
+        "last_frame_offset_ms": 4458.434,
+        "capture_span_ms": 4588.828,
+        "effective_fps": 124.215,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-warm-r1/screen.png",
+        "sha256": "f3667d8d160db72e614f0c853fb616791f76016ba8311199fa3aee93653018f1"
+      },
+      "wall_duration_s": 10.088
+    },
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "warm",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 639.774,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97801.791025939,
+          "ack_time": 97801.792773756,
+          "input_time": 97801.7918998475,
+          "input_bracket_ms": 1.748,
+          "input_uncertainty_ms": 0.874,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.289,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97802.093960644,
+          "ack_time": 97802.097780759,
+          "input_time": 97802.0958707015,
+          "input_bracket_ms": 3.82,
+          "input_uncertainty_ms": 1.91,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 48.688,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97802.399471314,
+          "ack_time": 97802.40014286,
+          "input_time": 97802.399807087,
+          "input_bracket_ms": 0.672,
+          "input_uncertainty_ms": 0.336,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 53.293,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97802.701805576,
+          "ack_time": 97802.703381784,
+          "input_time": 97802.70259368,
+          "input_bracket_ms": 1.576,
+          "input_uncertainty_ms": 0.788,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 49.979,
+          "paint_frame": {
+            "diff_pixels": 66,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97803.005052198,
+          "ack_time": 97803.011840436,
+          "input_time": 97803.00844631699,
+          "input_bracket_ms": 6.788,
+          "input_uncertainty_ms": 3.394,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 44.964,
+          "paint_frame": {
+            "diff_pixels": 61,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97803.314228162,
+          "ack_time": 97803.317031823,
+          "input_time": 97803.31562999249,
+          "input_bracket_ms": 2.804,
+          "input_uncertainty_ms": 1.402,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 53.541,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97803.618671492,
+          "ack_time": 97803.620284247,
+          "input_time": 97803.6194778695,
+          "input_bracket_ms": 1.613,
+          "input_uncertainty_ms": 0.806,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.432,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97803.922135792,
+          "ack_time": 97803.923680027,
+          "input_time": 97803.9229079095,
+          "input_bracket_ms": 1.544,
+          "input_uncertainty_ms": 0.772,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 54.624,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97804.225374469,
+          "ack_time": 97804.226689952,
+          "input_time": 97804.2260322105,
+          "input_bracket_ms": 1.315,
+          "input_uncertainty_ms": 0.658,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.854,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97804.527471946,
+          "ack_time": 97804.529713323,
+          "input_time": 97804.52859263451,
+          "input_bracket_ms": 2.241,
+          "input_uncertainty_ms": 1.121,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 57.135,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97804.831654555,
+          "ack_time": 97804.833430859,
+          "input_time": 97804.83254270701,
+          "input_bracket_ms": 1.776,
+          "input_uncertainty_ms": 0.888,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 37.537,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97805.135053201,
+          "ack_time": 97805.136532429,
+          "input_time": 97805.135792815,
+          "input_bracket_ms": 1.479,
+          "input_uncertainty_ms": 0.74,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 50.903,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.68,
+        "input_bracket_max_ms": 6.788,
+        "p50_ms": 52.791,
+        "p95_ms": 63.364,
+        "p99_ms": 65.818,
+        "min_ms": 37.537,
+        "max_ms": 66.432,
+        "mean_ms": 52.52
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -137.079,
+        "last_frame_offset_ms": 4453.212,
+        "capture_span_ms": 4590.292,
+        "effective_fps": 124.175,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-warm-r2/screen.png",
+        "sha256": "f3667d8d160db72e614f0c853fb616791f76016ba8311199fa3aee93653018f1"
+      },
+      "wall_duration_s": 9.926
+    },
+    {
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "physical_width": 800,
+      "physical_height": 600,
+      "state": "warm",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 800,
+        "height": 600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 640.324,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97811.746828457,
+          "ack_time": 97811.74820521,
+          "input_time": 97811.74751683351,
+          "input_bracket_ms": 1.377,
+          "input_uncertainty_ms": 0.688,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.481,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97812.04984217,
+          "ack_time": 97812.053732871,
+          "input_time": 97812.0517875205,
+          "input_bracket_ms": 3.891,
+          "input_uncertainty_ms": 1.945,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 46.623,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97812.355387374,
+          "ack_time": 97812.357344562,
+          "input_time": 97812.35636596801,
+          "input_bracket_ms": 1.957,
+          "input_uncertainty_ms": 0.979,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 58.908,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97812.659039084,
+          "ack_time": 97812.660966274,
+          "input_time": 97812.660002679,
+          "input_bracket_ms": 1.927,
+          "input_uncertainty_ms": 0.964,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 55.06,
+          "paint_frame": {
+            "diff_pixels": 66,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97812.962650089,
+          "ack_time": 97812.963843287,
+          "input_time": 97812.963246688,
+          "input_bracket_ms": 1.193,
+          "input_uncertainty_ms": 0.597,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.882,
+          "paint_frame": {
+            "diff_pixels": 61,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97813.26448555,
+          "ack_time": 97813.265112727,
+          "input_time": 97813.2647991385,
+          "input_bracket_ms": 0.627,
+          "input_uncertainty_ms": 0.314,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 58.459,
+          "paint_frame": {
+            "diff_pixels": 38,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97813.566741947,
+          "ack_time": 97813.5683077,
+          "input_time": 97813.5675248235,
+          "input_bracket_ms": 1.566,
+          "input_uncertainty_ms": 0.783,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 47.739,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97813.87033822,
+          "ack_time": 97813.871457185,
+          "input_time": 97813.8708977025,
+          "input_bracket_ms": 1.119,
+          "input_uncertainty_ms": 0.559,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.195,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97814.173370646,
+          "ack_time": 97814.174251535,
+          "input_time": 97814.1738110905,
+          "input_bracket_ms": 0.881,
+          "input_uncertainty_ms": 0.44,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 49.173,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97814.475916093,
+          "ack_time": 97814.479035444,
+          "input_time": 97814.47747576851,
+          "input_bracket_ms": 3.119,
+          "input_uncertainty_ms": 1.56,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 54.117,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97814.780710546,
+          "ack_time": 97814.782127333,
+          "input_time": 97814.7814189395,
+          "input_bracket_ms": 1.417,
+          "input_uncertainty_ms": 0.708,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 34.373,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97815.083763951,
+          "ack_time": 97815.086081138,
+          "input_time": 97815.0849225445,
+          "input_bracket_ms": 2.317,
+          "input_uncertainty_ms": 1.159,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 46.717,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.492,
+        "input_bracket_max_ms": 3.891,
+        "p50_ms": 53.156,
+        "p95_ms": 72.261,
+        "p99_ms": 75.958,
+        "min_ms": 34.373,
+        "max_ms": 76.882,
+        "mean_ms": 54.061
+      },
+      "capture": {
+        "fps": 120,
+        "x": 0,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -138.846,
+        "last_frame_offset_ms": 4451.583,
+        "capture_span_ms": 4590.428,
+        "effective_fps": 124.171,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/800x600-scale1-warm-r3/screen.png",
+        "sha256": "f3667d8d160db72e614f0c853fb616791f76016ba8311199fa3aee93653018f1"
+      },
+      "wall_duration_s": 9.911
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "cold",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 641.437,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97820.148020874,
+          "ack_time": 97820.151940108,
+          "input_time": 97820.149980491,
+          "input_bracket_ms": 3.919,
+          "input_uncertainty_ms": 1.96,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 123.725,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97820.453728732,
+          "ack_time": 97820.4555243,
+          "input_time": 97820.454626516,
+          "input_bracket_ms": 1.796,
+          "input_uncertainty_ms": 0.898,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 77.783,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97820.757504526,
+          "ack_time": 97820.758757708,
+          "input_time": 97820.758131117,
+          "input_bracket_ms": 1.253,
+          "input_uncertainty_ms": 0.627,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 74.079,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97821.060409805,
+          "ack_time": 97821.061800389,
+          "input_time": 97821.061105097,
+          "input_bracket_ms": 1.391,
+          "input_uncertainty_ms": 0.695,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 79.485,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97821.363461054,
+          "ack_time": 97821.366646572,
+          "input_time": 97821.365053813,
+          "input_bracket_ms": 3.186,
+          "input_uncertainty_ms": 1.593,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.233,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97821.668234606,
+          "ack_time": 97821.671640185,
+          "input_time": 97821.66993739549,
+          "input_bracket_ms": 3.406,
+          "input_uncertainty_ms": 1.703,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 79.706,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97821.973475448,
+          "ack_time": 97821.974311481,
+          "input_time": 97821.9738934645,
+          "input_bracket_ms": 0.836,
+          "input_uncertainty_ms": 0.418,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.169,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97822.275959359,
+          "ack_time": 97822.2776439,
+          "input_time": 97822.2768016295,
+          "input_bracket_ms": 1.685,
+          "input_uncertainty_ms": 0.842,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 80.561,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97822.57939579,
+          "ack_time": 97822.581511179,
+          "input_time": 97822.5804534845,
+          "input_bracket_ms": 2.115,
+          "input_uncertainty_ms": 1.058,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.789,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97822.883386686,
+          "ack_time": 97822.884099962,
+          "input_time": 97822.883743324,
+          "input_bracket_ms": 0.713,
+          "input_uncertainty_ms": 0.357,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 73.491,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97823.186155591,
+          "ack_time": 97823.188540901,
+          "input_time": 97823.18734824599,
+          "input_bracket_ms": 2.385,
+          "input_uncertainty_ms": 1.193,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 62.319,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97823.490178415,
+          "ack_time": 97823.491834455,
+          "input_time": 97823.491006435,
+          "input_bracket_ms": 1.656,
+          "input_uncertainty_ms": 0.828,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 49.675,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.74,
+        "input_bracket_max_ms": 3.919,
+        "p50_ms": 77.008,
+        "p95_ms": 99.985,
+        "p99_ms": 118.977,
+        "min_ms": 49.675,
+        "max_ms": 123.725,
+        "mean_ms": 77.585
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -138.813,
+        "last_frame_offset_ms": 4450.662,
+        "capture_span_ms": 4589.474,
+        "effective_fps": 124.197,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-cold-r1/screen.png",
+        "sha256": "122876194d7f21435a625eb4192c25f99cf62816230ccd1b0eab3659cc73e393"
+      },
+      "wall_duration_s": 8.456
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "cold",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 638.276,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97828.614239219,
+          "ack_time": 97828.616453643,
+          "input_time": 97828.615346431,
+          "input_bracket_ms": 2.214,
+          "input_uncertainty_ms": 1.107,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 115.88,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97828.918101152,
+          "ack_time": 97828.919437284,
+          "input_time": 97828.918769218,
+          "input_bracket_ms": 1.336,
+          "input_uncertainty_ms": 0.668,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 104.453,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97829.221961847,
+          "ack_time": 97829.226234305,
+          "input_time": 97829.224098076,
+          "input_bracket_ms": 4.272,
+          "input_uncertainty_ms": 2.136,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 82.444,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97829.527967563,
+          "ack_time": 97829.529286406,
+          "input_time": 97829.52862698451,
+          "input_bracket_ms": 1.319,
+          "input_uncertainty_ms": 0.659,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.665,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97829.830948596,
+          "ack_time": 97829.833346367,
+          "input_time": 97829.8321474815,
+          "input_bracket_ms": 2.398,
+          "input_uncertainty_ms": 1.199,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.349,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97830.13499593,
+          "ack_time": 97830.13610156,
+          "input_time": 97830.13554874499,
+          "input_bracket_ms": 1.106,
+          "input_uncertainty_ms": 0.553,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 80.095,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97830.438063814,
+          "ack_time": 97830.438817277,
+          "input_time": 97830.43844054549,
+          "input_bracket_ms": 0.753,
+          "input_uncertainty_ms": 0.377,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 69.043,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97830.740506831,
+          "ack_time": 97830.743758725,
+          "input_time": 97830.742132778,
+          "input_bracket_ms": 3.252,
+          "input_uncertainty_ms": 1.626,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.589,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97831.045426463,
+          "ack_time": 97831.048500147,
+          "input_time": 97831.046963305,
+          "input_bracket_ms": 3.074,
+          "input_uncertainty_ms": 1.537,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.374,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97831.349331287,
+          "ack_time": 97831.350059376,
+          "input_time": 97831.3496953315,
+          "input_bracket_ms": 0.728,
+          "input_uncertainty_ms": 0.364,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.462,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97831.651869197,
+          "ack_time": 97831.653535639,
+          "input_time": 97831.652702418,
+          "input_bracket_ms": 1.666,
+          "input_uncertainty_ms": 0.833,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.167,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97831.95536505,
+          "ack_time": 97831.960249567,
+          "input_time": 97831.9578073085,
+          "input_bracket_ms": 4.885,
+          "input_uncertainty_ms": 2.442,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 65.593,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.94,
+        "input_bracket_max_ms": 4.885,
+        "p50_ms": 79.38,
+        "p95_ms": 109.595,
+        "p99_ms": 114.623,
+        "min_ms": 60.374,
+        "max_ms": 115.88,
+        "mean_ms": 80.426
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 573,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -144.661,
+        "last_frame_offset_ms": 4458.682,
+        "capture_span_ms": 4603.344,
+        "effective_fps": 124.258,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-cold-r2/screen.png",
+        "sha256": "122876194d7f21435a625eb4192c25f99cf62816230ccd1b0eab3659cc73e393"
+      },
+      "wall_duration_s": 8.463
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "cold",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 952.694,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97837.381668235,
+          "ack_time": 97837.39066602,
+          "input_time": 97837.3861671275,
+          "input_bracket_ms": 8.998,
+          "input_uncertainty_ms": 4.499,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 195.357,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97837.691486559,
+          "ack_time": 97837.692389898,
+          "input_time": 97837.6919382285,
+          "input_bracket_ms": 0.903,
+          "input_uncertainty_ms": 0.452,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 114.323,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97837.994244681,
+          "ack_time": 97837.995834959,
+          "input_time": 97837.99503982,
+          "input_bracket_ms": 1.59,
+          "input_uncertainty_ms": 0.795,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 128.2,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97838.297496638,
+          "ack_time": 97838.299578321,
+          "input_time": 97838.29853747951,
+          "input_bracket_ms": 2.082,
+          "input_uncertainty_ms": 1.041,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 100.141,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97838.601289389,
+          "ack_time": 97838.602840833,
+          "input_time": 97838.602065111,
+          "input_bracket_ms": 1.551,
+          "input_uncertainty_ms": 0.776,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 129.584,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97838.904532026,
+          "ack_time": 97838.90589139,
+          "input_time": 97838.905211708,
+          "input_bracket_ms": 1.359,
+          "input_uncertainty_ms": 0.68,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 110.484,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97839.207552734,
+          "ack_time": 97839.213917502,
+          "input_time": 97839.210735118,
+          "input_bracket_ms": 6.365,
+          "input_uncertainty_ms": 3.182,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 112.769,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97839.515237637,
+          "ack_time": 97839.517172506,
+          "input_time": 97839.5162050715,
+          "input_bracket_ms": 1.935,
+          "input_uncertainty_ms": 0.967,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 132.638,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97839.818897576,
+          "ack_time": 97839.824547668,
+          "input_time": 97839.821722622,
+          "input_bracket_ms": 5.65,
+          "input_uncertainty_ms": 2.825,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 77.34,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97840.126750572,
+          "ack_time": 97840.127881865,
+          "input_time": 97840.12731621851,
+          "input_bracket_ms": 1.131,
+          "input_uncertainty_ms": 0.566,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 79.221,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97840.430246721,
+          "ack_time": 97840.44569934,
+          "input_time": 97840.4379730305,
+          "input_bracket_ms": 15.453,
+          "input_uncertainty_ms": 7.726,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 127.186,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97840.749825763,
+          "ack_time": 97840.756537691,
+          "input_time": 97840.753181727,
+          "input_bracket_ms": 6.712,
+          "input_uncertainty_ms": 3.356,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.584,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.008,
+        "input_bracket_max_ms": 15.453,
+        "p50_ms": 113.546,
+        "p95_ms": 160.862,
+        "p99_ms": 188.458,
+        "min_ms": 77.34,
+        "max_ms": 195.357,
+        "mean_ms": 115.486
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 538,
+        "first_frame_offset_ms": -106.433,
+        "last_frame_offset_ms": 4483.114,
+        "capture_span_ms": 4589.547,
+        "effective_fps": 124.195,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-cold-r3/screen.png",
+        "sha256": "272fe56543bf380bddf45f7917128c2d6e0ad6164ec3026df6405db4a45f2fb4"
+      },
+      "wall_duration_s": 8.949
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "warm",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 981.474,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97847.924150689,
+          "ack_time": 97847.927087063,
+          "input_time": 97847.925618876,
+          "input_bracket_ms": 2.936,
+          "input_uncertainty_ms": 1.468,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.862,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97848.228863196,
+          "ack_time": 97848.231640147,
+          "input_time": 97848.2302516715,
+          "input_bracket_ms": 2.777,
+          "input_uncertainty_ms": 1.388,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.165,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97848.53349126,
+          "ack_time": 97848.53473755,
+          "input_time": 97848.53411440499,
+          "input_bracket_ms": 1.246,
+          "input_uncertainty_ms": 0.623,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 69.447,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97848.83641114,
+          "ack_time": 97848.837446519,
+          "input_time": 97848.83692882949,
+          "input_bracket_ms": 1.035,
+          "input_uncertainty_ms": 0.518,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 91.222,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97849.139142129,
+          "ack_time": 97849.140444171,
+          "input_time": 97849.13979315001,
+          "input_bracket_ms": 1.302,
+          "input_uncertainty_ms": 0.651,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.829,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97849.442117914,
+          "ack_time": 97849.44380814,
+          "input_time": 97849.442963027,
+          "input_bracket_ms": 1.69,
+          "input_uncertainty_ms": 0.845,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.514,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97849.745480856,
+          "ack_time": 97849.749688428,
+          "input_time": 97849.747584642,
+          "input_bracket_ms": 4.208,
+          "input_uncertainty_ms": 2.104,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.471,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97850.051361721,
+          "ack_time": 97850.053806896,
+          "input_time": 97850.05258430849,
+          "input_bracket_ms": 2.445,
+          "input_uncertainty_ms": 1.223,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 92.466,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97850.355479702,
+          "ack_time": 97850.357579314,
+          "input_time": 97850.356529508,
+          "input_bracket_ms": 2.1,
+          "input_uncertainty_ms": 1.05,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.339,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97850.659223681,
+          "ack_time": 97850.662880902,
+          "input_time": 97850.6610522915,
+          "input_bracket_ms": 3.657,
+          "input_uncertainty_ms": 1.829,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 59.627,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97850.964538435,
+          "ack_time": 97850.965431531,
+          "input_time": 97850.964984983,
+          "input_bracket_ms": 0.893,
+          "input_uncertainty_ms": 0.447,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 55.697,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97851.26710027,
+          "ack_time": 97851.269882947,
+          "input_time": 97851.2684916085,
+          "input_bracket_ms": 2.783,
+          "input_uncertainty_ms": 1.391,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 43.494,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.272,
+        "input_bracket_max_ms": 4.208,
+        "p50_ms": 64.15,
+        "p95_ms": 91.782,
+        "p99_ms": 92.329,
+        "min_ms": 43.494,
+        "max_ms": 92.466,
+        "mean_ms": 68.928
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -135.128,
+        "last_frame_offset_ms": 4454.439,
+        "capture_span_ms": 4589.567,
+        "effective_fps": 124.195,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-warm-r1/screen.png",
+        "sha256": "122876194d7f21435a625eb4192c25f99cf62816230ccd1b0eab3659cc73e393"
+      },
+      "wall_duration_s": 10.359
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "warm",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 794.235,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97858.03244566,
+          "ack_time": 97858.034238803,
+          "input_time": 97858.0333422315,
+          "input_bracket_ms": 1.793,
+          "input_uncertainty_ms": 0.897,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.9,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97858.335079587,
+          "ack_time": 97858.336939597,
+          "input_time": 97858.33600959199,
+          "input_bracket_ms": 1.86,
+          "input_uncertainty_ms": 0.93,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.891,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97858.637898419,
+          "ack_time": 97858.641514816,
+          "input_time": 97858.6397066175,
+          "input_bracket_ms": 3.616,
+          "input_uncertainty_ms": 1.808,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 71.766,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97858.943192012,
+          "ack_time": 97858.944662227,
+          "input_time": 97858.9439271195,
+          "input_bracket_ms": 1.47,
+          "input_uncertainty_ms": 0.735,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.337,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97859.246613629,
+          "ack_time": 97859.249496384,
+          "input_time": 97859.2480550065,
+          "input_bracket_ms": 2.883,
+          "input_uncertainty_ms": 1.441,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.196,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97859.551155014,
+          "ack_time": 97859.552081098,
+          "input_time": 97859.551618056,
+          "input_bracket_ms": 0.926,
+          "input_uncertainty_ms": 0.463,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 126.999,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97859.85405655,
+          "ack_time": 97859.857812314,
+          "input_time": 97859.85593443201,
+          "input_bracket_ms": 3.756,
+          "input_uncertainty_ms": 1.878,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.794,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97860.159471071,
+          "ack_time": 97860.161645362,
+          "input_time": 97860.1605582165,
+          "input_bracket_ms": 2.174,
+          "input_uncertainty_ms": 1.087,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.402,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97860.463300613,
+          "ack_time": 97860.464020735,
+          "input_time": 97860.463660674,
+          "input_bracket_ms": 0.72,
+          "input_uncertainty_ms": 0.36,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 65.148,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97860.76597918,
+          "ack_time": 97860.769752531,
+          "input_time": 97860.76786585551,
+          "input_bracket_ms": 3.773,
+          "input_uncertainty_ms": 1.887,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.782,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97861.071684456,
+          "ack_time": 97861.073723448,
+          "input_time": 97861.072703952,
+          "input_bracket_ms": 2.039,
+          "input_uncertainty_ms": 1.019,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 46.943,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97861.375379963,
+          "ack_time": 97861.379502435,
+          "input_time": 97861.377441199,
+          "input_bracket_ms": 4.122,
+          "input_uncertainty_ms": 2.061,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.067,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.107,
+        "input_bracket_max_ms": 4.122,
+        "p50_ms": 66.107,
+        "p95_ms": 99.135,
+        "p99_ms": 121.426,
+        "min_ms": 46.943,
+        "max_ms": 126.999,
+        "mean_ms": 70.519
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -134.866,
+        "last_frame_offset_ms": 4455.107,
+        "capture_span_ms": 4589.973,
+        "effective_fps": 124.184,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-warm-r2/screen.png",
+        "sha256": "122876194d7f21435a625eb4192c25f99cf62816230ccd1b0eab3659cc73e393"
+      },
+      "wall_duration_s": 10.092
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "physical_width": 1280,
+      "physical_height": 800,
+      "state": "warm",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1280,
+        "height": 800
+      },
+      "api_health_ready": true,
+      "api_health_ms": 819.79,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97868.156125807,
+          "ack_time": 97868.160654849,
+          "input_time": 97868.158390328,
+          "input_bracket_ms": 4.529,
+          "input_uncertainty_ms": 2.265,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 65.954,
+          "paint_frame": {
+            "diff_pixels": 779,
+            "bbox_width": 148,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97868.462347271,
+          "ack_time": 97868.463116808,
+          "input_time": 97868.4627320395,
+          "input_bracket_ms": 0.77,
+          "input_uncertainty_ms": 0.385,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.207,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97868.764783418,
+          "ack_time": 97868.768238915,
+          "input_time": 97868.7665111665,
+          "input_bracket_ms": 3.455,
+          "input_uncertainty_ms": 1.728,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.019,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97869.069184732,
+          "ack_time": 97869.07207883,
+          "input_time": 97869.070631781,
+          "input_bracket_ms": 2.894,
+          "input_uncertainty_ms": 1.447,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 95.483,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97869.373824718,
+          "ack_time": 97869.376691053,
+          "input_time": 97869.37525788549,
+          "input_bracket_ms": 2.866,
+          "input_uncertainty_ms": 1.433,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 57.29,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97869.678072452,
+          "ack_time": 97869.679140944,
+          "input_time": 97869.678606698,
+          "input_bracket_ms": 1.068,
+          "input_uncertainty_ms": 0.534,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 70.766,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97869.980962959,
+          "ack_time": 97869.983214866,
+          "input_time": 97869.98208891251,
+          "input_bracket_ms": 2.252,
+          "input_uncertainty_ms": 1.126,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.777,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97870.284057142,
+          "ack_time": 97870.286233888,
+          "input_time": 97870.285145515,
+          "input_bracket_ms": 2.177,
+          "input_uncertainty_ms": 1.088,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 73.19,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97870.587895012,
+          "ack_time": 97870.589304308,
+          "input_time": 97870.58859966,
+          "input_bracket_ms": 1.409,
+          "input_uncertainty_ms": 0.705,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 61.147,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97870.890961194,
+          "ack_time": 97870.892642392,
+          "input_time": 97870.89180179301,
+          "input_bracket_ms": 1.681,
+          "input_uncertainty_ms": 0.841,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.26,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97871.194293795,
+          "ack_time": 97871.198401631,
+          "input_time": 97871.196347713,
+          "input_bracket_ms": 4.108,
+          "input_uncertainty_ms": 2.054,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 53.01,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97871.500316243,
+          "ack_time": 97871.503852544,
+          "input_time": 97871.50208439349,
+          "input_bracket_ms": 3.536,
+          "input_uncertainty_ms": 1.768,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 80.487,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.559,
+        "input_bracket_max_ms": 4.529,
+        "p50_ms": 68.513,
+        "p95_ms": 95.809,
+        "p99_ms": 96.127,
+        "min_ms": 53.01,
+        "max_ms": 96.207,
+        "mean_ms": 71.883
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -129.378,
+        "last_frame_offset_ms": 4459.672,
+        "capture_span_ms": 4589.05,
+        "effective_fps": 124.209,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale1-warm-r3/screen.png",
+        "sha256": "122876194d7f21435a625eb4192c25f99cf62816230ccd1b0eab3659cc73e393"
+      },
+      "wall_duration_s": 10.113
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "cold",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 635.511,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97876.567590078,
+          "ack_time": 97876.570910061,
+          "input_time": 97876.5692500695,
+          "input_bracket_ms": 3.32,
+          "input_uncertainty_ms": 1.66,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 114.82,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97876.872554675,
+          "ack_time": 97876.874134754,
+          "input_time": 97876.8733447145,
+          "input_bracket_ms": 1.58,
+          "input_uncertainty_ms": 0.79,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.425,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97877.175665023,
+          "ack_time": 97877.176416022,
+          "input_time": 97877.17604052249,
+          "input_bracket_ms": 0.751,
+          "input_uncertainty_ms": 0.375,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.004,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97877.478041905,
+          "ack_time": 97877.48108815,
+          "input_time": 97877.47956502749,
+          "input_bracket_ms": 3.046,
+          "input_uncertainty_ms": 1.523,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 88.96,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97877.782750673,
+          "ack_time": 97877.786801635,
+          "input_time": 97877.784776154,
+          "input_bracket_ms": 4.051,
+          "input_uncertainty_ms": 2.025,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.551,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97878.088620412,
+          "ack_time": 97878.091316051,
+          "input_time": 97878.0899682315,
+          "input_bracket_ms": 2.696,
+          "input_uncertainty_ms": 1.348,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.794,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97878.392300001,
+          "ack_time": 97878.393218304,
+          "input_time": 97878.3927591525,
+          "input_bracket_ms": 0.918,
+          "input_uncertainty_ms": 0.459,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.576,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97878.694869056,
+          "ack_time": 97878.698433611,
+          "input_time": 97878.6966513335,
+          "input_bracket_ms": 3.565,
+          "input_uncertainty_ms": 1.782,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 79.086,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97879.000149419,
+          "ack_time": 97879.003469358,
+          "input_time": 97879.00180938849,
+          "input_bracket_ms": 3.32,
+          "input_uncertainty_ms": 1.66,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 74.346,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97879.305080316,
+          "ack_time": 97879.308139593,
+          "input_time": 97879.30660995451,
+          "input_bracket_ms": 3.059,
+          "input_uncertainty_ms": 1.53,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.557,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97879.609794029,
+          "ack_time": 97879.610962392,
+          "input_time": 97879.6103782105,
+          "input_bracket_ms": 1.168,
+          "input_uncertainty_ms": 0.584,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 48.717,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97879.91261399,
+          "ack_time": 97879.913822072,
+          "input_time": 97879.913218031,
+          "input_bracket_ms": 1.208,
+          "input_uncertainty_ms": 0.604,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 70.929,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.871,
+        "input_bracket_max_ms": 4.051,
+        "p50_ms": 76.386,
+        "p95_ms": 100.597,
+        "p99_ms": 111.975,
+        "min_ms": 48.717,
+        "max_ms": 114.82,
+        "mean_ms": 77.48
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -138.816,
+        "last_frame_offset_ms": 4459.27,
+        "capture_span_ms": 4598.086,
+        "effective_fps": 124.182,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-cold-r1/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 8.449
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "cold",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 638.342,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97885.026237203,
+          "ack_time": 97885.027774261,
+          "input_time": 97885.027005732,
+          "input_bracket_ms": 1.537,
+          "input_uncertainty_ms": 0.769,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 125.388,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97885.329398317,
+          "ack_time": 97885.332270404,
+          "input_time": 97885.3308343605,
+          "input_bracket_ms": 2.872,
+          "input_uncertainty_ms": 1.436,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 88.265,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97885.633911488,
+          "ack_time": 97885.634546409,
+          "input_time": 97885.6342289485,
+          "input_bracket_ms": 0.635,
+          "input_uncertainty_ms": 0.317,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.49,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97885.936193858,
+          "ack_time": 97885.939395541,
+          "input_time": 97885.93779469951,
+          "input_bracket_ms": 3.202,
+          "input_uncertainty_ms": 1.601,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.364,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97886.241280188,
+          "ack_time": 97886.242537083,
+          "input_time": 97886.24190863551,
+          "input_bracket_ms": 1.257,
+          "input_uncertainty_ms": 0.628,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.978,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97886.542933118,
+          "ack_time": 97886.558468812,
+          "input_time": 97886.550700965,
+          "input_bracket_ms": 15.536,
+          "input_uncertainty_ms": 7.768,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 101.477,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97886.860263484,
+          "ack_time": 97886.865634715,
+          "input_time": 97886.86294909951,
+          "input_bracket_ms": 5.371,
+          "input_uncertainty_ms": 2.686,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.616,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97887.167412014,
+          "ack_time": 97887.16955665,
+          "input_time": 97887.168484332,
+          "input_bracket_ms": 2.145,
+          "input_uncertainty_ms": 1.072,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 83.506,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97887.471358603,
+          "ack_time": 97887.473861974,
+          "input_time": 97887.4726102885,
+          "input_bracket_ms": 2.503,
+          "input_uncertainty_ms": 1.252,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.221,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97887.775517888,
+          "ack_time": 97887.778891415,
+          "input_time": 97887.7772046515,
+          "input_bracket_ms": 3.374,
+          "input_uncertainty_ms": 1.687,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.628,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97888.080615946,
+          "ack_time": 97888.081990553,
+          "input_time": 97888.08130324949,
+          "input_bracket_ms": 1.375,
+          "input_uncertainty_ms": 0.687,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 46.238,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97888.38392227,
+          "ack_time": 97888.388121742,
+          "input_time": 97888.386022006,
+          "input_bracket_ms": 4.199,
+          "input_uncertainty_ms": 2.1,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 57.197,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.688,
+        "input_bracket_max_ms": 15.536,
+        "p50_ms": 78.996,
+        "p95_ms": 112.237,
+        "p99_ms": 122.758,
+        "min_ms": 46.238,
+        "max_ms": 125.388,
+        "mean_ms": 80.447
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 574,
+        "frames_after_measurement_start": 538,
+        "first_frame_offset_ms": -138.329,
+        "last_frame_offset_ms": 4475.464,
+        "capture_span_ms": 4613.793,
+        "effective_fps": 124.193,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-cold-r2/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 8.493
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "cold",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3a00005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 632.967,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97893.512321545,
+          "ack_time": 97893.514647556,
+          "input_time": 97893.5134845505,
+          "input_bracket_ms": 2.326,
+          "input_uncertainty_ms": 1.163,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 110.67,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97893.817054764,
+          "ack_time": 97893.81818816,
+          "input_time": 97893.817621462,
+          "input_bracket_ms": 1.133,
+          "input_uncertainty_ms": 0.567,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 82.365,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97894.12010892,
+          "ack_time": 97894.122031015,
+          "input_time": 97894.1210699675,
+          "input_bracket_ms": 1.922,
+          "input_uncertainty_ms": 0.961,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 69.845,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97894.4230842,
+          "ack_time": 97894.423895947,
+          "input_time": 97894.4234900735,
+          "input_bracket_ms": 0.812,
+          "input_uncertainty_ms": 0.406,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 117.129,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97894.725553356,
+          "ack_time": 97894.729464835,
+          "input_time": 97894.72750909551,
+          "input_bracket_ms": 3.911,
+          "input_uncertainty_ms": 1.956,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 71.347,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97895.031312496,
+          "ack_time": 97895.032059517,
+          "input_time": 97895.03168600649,
+          "input_bracket_ms": 0.747,
+          "input_uncertainty_ms": 0.374,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 83.934,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97895.333720755,
+          "ack_time": 97895.334993517,
+          "input_time": 97895.334357136,
+          "input_bracket_ms": 1.273,
+          "input_uncertainty_ms": 0.636,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.286,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97895.645760916,
+          "ack_time": 97895.649153116,
+          "input_time": 97895.64745701599,
+          "input_bracket_ms": 3.392,
+          "input_uncertainty_ms": 1.696,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.935,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97895.950926022,
+          "ack_time": 97895.952987257,
+          "input_time": 97895.9519566395,
+          "input_bracket_ms": 2.061,
+          "input_uncertainty_ms": 1.031,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.325,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97896.254653306,
+          "ack_time": 97896.25629616,
+          "input_time": 97896.255474733,
+          "input_bracket_ms": 1.643,
+          "input_uncertainty_ms": 0.821,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.143,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97896.558090663,
+          "ack_time": 97896.564404184,
+          "input_time": 97896.5612474235,
+          "input_bracket_ms": 6.314,
+          "input_uncertainty_ms": 3.157,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 70.896,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97896.866294823,
+          "ack_time": 97896.869883192,
+          "input_time": 97896.8680890075,
+          "input_bracket_ms": 3.588,
+          "input_uncertainty_ms": 1.794,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.585,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.991,
+        "input_bracket_max_ms": 6.314,
+        "p50_ms": 76.316,
+        "p95_ms": 113.577,
+        "p99_ms": 116.419,
+        "min_ms": 64.325,
+        "max_ms": 117.129,
+        "mean_ms": 81.122
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 574,
+        "frames_after_measurement_start": 537,
+        "first_frame_offset_ms": -144.467,
+        "last_frame_offset_ms": 4470.354,
+        "capture_span_ms": 4614.822,
+        "effective_fps": 124.165,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-cold-r3/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 8.531
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "warm",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 635.361,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97903.534373648,
+          "ack_time": 97903.537162351,
+          "input_time": 97903.5357679995,
+          "input_bracket_ms": 2.789,
+          "input_uncertainty_ms": 1.394,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 114.852,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97903.838975723,
+          "ack_time": 97903.842939809,
+          "input_time": 97903.84095776599,
+          "input_bracket_ms": 3.964,
+          "input_uncertainty_ms": 1.982,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.639,
+          "paint_frame": {
+            "diff_pixels": 73,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97904.14458713,
+          "ack_time": 97904.146601819,
+          "input_time": 97904.1455944745,
+          "input_bracket_ms": 2.015,
+          "input_uncertainty_ms": 1.007,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 112.631,
+          "paint_frame": {
+            "diff_pixels": 68,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97904.448577398,
+          "ack_time": 97904.452053788,
+          "input_time": 97904.450315593,
+          "input_bracket_ms": 3.476,
+          "input_uncertainty_ms": 1.738,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.298,
+          "paint_frame": {
+            "diff_pixels": 66,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97904.753717072,
+          "ack_time": 97904.755739274,
+          "input_time": 97904.754728173,
+          "input_bracket_ms": 2.022,
+          "input_uncertainty_ms": 1.011,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.565,
+          "paint_frame": {
+            "diff_pixels": 61,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97905.057382133,
+          "ack_time": 97905.059241237,
+          "input_time": 97905.058311685,
+          "input_bracket_ms": 1.859,
+          "input_uncertainty_ms": 0.93,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.569,
+          "paint_frame": {
+            "diff_pixels": 38,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97905.360909058,
+          "ack_time": 97905.362490515,
+          "input_time": 97905.3616997865,
+          "input_bracket_ms": 1.581,
+          "input_uncertainty_ms": 0.791,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 114.593,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97905.664159405,
+          "ack_time": 97905.665813799,
+          "input_time": 97905.664986602,
+          "input_bracket_ms": 1.654,
+          "input_uncertainty_ms": 0.827,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 71.058,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97905.966613149,
+          "ack_time": 97905.970826782,
+          "input_time": 97905.96871996549,
+          "input_bracket_ms": 4.214,
+          "input_uncertainty_ms": 2.107,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.837,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97906.272521289,
+          "ack_time": 97906.273800727,
+          "input_time": 97906.273161008,
+          "input_bracket_ms": 1.279,
+          "input_uncertainty_ms": 0.64,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 60.698,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97906.57542422,
+          "ack_time": 97906.578247568,
+          "input_time": 97906.576835894,
+          "input_bracket_ms": 2.823,
+          "input_uncertainty_ms": 1.412,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 74.236,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97906.880179935,
+          "ack_time": 97906.881534961,
+          "input_time": 97906.880857448,
+          "input_bracket_ms": 1.355,
+          "input_uncertainty_ms": 0.678,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 52.442,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.018,
+        "input_bracket_max_ms": 4.214,
+        "p50_ms": 74.767,
+        "p95_ms": 114.71,
+        "p99_ms": 114.824,
+        "min_ms": 52.442,
+        "max_ms": 114.852,
+        "mean_ms": 83.785
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -140.233,
+        "last_frame_offset_ms": 4458.368,
+        "capture_span_ms": 4598.602,
+        "effective_fps": 124.168,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-warm-r1/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 9.952
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "warm",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 635.849,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97913.519141564,
+          "ack_time": 97913.521323379,
+          "input_time": 97913.52023247149,
+          "input_bracket_ms": 2.182,
+          "input_uncertainty_ms": 1.091,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.48,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97913.823157525,
+          "ack_time": 97913.825220986,
+          "input_time": 97913.8241892555,
+          "input_bracket_ms": 2.063,
+          "input_uncertainty_ms": 1.032,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 77.899,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97914.127140872,
+          "ack_time": 97914.131389239,
+          "input_time": 97914.1292650555,
+          "input_bracket_ms": 4.248,
+          "input_uncertainty_ms": 2.124,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.31,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97914.433056336,
+          "ack_time": 97914.43705943,
+          "input_time": 97914.435057883,
+          "input_bracket_ms": 4.003,
+          "input_uncertainty_ms": 2.002,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 101.303,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97914.738816111,
+          "ack_time": 97914.740032759,
+          "input_time": 97914.739424435,
+          "input_bracket_ms": 1.217,
+          "input_uncertainty_ms": 0.608,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 70.958,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97915.041924471,
+          "ack_time": 97915.043097818,
+          "input_time": 97915.04251114451,
+          "input_bracket_ms": 1.173,
+          "input_uncertainty_ms": 0.587,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.195,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97915.3448986,
+          "ack_time": 97915.348396783,
+          "input_time": 97915.3466476915,
+          "input_bracket_ms": 3.498,
+          "input_uncertainty_ms": 1.749,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 72.636,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97915.650178543,
+          "ack_time": 97915.652969195,
+          "input_time": 97915.65157386899,
+          "input_bracket_ms": 2.791,
+          "input_uncertainty_ms": 1.395,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.183,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97915.954772794,
+          "ack_time": 97915.956244461,
+          "input_time": 97915.95550862749,
+          "input_bracket_ms": 1.472,
+          "input_uncertainty_ms": 0.736,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 62.868,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97916.257907929,
+          "ack_time": 97916.259135279,
+          "input_time": 97916.258521604,
+          "input_bracket_ms": 1.227,
+          "input_uncertainty_ms": 0.614,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.162,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97916.560789196,
+          "ack_time": 97916.563764493,
+          "input_time": 97916.56227684449,
+          "input_bracket_ms": 2.975,
+          "input_uncertainty_ms": 1.488,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 72.297,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97916.865409079,
+          "ack_time": 97916.86778622,
+          "input_time": 97916.8665976495,
+          "input_bracket_ms": 2.377,
+          "input_uncertainty_ms": 1.189,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 69.216,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.279,
+        "input_bracket_max_ms": 4.248,
+        "p50_ms": 72.466,
+        "p95_ms": 91.894,
+        "p99_ms": 99.421,
+        "min_ms": 62.868,
+        "max_ms": 101.303,
+        "mean_ms": 75.042
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -139.488,
+        "last_frame_offset_ms": 4458.692,
+        "capture_span_ms": 4598.18,
+        "effective_fps": 124.18,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-warm-r2/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 9.982
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "physical_width": 1920,
+      "physical_height": 1080,
+      "state": "warm",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 1920,
+        "height": 1080
+      },
+      "api_health_ready": true,
+      "api_health_ms": 646.745,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97923.511665588,
+          "ack_time": 97923.513311422,
+          "input_time": 97923.51248850499,
+          "input_bracket_ms": 1.646,
+          "input_uncertainty_ms": 0.823,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 77.329,
+          "paint_frame": {
+            "diff_pixels": 1411,
+            "bbox_width": 278,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97923.814963065,
+          "ack_time": 97923.817327053,
+          "input_time": 97923.816145059,
+          "input_bracket_ms": 2.364,
+          "input_uncertainty_ms": 1.182,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.354,
+          "paint_frame": {
+            "diff_pixels": 60,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97924.119148823,
+          "ack_time": 97924.122121559,
+          "input_time": 97924.12063519101,
+          "input_bracket_ms": 2.973,
+          "input_uncertainty_ms": 1.486,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.945,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97924.424164783,
+          "ack_time": 97924.428023623,
+          "input_time": 97924.426094203,
+          "input_bracket_ms": 3.859,
+          "input_uncertainty_ms": 1.929,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 87.498,
+          "paint_frame": {
+            "diff_pixels": 49,
+            "bbox_width": 8,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97924.729697117,
+          "ack_time": 97924.731867549,
+          "input_time": 97924.730782333,
+          "input_bracket_ms": 2.17,
+          "input_uncertainty_ms": 1.085,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.198,
+          "paint_frame": {
+            "diff_pixels": 78,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97925.033556074,
+          "ack_time": 97925.036023043,
+          "input_time": 97925.0347895585,
+          "input_bracket_ms": 2.467,
+          "input_uncertainty_ms": 1.233,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.948,
+          "paint_frame": {
+            "diff_pixels": 22,
+            "bbox_width": 6,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97925.337696595,
+          "ack_time": 97925.341368559,
+          "input_time": 97925.339532577,
+          "input_bracket_ms": 3.672,
+          "input_uncertainty_ms": 1.836,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 66.733,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97925.643170419,
+          "ack_time": 97925.646797554,
+          "input_time": 97925.64498398651,
+          "input_bracket_ms": 3.627,
+          "input_uncertainty_ms": 1.814,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.366,
+          "paint_frame": {
+            "diff_pixels": 71,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97925.94850455,
+          "ack_time": 97925.95138994,
+          "input_time": 97925.94994724501,
+          "input_bracket_ms": 2.885,
+          "input_uncertainty_ms": 1.443,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.656,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97926.253190752,
+          "ack_time": 97926.255656889,
+          "input_time": 97926.2544238205,
+          "input_bracket_ms": 2.466,
+          "input_uncertainty_ms": 1.233,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.934,
+          "paint_frame": {
+            "diff_pixels": 77,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97926.557684102,
+          "ack_time": 97926.562650723,
+          "input_time": 97926.5601674125,
+          "input_bracket_ms": 4.967,
+          "input_uncertainty_ms": 2.483,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 62.229,
+          "paint_frame": {
+            "diff_pixels": 88,
+            "bbox_width": 10,
+            "bbox_height": 17
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97926.86408751,
+          "ack_time": 97926.868195081,
+          "input_time": 97926.8661412955,
+          "input_bracket_ms": 4.108,
+          "input_uncertainty_ms": 2.054,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 65.034,
+          "paint_frame": {
+            "diff_pixels": 79,
+            "bbox_width": 9,
+            "bbox_height": 17
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.929,
+        "input_bracket_max_ms": 4.967,
+        "p50_ms": 68.439,
+        "p95_ms": 91.933,
+        "p99_ms": 96.27,
+        "min_ms": 62.229,
+        "max_ms": 97.354,
+        "mean_ms": 74.019
+      },
+      "capture": {
+        "fps": 120,
+        "x": 220,
+        "y": 61,
+        "width": 420,
+        "height": 45,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 537,
+        "first_frame_offset_ms": -119.862,
+        "last_frame_offset_ms": 4468.865,
+        "capture_span_ms": 4588.727,
+        "effective_fps": 124.217,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 10,
+          "min_bbox_width": 4,
+          "min_bbox_height": 6
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1920x1080-scale1-warm-r3/screen.png",
+        "sha256": "3616baa9b4babde443fae8119713e81a3e4dccb58c91115365dfb6a53d701a58"
+      },
+      "wall_duration_s": 9.995
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "cold",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 635.437,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97931.97032539,
+          "ack_time": 97931.972245314,
+          "input_time": 97931.97128535199,
+          "input_bracket_ms": 1.92,
+          "input_uncertainty_ms": 0.96,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 148.823,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97932.273895374,
+          "ack_time": 97932.275124794,
+          "input_time": 97932.27451008401,
+          "input_bracket_ms": 1.229,
+          "input_uncertainty_ms": 0.615,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.016,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97932.576951737,
+          "ack_time": 97932.579840753,
+          "input_time": 97932.578396245,
+          "input_bracket_ms": 2.889,
+          "input_uncertainty_ms": 1.445,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 92.681,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97932.88106032,
+          "ack_time": 97932.882490116,
+          "input_time": 97932.881775218,
+          "input_bracket_ms": 1.43,
+          "input_uncertainty_ms": 0.715,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.651,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97933.184204053,
+          "ack_time": 97933.187309671,
+          "input_time": 97933.185756862,
+          "input_bracket_ms": 3.106,
+          "input_uncertainty_ms": 1.553,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.649,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97933.488224485,
+          "ack_time": 97933.489878151,
+          "input_time": 97933.489051318,
+          "input_bracket_ms": 1.654,
+          "input_uncertainty_ms": 0.827,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 98.27,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97933.791527228,
+          "ack_time": 97933.793213614,
+          "input_time": 97933.792370421,
+          "input_bracket_ms": 1.686,
+          "input_uncertainty_ms": 0.843,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.552,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97934.094868149,
+          "ack_time": 97934.097831474,
+          "input_time": 97934.0963498115,
+          "input_bracket_ms": 2.963,
+          "input_uncertainty_ms": 1.482,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 99.622,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97934.399833958,
+          "ack_time": 97934.40234834,
+          "input_time": 97934.40109114899,
+          "input_bracket_ms": 2.514,
+          "input_uncertainty_ms": 1.257,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.681,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97934.704013928,
+          "ack_time": 97934.705096189,
+          "input_time": 97934.7045550585,
+          "input_bracket_ms": 1.082,
+          "input_uncertainty_ms": 0.541,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 99.668,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97935.006774924,
+          "ack_time": 97935.00917205,
+          "input_time": 97935.007973487,
+          "input_bracket_ms": 2.397,
+          "input_uncertainty_ms": 1.199,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 68.331,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97935.310811752,
+          "ack_time": 97935.313887417,
+          "input_time": 97935.3123495845,
+          "input_bracket_ms": 3.076,
+          "input_uncertainty_ms": 1.538,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.137,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.159,
+        "input_bracket_max_ms": 3.106,
+        "p50_ms": 94.349,
+        "p95_ms": 121.788,
+        "p99_ms": 143.416,
+        "min_ms": 68.331,
+        "max_ms": 148.823,
+        "mean_ms": 92.173
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -172.624,
+        "last_frame_offset_ms": 4459.586,
+        "capture_span_ms": 4632.211,
+        "effective_fps": 123.267,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-cold-r1/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 8.926
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "cold",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 634.114,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97940.90015731,
+          "ack_time": 97940.901382745,
+          "input_time": 97940.9007700275,
+          "input_bracket_ms": 1.225,
+          "input_uncertainty_ms": 0.613,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 124.99,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97941.203039499,
+          "ack_time": 97941.204750085,
+          "input_time": 97941.20389479201,
+          "input_bracket_ms": 1.711,
+          "input_uncertainty_ms": 0.855,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.273,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97941.506646103,
+          "ack_time": 97941.509216996,
+          "input_time": 97941.5079315495,
+          "input_bracket_ms": 2.571,
+          "input_uncertainty_ms": 1.285,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 83.855,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97941.810996883,
+          "ack_time": 97941.812299112,
+          "input_time": 97941.8116479975,
+          "input_bracket_ms": 1.302,
+          "input_uncertainty_ms": 0.651,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 98.605,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97942.114018507,
+          "ack_time": 97942.116786139,
+          "input_time": 97942.11540232299,
+          "input_bracket_ms": 2.768,
+          "input_uncertainty_ms": 1.384,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.266,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97942.418433138,
+          "ack_time": 97942.4211965,
+          "input_time": 97942.419814819,
+          "input_bracket_ms": 2.763,
+          "input_uncertainty_ms": 1.382,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 98.439,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97942.723053383,
+          "ack_time": 97942.724895563,
+          "input_time": 97942.723974473,
+          "input_bracket_ms": 1.842,
+          "input_uncertainty_ms": 0.921,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.14,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97943.026584532,
+          "ack_time": 97943.027364263,
+          "input_time": 97943.02697439751,
+          "input_bracket_ms": 0.78,
+          "input_uncertainty_ms": 0.39,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.788,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97943.32902555,
+          "ack_time": 97943.330612515,
+          "input_time": 97943.3298190325,
+          "input_bracket_ms": 1.587,
+          "input_uncertainty_ms": 0.793,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 70.448,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97943.632263244,
+          "ack_time": 97943.633031169,
+          "input_time": 97943.6326472065,
+          "input_bracket_ms": 0.768,
+          "input_uncertainty_ms": 0.384,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 108.782,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97943.934754701,
+          "ack_time": 97943.937881558,
+          "input_time": 97943.9363181295,
+          "input_bracket_ms": 3.127,
+          "input_uncertainty_ms": 1.563,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.162,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97944.239725288,
+          "ack_time": 97944.241466245,
+          "input_time": 97944.2405957665,
+          "input_bracket_ms": 1.741,
+          "input_uncertainty_ms": 0.87,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.137,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 1.726,
+        "input_bracket_max_ms": 3.127,
+        "p50_ms": 90.205,
+        "p95_ms": 116.076,
+        "p99_ms": 123.207,
+        "min_ms": 67.162,
+        "max_ms": 124.99,
+        "mean_ms": 90.24
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 571,
+        "frames_after_measurement_start": 534,
+        "first_frame_offset_ms": -172.582,
+        "last_frame_offset_ms": 4450.134,
+        "capture_span_ms": 4622.715,
+        "effective_fps": 123.304,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-cold-r2/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 9.011
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "cold",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 635.844,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97949.909832897,
+          "ack_time": 97949.911648095,
+          "input_time": 97949.91074049601,
+          "input_bracket_ms": 1.815,
+          "input_uncertainty_ms": 0.908,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 160.389,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97950.213365166,
+          "ack_time": 97950.2155574,
+          "input_time": 97950.214461283,
+          "input_bracket_ms": 2.192,
+          "input_uncertainty_ms": 1.096,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 132.436,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97950.517233601,
+          "ack_time": 97950.51821882,
+          "input_time": 97950.5177262105,
+          "input_bracket_ms": 0.985,
+          "input_uncertainty_ms": 0.493,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 118.88,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97950.81989842,
+          "ack_time": 97950.825916059,
+          "input_time": 97950.82290723949,
+          "input_bracket_ms": 6.018,
+          "input_uncertainty_ms": 3.009,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 165.746,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97951.128514314,
+          "ack_time": 97951.130552116,
+          "input_time": 97951.12953321499,
+          "input_bracket_ms": 2.038,
+          "input_uncertainty_ms": 1.019,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 107.328,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97951.432210222,
+          "ack_time": 97951.434526835,
+          "input_time": 97951.4333685285,
+          "input_bracket_ms": 2.317,
+          "input_uncertainty_ms": 1.158,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 95.561,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97951.736472816,
+          "ack_time": 97951.73705578,
+          "input_time": 97951.736764298,
+          "input_bracket_ms": 0.583,
+          "input_uncertainty_ms": 0.291,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.904,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97952.03759827,
+          "ack_time": 97952.040363761,
+          "input_time": 97952.0389810155,
+          "input_bracket_ms": 2.765,
+          "input_uncertainty_ms": 1.383,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 82.399,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97952.342054809,
+          "ack_time": 97952.345313993,
+          "input_time": 97952.34368440101,
+          "input_bracket_ms": 3.259,
+          "input_uncertainty_ms": 1.63,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 67.809,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97952.647061831,
+          "ack_time": 97952.648417661,
+          "input_time": 97952.647739746,
+          "input_bracket_ms": 1.356,
+          "input_uncertainty_ms": 0.678,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 89.414,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97952.950142636,
+          "ack_time": 97952.952420225,
+          "input_time": 97952.95128143049,
+          "input_bracket_ms": 2.278,
+          "input_uncertainty_ms": 1.139,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 59.995,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97953.254226473,
+          "ack_time": 97953.256698968,
+          "input_time": 97953.2554627205,
+          "input_bracket_ms": 2.472,
+          "input_uncertainty_ms": 1.236,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.879,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.235,
+        "input_bracket_max_ms": 6.018,
+        "p50_ms": 92.488,
+        "p95_ms": 162.8,
+        "p99_ms": 165.157,
+        "min_ms": 59.995,
+        "max_ms": 165.746,
+        "mean_ms": 103.145
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 568,
+        "frames_after_measurement_start": 535,
+        "first_frame_offset_ms": -145.06,
+        "last_frame_offset_ms": 4453.477,
+        "capture_span_ms": 4598.537,
+        "effective_fps": 123.3,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-cold-r3/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 8.94
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "warm",
+      "repetition": 1,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 636.06,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97960.354300445,
+          "ack_time": 97960.357810699,
+          "input_time": 97960.356055572,
+          "input_bracket_ms": 3.51,
+          "input_uncertainty_ms": 1.755,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.578,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97960.659761845,
+          "ack_time": 97960.662510184,
+          "input_time": 97960.6611360145,
+          "input_bracket_ms": 2.748,
+          "input_uncertainty_ms": 1.374,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 104.521,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97960.964365267,
+          "ack_time": 97960.968335592,
+          "input_time": 97960.9663504295,
+          "input_bracket_ms": 3.97,
+          "input_uncertainty_ms": 1.985,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.153,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97961.270182893,
+          "ack_time": 97961.272372641,
+          "input_time": 97961.271277767,
+          "input_bracket_ms": 2.19,
+          "input_uncertainty_ms": 1.095,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 96.151,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97961.574056444,
+          "ack_time": 97961.575761021,
+          "input_time": 97961.5749087325,
+          "input_bracket_ms": 1.705,
+          "input_uncertainty_ms": 0.852,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 92.201,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97961.878145505,
+          "ack_time": 97961.881196053,
+          "input_time": 97961.879670779,
+          "input_bracket_ms": 3.051,
+          "input_uncertainty_ms": 1.525,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 103.415,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97962.18287663,
+          "ack_time": 97962.18589457,
+          "input_time": 97962.1843856,
+          "input_bracket_ms": 3.018,
+          "input_uncertainty_ms": 1.509,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 89.574,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97962.487792382,
+          "ack_time": 97962.49058368,
+          "input_time": 97962.489188031,
+          "input_bracket_ms": 2.791,
+          "input_uncertainty_ms": 1.396,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 93.393,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97962.792339916,
+          "ack_time": 97962.794376134,
+          "input_time": 97962.793358025,
+          "input_bracket_ms": 2.036,
+          "input_uncertainty_ms": 1.018,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 73.817,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97963.096035178,
+          "ack_time": 97963.099743519,
+          "input_time": 97963.09788934849,
+          "input_bracket_ms": 3.708,
+          "input_uncertainty_ms": 1.854,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.898,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97963.401411903,
+          "ack_time": 97963.404069841,
+          "input_time": 97963.402740872,
+          "input_bracket_ms": 2.658,
+          "input_uncertainty_ms": 1.329,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 63.383,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97963.705249071,
+          "ack_time": 97963.707021564,
+          "input_time": 97963.70613531751,
+          "input_bracket_ms": 1.772,
+          "input_uncertainty_ms": 0.886,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.389,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.769,
+        "input_bracket_max_ms": 3.97,
+        "p50_ms": 87.236,
+        "p95_ms": 103.913,
+        "p99_ms": 104.399,
+        "min_ms": 63.383,
+        "max_ms": 104.521,
+        "mean_ms": 86.539
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -166.518,
+        "last_frame_offset_ms": 4463.66,
+        "capture_span_ms": 4630.177,
+        "effective_fps": 123.321,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-warm-r1/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 10.466
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "warm",
+      "repetition": 2,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 654.509,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97970.856054588,
+          "ack_time": 97970.860020785,
+          "input_time": 97970.8580376865,
+          "input_bracket_ms": 3.966,
+          "input_uncertainty_ms": 1.983,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 110.301,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97971.162036689,
+          "ack_time": 97971.163341638,
+          "input_time": 97971.1626891635,
+          "input_bracket_ms": 1.305,
+          "input_uncertainty_ms": 0.652,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 97.435,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97971.465028838,
+          "ack_time": 97971.468595747,
+          "input_time": 97971.4668122925,
+          "input_bracket_ms": 3.567,
+          "input_uncertainty_ms": 1.783,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 76.338,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97971.770276431,
+          "ack_time": 97971.772636629,
+          "input_time": 97971.77145653,
+          "input_bracket_ms": 2.36,
+          "input_uncertainty_ms": 1.18,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 87.182,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97972.074310397,
+          "ack_time": 97972.07748625,
+          "input_time": 97972.0758983235,
+          "input_bracket_ms": 3.176,
+          "input_uncertainty_ms": 1.588,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 75.471,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97972.379292984,
+          "ack_time": 97972.381977145,
+          "input_time": 97972.3806350645,
+          "input_bracket_ms": 2.684,
+          "input_uncertainty_ms": 1.342,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 95.836,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97972.68382611,
+          "ack_time": 97972.687701923,
+          "input_time": 97972.6857640165,
+          "input_bracket_ms": 3.876,
+          "input_uncertainty_ms": 1.938,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.585,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97972.989406045,
+          "ack_time": 97972.992067115,
+          "input_time": 97972.99073658,
+          "input_bracket_ms": 2.661,
+          "input_uncertainty_ms": 1.331,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 85.583,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97973.293780368,
+          "ack_time": 97973.296433665,
+          "input_time": 97973.2951070165,
+          "input_bracket_ms": 2.653,
+          "input_uncertainty_ms": 1.327,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 72.027,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97973.598078784,
+          "ack_time": 97973.599400658,
+          "input_time": 97973.598739721,
+          "input_bracket_ms": 1.322,
+          "input_uncertainty_ms": 0.661,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 101.471,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97973.89997772,
+          "ack_time": 97973.901584766,
+          "input_time": 97973.90078124299,
+          "input_bracket_ms": 1.607,
+          "input_uncertainty_ms": 0.804,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 62.034,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97974.203466877,
+          "ack_time": 97974.205954951,
+          "input_time": 97974.204710914,
+          "input_bracket_ms": 2.488,
+          "input_uncertainty_ms": 1.244,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.914,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 2.657,
+        "input_bracket_max_ms": 3.966,
+        "p50_ms": 83.584,
+        "p95_ms": 105.444,
+        "p99_ms": 109.33,
+        "min_ms": 62.034,
+        "max_ms": 110.301,
+        "mean_ms": 85.348
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 572,
+        "frames_after_measurement_start": 536,
+        "first_frame_offset_ms": -168.749,
+        "last_frame_offset_ms": 4461.031,
+        "capture_span_ms": 4629.78,
+        "effective_fps": 123.332,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-warm-r2/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 10.482
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "physical_width": 2560,
+      "physical_height": 1600,
+      "state": "warm",
+      "repetition": 3,
+      "weston_window": {
+        "id": "0x3600005",
+        "x": 0,
+        "y": 61,
+        "width": 2560,
+        "height": 1600
+      },
+      "api_health_ready": true,
+      "api_health_ms": 632.188,
+      "samples": [
+        {
+          "key": "b",
+          "write_time": 97981.309898564,
+          "ack_time": 97981.312501453,
+          "input_time": 97981.3112000085,
+          "input_bracket_ms": 2.603,
+          "input_uncertainty_ms": 1.301,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.234,
+          "paint_frame": {
+            "diff_pixels": 2442,
+            "bbox_width": 295,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "e",
+          "write_time": 97981.614279067,
+          "ack_time": 97981.628264167,
+          "input_time": 97981.621271617,
+          "input_bracket_ms": 13.985,
+          "input_uncertainty_ms": 6.993,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 112.576,
+          "paint_frame": {
+            "diff_pixels": 210,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "n",
+          "write_time": 97981.93006164,
+          "ack_time": 97981.932246299,
+          "input_time": 97981.93115396949,
+          "input_bracket_ms": 2.185,
+          "input_uncertainty_ms": 1.092,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 78.703,
+          "paint_frame": {
+            "diff_pixels": 270,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "c",
+          "write_time": 97982.234075844,
+          "ack_time": 97982.237787861,
+          "input_time": 97982.2359318525,
+          "input_bracket_ms": 3.712,
+          "input_uncertainty_ms": 1.856,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 81.925,
+          "paint_frame": {
+            "diff_pixels": 170,
+            "bbox_width": 17,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "h",
+          "write_time": 97982.539667449,
+          "ack_time": 97982.543302006,
+          "input_time": 97982.5414847275,
+          "input_bracket_ms": 3.635,
+          "input_uncertainty_ms": 1.817,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 84.169,
+          "paint_frame": {
+            "diff_pixels": 293,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "minus",
+          "write_time": 97982.844957547,
+          "ack_time": 97982.848475856,
+          "input_time": 97982.84671670149,
+          "input_bracket_ms": 3.518,
+          "input_uncertainty_ms": 1.759,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 86.857,
+          "paint_frame": {
+            "diff_pixels": 84,
+            "bbox_width": 11,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97983.15120908,
+          "ack_time": 97983.155328088,
+          "input_time": 97983.15326858399,
+          "input_bracket_ms": 4.119,
+          "input_uncertainty_ms": 2.06,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 80.272,
+          "paint_frame": {
+            "diff_pixels": 304,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97983.457225395,
+          "ack_time": 97983.46030056,
+          "input_time": 97983.4587629775,
+          "input_bracket_ms": 3.075,
+          "input_uncertainty_ms": 1.538,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 83.852,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97983.761368245,
+          "ack_time": 97983.763954677,
+          "input_time": 97983.76266146099,
+          "input_bracket_ms": 2.586,
+          "input_uncertainty_ms": 1.293,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 71.269,
+          "paint_frame": {
+            "diff_pixels": 300,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97984.065639534,
+          "ack_time": 97984.069369877,
+          "input_time": 97984.06750470551,
+          "input_bracket_ms": 3.73,
+          "input_uncertainty_ms": 1.865,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 92.682,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 18,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97984.371048189,
+          "ack_time": 97984.374836412,
+          "input_time": 97984.3729423005,
+          "input_bracket_ms": 3.788,
+          "input_uncertainty_ms": 1.894,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 64.148,
+          "paint_frame": {
+            "diff_pixels": 312,
+            "bbox_width": 20,
+            "bbox_height": 34
+          }
+        },
+        {
+          "key": "0",
+          "write_time": 97984.676666295,
+          "ack_time": 97984.679740602,
+          "input_time": 97984.67820344851,
+          "input_bracket_ms": 3.074,
+          "input_uncertainty_ms": 1.537,
+          "input_time_offset_ms": null,
+          "paint_latency_ms": 72.488,
+          "paint_frame": {
+            "diff_pixels": 244,
+            "bbox_width": 19,
+            "bbox_height": 34
+          }
+        }
+      ],
+      "summary": {
+        "samples": 12,
+        "measured": 12,
+        "missed": 0,
+        "input_bracket_p50_ms": 3.576,
+        "input_bracket_max_ms": 13.985,
+        "p50_ms": 81.579,
+        "p95_ms": 101.634,
+        "p99_ms": 110.388,
+        "min_ms": 64.148,
+        "max_ms": 112.576,
+        "mean_ms": 82.515
+      },
+      "capture": {
+        "fps": 120,
+        "x": 440,
+        "y": 61,
+        "width": 840,
+        "height": 90,
+        "frame_count_total": 575,
+        "frames_after_measurement_start": 538,
+        "first_frame_offset_ms": -168.234,
+        "last_frame_offset_ms": 4482.793,
+        "capture_span_ms": 4651.026,
+        "effective_fps": 123.414,
+        "detection": {
+          "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
+          "channel_threshold": 18,
+          "min_diff_pixels": 40,
+          "min_bbox_width": 8,
+          "min_bbox_height": 12
+        }
+      },
+      "screenshot": {
+        "file": "target/input-latency-matrix-final/1280x800-scale2-warm-r3/screen.png",
+        "sha256": "c054ff6db1b7dfc024c0023f4ff379c7d4aae3b5573a8f4e33780fabdb3d2940"
+      },
+      "wall_duration_s": 10.49
+    }
+  ]
+}

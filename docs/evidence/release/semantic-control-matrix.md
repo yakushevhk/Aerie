@@ -1,3 +1,7 @@
+# Semantic control click-through matrix
+
+Inventory: 270 controls. Results: 227 pass, 7 disabled, 36 unsupported. Pass means only the bounded semantic activation definition encoded in the JSON artifact; it is not a complete functional correctness proof. Disabled and unsupported rows are explicit non-passes.
+
 | control | kind | source | scene | status | visible | role | disabled | bounds | changed | detail |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `toggle-library-actions` | button | `src/app_layout.rs:598` | default | pass | true | Button |  | 12.0,249.5 215.0x20.0 | true | semantic click dispatched and observable application state changed |

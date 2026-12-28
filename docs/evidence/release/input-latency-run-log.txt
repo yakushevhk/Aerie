@@ -1,0 +1,549 @@
+measuring 800x600 scale1 cold r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.805, 'input_bracket_max_ms': 3.771, 'p50_ms': 61.632, 'p95_ms': 76.467, 'p99_ms': 83.325, 'min_ms': 40.273, 'max_ms': 85.04, 'mean_ms': 60.161}
+measuring 800x600 scale1 cold r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.59, 'input_bracket_max_ms': 13.475, 'p50_ms': 57.754, 'p95_ms': 80.528, 'p99_ms': 81.086, 'min_ms': 41.299, 'max_ms': 81.226, 'mean_ms': 59.06}
+measuring 800x600 scale1 cold r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.827, 'input_bracket_max_ms': 5.583, 'p50_ms': 49.707, 'p95_ms': 65.354, 'p99_ms': 72.238, 'min_ms': 36.384, 'max_ms': 73.959, 'mean_ms': 51.211}
+measuring 800x600 scale1 warm r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.048, 'input_bracket_max_ms': 4.587, 'p50_ms': 51.045, 'p95_ms': 69.261, 'p99_ms': 79.296, 'min_ms': 34.838, 'max_ms': 81.805, 'mean_ms': 52.557}
+measuring 800x600 scale1 warm r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.68, 'input_bracket_max_ms': 6.788, 'p50_ms': 52.791, 'p95_ms': 63.364, 'p99_ms': 65.818, 'min_ms': 37.537, 'max_ms': 66.432, 'mean_ms': 52.52}
+measuring 800x600 scale1 warm r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.492, 'input_bracket_max_ms': 3.891, 'p50_ms': 53.156, 'p95_ms': 72.261, 'p99_ms': 75.958, 'min_ms': 34.373, 'max_ms': 76.882, 'mean_ms': 54.061}
+measuring 1280x800 scale1 cold r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.74, 'input_bracket_max_ms': 3.919, 'p50_ms': 77.008, 'p95_ms': 99.985, 'p99_ms': 118.977, 'min_ms': 49.675, 'max_ms': 123.725, 'mean_ms': 77.585}
+measuring 1280x800 scale1 cold r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.94, 'input_bracket_max_ms': 4.885, 'p50_ms': 79.38, 'p95_ms': 109.595, 'p99_ms': 114.623, 'min_ms': 60.374, 'max_ms': 115.88, 'mean_ms': 80.426}
+measuring 1280x800 scale1 cold r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.008, 'input_bracket_max_ms': 15.453, 'p50_ms': 113.546, 'p95_ms': 160.862, 'p99_ms': 188.458, 'min_ms': 77.34, 'max_ms': 195.357, 'mean_ms': 115.486}
+measuring 1280x800 scale1 warm r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.272, 'input_bracket_max_ms': 4.208, 'p50_ms': 64.15, 'p95_ms': 91.782, 'p99_ms': 92.329, 'min_ms': 43.494, 'max_ms': 92.466, 'mean_ms': 68.928}
+measuring 1280x800 scale1 warm r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.107, 'input_bracket_max_ms': 4.122, 'p50_ms': 66.107, 'p95_ms': 99.135, 'p99_ms': 121.426, 'min_ms': 46.943, 'max_ms': 126.999, 'mean_ms': 70.519}
+measuring 1280x800 scale1 warm r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.559, 'input_bracket_max_ms': 4.529, 'p50_ms': 68.513, 'p95_ms': 95.809, 'p99_ms': 96.127, 'min_ms': 53.01, 'max_ms': 96.207, 'mean_ms': 71.883}
+measuring 1920x1080 scale1 cold r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.871, 'input_bracket_max_ms': 4.051, 'p50_ms': 76.386, 'p95_ms': 100.597, 'p99_ms': 111.975, 'min_ms': 48.717, 'max_ms': 114.82, 'mean_ms': 77.48}
+measuring 1920x1080 scale1 cold r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.688, 'input_bracket_max_ms': 15.536, 'p50_ms': 78.996, 'p95_ms': 112.237, 'p99_ms': 122.758, 'min_ms': 46.238, 'max_ms': 125.388, 'mean_ms': 80.447}
+measuring 1920x1080 scale1 cold r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.991, 'input_bracket_max_ms': 6.314, 'p50_ms': 76.316, 'p95_ms': 113.577, 'p99_ms': 116.419, 'min_ms': 64.325, 'max_ms': 117.129, 'mean_ms': 81.122}
+measuring 1920x1080 scale1 warm r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.018, 'input_bracket_max_ms': 4.214, 'p50_ms': 74.767, 'p95_ms': 114.71, 'p99_ms': 114.824, 'min_ms': 52.442, 'max_ms': 114.852, 'mean_ms': 83.785}
+measuring 1920x1080 scale1 warm r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.279, 'input_bracket_max_ms': 4.248, 'p50_ms': 72.466, 'p95_ms': 91.894, 'p99_ms': 99.421, 'min_ms': 62.868, 'max_ms': 101.303, 'mean_ms': 75.042}
+measuring 1920x1080 scale1 warm r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.929, 'input_bracket_max_ms': 4.967, 'p50_ms': 68.439, 'p95_ms': 91.933, 'p99_ms': 96.27, 'min_ms': 62.229, 'max_ms': 97.354, 'mean_ms': 74.019}
+measuring 1280x800 scale2 cold r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.159, 'input_bracket_max_ms': 3.106, 'p50_ms': 94.349, 'p95_ms': 121.788, 'p99_ms': 143.416, 'min_ms': 68.331, 'max_ms': 148.823, 'mean_ms': 92.173}
+measuring 1280x800 scale2 cold r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 1.726, 'input_bracket_max_ms': 3.127, 'p50_ms': 90.205, 'p95_ms': 116.076, 'p99_ms': 123.207, 'min_ms': 67.162, 'max_ms': 124.99, 'mean_ms': 90.24}
+measuring 1280x800 scale2 cold r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.235, 'input_bracket_max_ms': 6.018, 'p50_ms': 92.488, 'p95_ms': 162.8, 'p99_ms': 165.157, 'min_ms': 59.995, 'max_ms': 165.746, 'mean_ms': 103.145}
+measuring 1280x800 scale2 warm r1
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.769, 'input_bracket_max_ms': 3.97, 'p50_ms': 87.236, 'p95_ms': 103.913, 'p99_ms': 104.399, 'min_ms': 63.383, 'max_ms': 104.521, 'mean_ms': 86.539}
+measuring 1280x800 scale2 warm r2
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 2.657, 'input_bracket_max_ms': 3.966, 'p50_ms': 83.584, 'p95_ms': 105.444, 'p99_ms': 109.33, 'min_ms': 62.034, 'max_ms': 110.301, 'mean_ms': 85.348}
+measuring 1280x800 scale2 warm r3
+   {'samples': 12, 'measured': 12, 'missed': 0, 'input_bracket_p50_ms': 3.576, 'input_bracket_max_ms': 13.985, 'p50_ms': 81.579, 'p95_ms': 101.634, 'p99_ms': 110.388, 'min_ms': 64.148, 'max_ms': 112.576, 'mean_ms': 82.515}
+{
+  "output": "target/input-latency-matrix-final",
+  "summaries": [
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.794,
+      "input_bracket_max_ms": 13.475,
+      "p50_ms": 54.022,
+      "p95_ms": 80.273,
+      "p99_ms": 83.705,
+      "min_ms": 36.384,
+      "max_ms": 85.04,
+      "mean_ms": 56.811,
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.805,
+          "input_bracket_max_ms": 3.771,
+          "p50_ms": 61.632,
+          "p95_ms": 76.467,
+          "p99_ms": 83.325,
+          "min_ms": 40.273,
+          "max_ms": 85.04,
+          "mean_ms": 60.161
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.59,
+          "input_bracket_max_ms": 13.475,
+          "p50_ms": 57.754,
+          "p95_ms": 80.528,
+          "p99_ms": 81.086,
+          "min_ms": 41.299,
+          "max_ms": 81.226,
+          "mean_ms": 59.06
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.827,
+          "input_bracket_max_ms": 5.583,
+          "p50_ms": 49.707,
+          "p95_ms": 65.354,
+          "p99_ms": 72.238,
+          "min_ms": 36.384,
+          "max_ms": 73.959,
+          "mean_ms": 51.211
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.762,
+      "input_bracket_max_ms": 6.788,
+      "p50_ms": 52.242,
+      "p95_ms": 70.581,
+      "p99_ms": 80.082,
+      "min_ms": 34.373,
+      "max_ms": 81.805,
+      "mean_ms": 53.046,
+      "width": 800,
+      "height": 600,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.048,
+          "input_bracket_max_ms": 4.587,
+          "p50_ms": 51.045,
+          "p95_ms": 69.261,
+          "p99_ms": 79.296,
+          "min_ms": 34.838,
+          "max_ms": 81.805,
+          "mean_ms": 52.557
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.68,
+          "input_bracket_max_ms": 6.788,
+          "p50_ms": 52.791,
+          "p95_ms": 63.364,
+          "p99_ms": 65.818,
+          "min_ms": 37.537,
+          "max_ms": 66.432,
+          "mean_ms": 52.52
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.492,
+          "input_bracket_max_ms": 3.891,
+          "p50_ms": 53.156,
+          "p95_ms": 72.261,
+          "p99_ms": 75.958,
+          "min_ms": 34.373,
+          "max_ms": 76.882,
+          "mean_ms": 54.061
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.865,
+      "input_bracket_max_ms": 15.453,
+      "p50_ms": 79.596,
+      "p95_ms": 130.347,
+      "p99_ms": 173.405,
+      "min_ms": 49.675,
+      "max_ms": 195.357,
+      "mean_ms": 91.165,
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.74,
+          "input_bracket_max_ms": 3.919,
+          "p50_ms": 77.008,
+          "p95_ms": 99.985,
+          "p99_ms": 118.977,
+          "min_ms": 49.675,
+          "max_ms": 123.725,
+          "mean_ms": 77.585
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.94,
+          "input_bracket_max_ms": 4.885,
+          "p50_ms": 79.38,
+          "p95_ms": 109.595,
+          "p99_ms": 114.623,
+          "min_ms": 60.374,
+          "max_ms": 115.88,
+          "mean_ms": 80.426
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.008,
+          "input_bracket_max_ms": 15.453,
+          "p50_ms": 113.546,
+          "p95_ms": 160.862,
+          "p99_ms": 188.458,
+          "min_ms": 77.34,
+          "max_ms": 195.357,
+          "mean_ms": 115.486
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.215,
+      "input_bracket_max_ms": 4.529,
+      "p50_ms": 66.139,
+      "p95_ms": 95.664,
+      "p99_ms": 116.222,
+      "min_ms": 43.494,
+      "max_ms": 126.999,
+      "mean_ms": 70.443,
+      "width": 1280,
+      "height": 800,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.272,
+          "input_bracket_max_ms": 4.208,
+          "p50_ms": 64.15,
+          "p95_ms": 91.782,
+          "p99_ms": 92.329,
+          "min_ms": 43.494,
+          "max_ms": 92.466,
+          "mean_ms": 68.928
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.107,
+          "input_bracket_max_ms": 4.122,
+          "p50_ms": 66.107,
+          "p95_ms": 99.135,
+          "p99_ms": 121.426,
+          "min_ms": 46.943,
+          "max_ms": 126.999,
+          "mean_ms": 70.519
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.559,
+          "input_bracket_max_ms": 4.529,
+          "p50_ms": 68.513,
+          "p95_ms": 95.809,
+          "p99_ms": 96.127,
+          "min_ms": 53.01,
+          "max_ms": 96.207,
+          "mean_ms": 71.883
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.415,
+      "input_bracket_max_ms": 15.536,
+      "p50_ms": 77.526,
+      "p95_ms": 115.397,
+      "p99_ms": 122.497,
+      "min_ms": 46.238,
+      "max_ms": 125.388,
+      "mean_ms": 79.683,
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.871,
+          "input_bracket_max_ms": 4.051,
+          "p50_ms": 76.386,
+          "p95_ms": 100.597,
+          "p99_ms": 111.975,
+          "min_ms": 48.717,
+          "max_ms": 114.82,
+          "mean_ms": 77.48
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.688,
+          "input_bracket_max_ms": 15.536,
+          "p50_ms": 78.996,
+          "p95_ms": 112.237,
+          "p99_ms": 122.758,
+          "min_ms": 46.238,
+          "max_ms": 125.388,
+          "mean_ms": 80.447
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.991,
+          "input_bracket_max_ms": 6.314,
+          "p50_ms": 76.316,
+          "p95_ms": 113.577,
+          "p99_ms": 116.419,
+          "min_ms": 64.325,
+          "max_ms": 117.129,
+          "mean_ms": 81.122
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.466,
+      "input_bracket_max_ms": 4.967,
+      "p50_ms": 72.466,
+      "p95_ms": 113.121,
+      "p99_ms": 114.761,
+      "min_ms": 52.442,
+      "max_ms": 114.852,
+      "mean_ms": 77.615,
+      "width": 1920,
+      "height": 1080,
+      "scale": 1,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.018,
+          "input_bracket_max_ms": 4.214,
+          "p50_ms": 74.767,
+          "p95_ms": 114.71,
+          "p99_ms": 114.824,
+          "min_ms": 52.442,
+          "max_ms": 114.852,
+          "mean_ms": 83.785
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.279,
+          "input_bracket_max_ms": 4.248,
+          "p50_ms": 72.466,
+          "p95_ms": 91.894,
+          "p99_ms": 99.421,
+          "min_ms": 62.868,
+          "max_ms": 101.303,
+          "mean_ms": 75.042
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.929,
+          "input_bracket_max_ms": 4.967,
+          "p50_ms": 68.439,
+          "p95_ms": 91.933,
+          "p99_ms": 96.27,
+          "min_ms": 62.229,
+          "max_ms": 97.354,
+          "mean_ms": 74.019
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 1.979,
+      "input_bracket_max_ms": 6.018,
+      "p50_ms": 94.121,
+      "p95_ms": 151.715,
+      "p99_ms": 163.871,
+      "min_ms": 59.995,
+      "max_ms": 165.746,
+      "mean_ms": 95.186,
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "state": "cold",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.159,
+          "input_bracket_max_ms": 3.106,
+          "p50_ms": 94.349,
+          "p95_ms": 121.788,
+          "p99_ms": 143.416,
+          "min_ms": 68.331,
+          "max_ms": 148.823,
+          "mean_ms": 92.173
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 1.726,
+          "input_bracket_max_ms": 3.127,
+          "p50_ms": 90.205,
+          "p95_ms": 116.076,
+          "p99_ms": 123.207,
+          "min_ms": 67.162,
+          "max_ms": 124.99,
+          "mean_ms": 90.24
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.235,
+          "input_bracket_max_ms": 6.018,
+          "p50_ms": 92.488,
+          "p95_ms": 162.8,
+          "p99_ms": 165.157,
+          "min_ms": 59.995,
+          "max_ms": 165.746,
+          "mean_ms": 103.145
+        }
+      ]
+    },
+    {
+      "samples": 36,
+      "measured": 36,
+      "missed": 0,
+      "input_bracket_p50_ms": 2.904,
+      "input_bracket_max_ms": 13.985,
+      "p50_ms": 84.002,
+      "p95_ms": 105.966,
+      "p99_ms": 111.78,
+      "min_ms": 62.034,
+      "max_ms": 112.576,
+      "mean_ms": 84.801,
+      "width": 1280,
+      "height": 800,
+      "scale": 2,
+      "state": "warm",
+      "repetitions": 3,
+      "repetition_summaries": [
+        {
+          "repetition": 1,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.769,
+          "input_bracket_max_ms": 3.97,
+          "p50_ms": 87.236,
+          "p95_ms": 103.913,
+          "p99_ms": 104.399,
+          "min_ms": 63.383,
+          "max_ms": 104.521,
+          "mean_ms": 86.539
+        },
+        {
+          "repetition": 2,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 2.657,
+          "input_bracket_max_ms": 3.966,
+          "p50_ms": 83.584,
+          "p95_ms": 105.444,
+          "p99_ms": 109.33,
+          "min_ms": 62.034,
+          "max_ms": 110.301,
+          "mean_ms": 85.348
+        },
+        {
+          "repetition": 3,
+          "samples": 12,
+          "measured": 12,
+          "missed": 0,
+          "input_bracket_p50_ms": 3.576,
+          "input_bracket_max_ms": 13.985,
+          "p50_ms": 81.579,
+          "p95_ms": 101.634,
+          "p99_ms": 110.388,
+          "min_ms": 64.148,
+          "max_ms": 112.576,
+          "mean_ms": 82.515
+        }
+      ]
+    }
+  ]
+}

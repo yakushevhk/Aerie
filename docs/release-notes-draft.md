@@ -16,14 +16,14 @@ Status: **draft / not approved for release**. This file documents the audited ca
 
 - This is not full Eagle parity. The live matrix remains `docs/parity.md`.
 - macOS and Windows are not claimed as supported; Linux is the tested development platform.
-- Real input-to-paint p95/p99, screen-reader validation, complete keyboard-only workflow coverage, touch, external drag proof, 1920×1080/HiDPI final evidence and manual exercise of every one of the 270 inventoried controls remain partial, blocked or unsupported as detailed in `docs/release-audit-1228.md`.
+- Compositor presentation timestamps, screen-reader validation, complete keyboard-only workflow coverage, touch, external drag proof, physical HiDPI hardware evidence and complete functional verification of every control remain partial, blocked or unsupported as detailed in `docs/release-audit-1228.md`. A 10k input-to-captured-screen-pixel matrix and a 270-control semantic click-through matrix now exist, but neither is a presentation-timestamp or complete functional correctness proof.
 - Bundle export cancellation is per-artifact atomic, not a cross-artifact transaction: already published earlier artifacts may remain after cancellation; retry completes failed/remaining jobs.
 - `.eaglepack` retry recreates the archive rather than resuming individual members.
 - The release gate is currently **blocked** by unresolved `RUSTSEC-2026-0724` in transitive `zbus 5.19.0`; see `docs/evidence/release/zbus-dependency-chain.txt`.
 
 ## Verification summary for the audit candidate
 
-- Exact implementation commit: `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862`.
-- Local regression suite: 111 unit/integration tests plus 5 crate tests passed, 0 failed.
-- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` passed on the audited source.
+- Exact implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`.
+- Local regression suite: 111 unit/integration tests plus 8 binary/GPUI semantic tests passed, 0 failed.
+- `cargo fmt --all -- --check` and `cargo clippy --locked --all-targets -- -D warnings` passed on the audited source.
 - Evidence, exact acceptance matrix, screenshots and hashes: `docs/release-audit-1228.md` and `docs/evidence/release/`.

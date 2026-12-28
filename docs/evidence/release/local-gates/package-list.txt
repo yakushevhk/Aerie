@@ -1,0 +1,226 @@
+sha: eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75
+cwd: /home/ubuntu/repos/Aerie
+command: cargo package --locked --list
+started_utc: 2026-12-28T01:59:28Z
+.cargo_vcs_info.json
+.github/workflows/ci.yml
+.gitignore
+Cargo.lock
+Cargo.toml
+Cargo.toml.orig
+LICENSE
+README.md
+browser-extension/README.md
+browser-extension/background.js
+browser-extension/icon128.png
+browser-extension/manifest.json
+browser-extension/popup.html
+browser-extension/popup.js
+build.rs
+compat/libstdcxx_string_replace_cold.cc
+docs/audit-1227.md
+docs/evidence/archive-cancelled-1280.png
+docs/evidence/archive-cancelled-800.png
+docs/evidence/archive-error-800.png
+docs/evidence/archive-progress-1280.png
+docs/evidence/archive-progress-800.png
+docs/evidence/archive-regression-1280.png
+docs/evidence/archive-regression-800.png
+docs/evidence/archive-success-1280.png
+docs/evidence/archive-success-800.png
+docs/evidence/audit-1280-light-regression.png
+docs/evidence/audit-800-compact-navigation-folder-selected.png
+docs/evidence/audit-800-compact-navigation-scrolled.png
+docs/evidence/audit-clear-search-fixed.png
+docs/evidence/audit-ctrlf-search-wave.png
+docs/evidence/audit-empty-filtered-final.png
+docs/evidence/baseline-1440x900-light.png
+docs/evidence/baseline-800x600-dark.png
+docs/evidence/bundle-baseline-blocked-1280-dark.png
+docs/evidence/bundle-cancelled-1280-dark.png
+docs/evidence/bundle-cancelled-800-dark.png
+docs/evidence/bundle-error-800-dark.png
+docs/evidence/bundle-progress-1280-dark.png
+docs/evidence/bundle-progress-800-dark.png
+docs/evidence/bundle-success-1280-dark.png
+docs/evidence/bundle-success-1280-light.png
+docs/evidence/bundle-success-800-dark.png
+docs/evidence/bundle-success-800-light.png
+docs/evidence/comparison-compact-dark.png
+docs/evidence/comparison-wide-light.png
+docs/evidence/export-cancelled-1280.png
+docs/evidence/export-error-800.png
+docs/evidence/export-progress-1280.png
+docs/evidence/export-progress-800.png
+docs/evidence/export-regression-1280.png
+docs/evidence/export-regression-800.png
+docs/evidence/export-success-1280.png
+docs/evidence/export-success-800.png
+docs/evidence/interaction-1440-light-duplicates.png
+docs/evidence/interaction-1440-light-filter-active.png
+docs/evidence/interaction-1440-light-filter-dialog.png
+docs/evidence/interaction-1440-light-folder-tag-workflow.png
+docs/evidence/interaction-1440-light-multiselect.png
+docs/evidence/interaction-1440-light-search.png
+docs/evidence/interaction-1440-light-selected.png
+docs/evidence/interaction-800-dark-inspector-drawer.png
+docs/evidence/interaction-800-dark-overflow.png
+docs/evidence/perf-1280-duplicates-cached.png
+docs/evidence/perf-1280-light-standard.png
+docs/evidence/perf-800-compact-drawer-enter-selected.png
+docs/evidence/perf-800-compact-drawer-tab-focus.png
+docs/evidence/perf-800-search-ctrl-a-replace.png
+docs/evidence/perf-800-search-unicode-layout.png
+docs/evidence/release/artifact-sha256.txt
+docs/evidence/release/clean-clippy.txt
+docs/evidence/release/clean-fmt.txt
+docs/evidence/release/clean-package-create.txt
+docs/evidence/release/clean-package-files.txt
+docs/evidence/release/clean-package-sha256.txt
+docs/evidence/release/clean-release-binary-sha256.txt
+docs/evidence/release/clean-release.txt
+docs/evidence/release/clean-test.txt
+docs/evidence/release/final-10k-grid-1280-light.png
+docs/evidence/release/final-10k-measure.txt
+docs/evidence/release/final-10k-search-1280-light.png
+docs/evidence/release/final-compact-filter-pill-removed-800-dark.png
+docs/evidence/release/final-compact-filter-rating5-applied-800-dark.png
+docs/evidence/release/final-compact-filter-rating5-dialog-800-dark.png
+docs/evidence/release/final-compact-folder-selected-800-dark.png
+docs/evidence/release/final-compact-inspector-closed-800-dark.png
+docs/evidence/release/final-compact-inspector-open-800-dark.png
+docs/evidence/release/final-compact-navigation-800-dark.png
+docs/evidence/release/final-compact-search-urban-800-dark.png
+docs/evidence/release/final-home-1280-dark.png
+docs/evidence/release/final-home-1280-light.png
+docs/evidence/release/final-home-1440-dark.png
+docs/evidence/release/final-home-1440-light.png
+docs/evidence/release/final-home-800-dark.png
+docs/evidence/release/final-home-800-light.png
+docs/evidence/release/final-keyboard-select-all-1440-light.png
+docs/evidence/release/final-layout-grid-1280-light.png
+docs/evidence/release/final-layout-justified-1280-light.png
+docs/evidence/release/final-layout-list-1280-light.png
+docs/evidence/release/final-layouts-contact-1280-light.png
+docs/evidence/release/final-multiselect-1440-light.png
+docs/evidence/release/final-waterfall-scrolled-1280-light.png
+docs/evidence/release/final-wide-context-menu-1280-light.png
+docs/evidence/release/final-wide-inspector-open-1280-light.png
+docs/evidence/release/final-wide-preview-open-1280-light.png
+docs/evidence/release/license-audit.txt
+docs/evidence/release/osv-audit.txt
+docs/evidence/release/scale-benchmarks.txt
+docs/evidence/release/semantic-control-matrix.json
+docs/evidence/release/semantic-control-matrix.md
+docs/evidence/release/synthetic-fixture-contact.png
+docs/evidence/release/visible-controls.txt
+docs/evidence/release/zbus-dependency-chain.txt
+docs/evidence/responsive-1024x768-dark-2x.png
+docs/evidence/responsive-1024x768-dark.png
+docs/evidence/responsive-1024x768-light-2x.png
+docs/evidence/responsive-1024x768-light.png
+docs/evidence/responsive-1280x800-dark-2x.png
+docs/evidence/responsive-1280x800-dark.png
+docs/evidence/responsive-1280x800-light-2x.png
+docs/evidence/responsive-1280x800-light.png
+docs/evidence/responsive-1440x900-dark.png
+docs/evidence/responsive-1440x900-light.png
+docs/evidence/responsive-1920x1080-dark.png
+docs/evidence/responsive-1920x1080-light.png
+docs/evidence/responsive-800x600-dark-2x.png
+docs/evidence/responsive-800x600-dark.png
+docs/evidence/responsive-800x600-light-2x.png
+docs/evidence/responsive-800x600-light.png
+docs/evidence/ux-1280-light-compact-inspector-empty.png
+docs/evidence/ux-1280-light-compact-inspector-selected.png
+docs/evidence/ux-800-dark-narrow-inspector.png
+docs/evidence/workflow-10k-grid.png
+docs/evidence/workflow-1280x800.png
+docs/evidence/workflow-extension-capture.png
+docs/evidence/workflow-hidpi-10k.png
+docs/evidence/workflow-library-grid.png
+docs/evidence/workflow-library-tools.png
+docs/evidence/workflow-plugin-host.png
+docs/evidence/workflow-russian-ui.png
+docs/format.md
+docs/parity.md
+docs/release-audit-1228.md
+docs/release-notes-draft.md
+docs/reverse-engineering.md
+examples/neural_debug.rs
+examples/plugins/library-summary/index.html
+examples/plugins/library-summary/js/plugin.js
+examples/plugins/library-summary/logo.svg
+examples/plugins/library-summary/manifest.json
+examples/plugins/library-summary/style.css
+examples/plugins/text-preview/inspector.html
+examples/plugins/text-preview/js/inspector.js
+examples/plugins/text-preview/js/viewer.js
+examples/plugins/text-preview/logo.svg
+examples/plugins/text-preview/manifest.json
+examples/plugins/text-preview/style.css
+examples/plugins/text-preview/viewer.html
+rust-toolchain.toml
+src/api.rs
+src/api_schemas.rs
+src/app_asset_operations.rs
+src/app_catalog.rs
+src/app_context_menus.rs
+src/app_import.rs
+src/app_keyboard_actions.rs
+src/app_layout.rs
+src/app_library_state.rs
+src/app_library_tools.rs
+src/app_navigation.rs
+src/app_overlays.rs
+src/app_playback.rs
+src/app_preview.rs
+src/bin/aerie-bench.rs
+src/bin/aerie-import.rs
+src/bin/duplicate_scan_bench.rs
+src/formatting.rs
+src/i18n.rs
+src/lib.rs
+src/library.rs
+src/main.rs
+src/model.rs
+src/neural.rs
+src/operation_history.rs
+src/plugins.rs
+src/preview_geometry.rs
+src/query.rs
+src/security.rs
+src/semantic_tests.rs
+src/settings.rs
+src/shortcuts.rs
+src/smart_rules.rs
+src/subtitles.rs
+src/system_dependencies.rs
+src/theme.rs
+src/ui_helpers.rs
+tools/input_latency_matrix.py
+	Command being timed: "cargo package --locked --list"
+	User time (seconds): 0.11
+	System time (seconds): 0.07
+	Percent of CPU this job got: 101%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.18
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 98144
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 27406
+	Voluntary context switches: 102
+	Involuntary context switches: 12
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 8
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+finished_utc: 2026-12-28T01:59:29Z
+exit_code: 0

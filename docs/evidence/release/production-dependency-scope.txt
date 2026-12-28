@@ -1,0 +1,6 @@
+sha: eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75
+command: cargo tree --locked -e normal | grep gpui_bench_metrics
+exit_code: 1 (expected: no gpui_bench_metrics in normal dependency graph)
+command: cargo tree --locked -e normal -i gpui-kit
+gpui-kit v1.1.0
+└── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
