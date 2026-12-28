@@ -1,5 +1,9 @@
 use crate::*;
 
+fn open_default_audio_stream() -> Result<rodio::OutputStream, rodio::StreamError> {
+    rodio::OutputStreamBuilder::from_default_device()?.open_stream()
+}
+
 impl Aerie {
     pub(crate) fn spawn_video_decoder(
         &mut self,
@@ -90,7 +94,7 @@ impl Aerie {
                 return;
             }
             let result = (|| -> anyhow::Result<(rodio::OutputStream, rodio::Sink)> {
-                let stream = rodio::OutputStreamBuilder::open_default_stream()?;
+                let stream = open_default_audio_stream()?;
                 let sink = rodio::Sink::connect_new(stream.mixer());
                 sink.set_volume(self.playback_volume);
                 sink.set_speed(self.playback_speed);
@@ -114,8 +118,6 @@ impl Aerie {
         if !asset.is_video() {
             return;
         }
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase enter-video-toggle");
         if self.playback_asset.as_deref() == Some(asset.id.as_str())
             && !self.video_frames.is_empty()
         {
@@ -163,11 +165,7 @@ impl Aerie {
             cx.notify();
             return;
         }
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase before-stop");
         self.stop_playback();
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase after-stop");
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
             return;
         };
@@ -184,11 +182,7 @@ impl Aerie {
             .join("thumbnails")
             .join("video-stream-v3")
             .join(&asset_id);
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase before-scan");
         let cached_frames = scan_video_frames(&directory);
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase after-scan");
         let cached_complete = directory.join("complete").is_file() && !cached_frames.is_empty();
         self.video_directory = Some(directory.clone());
         self.video_fps = fps;
@@ -202,8 +196,6 @@ impl Aerie {
             self.video_preparing = None;
         } else {
             self.video_preparing = Some(asset_id.clone());
-            #[cfg(test)]
-            crate::semantic_tests::semantic_progress("playback-phase before-spawn-video-decoder");
             if let Err(error) = self.spawn_video_decoder(&source, &directory, fps, 0.0) {
                 self.status = format!("Video playback failed: {error:#}");
                 self.video_preparing = None;
@@ -211,39 +203,18 @@ impl Aerie {
                 return;
             }
         }
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase after-spawn-video-decoder");
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase before-open-audio-stream");
-        if let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() {
-            #[cfg(test)]
-            crate::semantic_tests::semantic_progress("playback-phase audio-stream-ok");
-            if let Ok(file) = std::fs::File::open(&source) {
-                #[cfg(test)]
-                crate::semantic_tests::semantic_progress("playback-phase audio-file-ok");
-                match rodio::Decoder::try_from(file) {
-                    Ok(decoder) => {
-                        #[cfg(test)]
-                        crate::semantic_tests::semantic_progress("playback-phase audio-decoder-ok");
-                        let sink = rodio::Sink::connect_new(stream.mixer());
-                        sink.set_volume(self.playback_volume);
-                        sink.set_speed(self.playback_speed);
-                        sink.append(decoder);
-                        sink.play();
-                        self.audio_sink = Some(sink);
-                        self.audio_stream = Some(stream);
-                    }
-                    Err(_error) => {
-                        #[cfg(test)]
-                        crate::semantic_tests::semantic_progress(
-                            "playback-phase audio-decoder-err",
-                        );
-                    }
-                }
-            }
+        if let Ok(stream) = open_default_audio_stream()
+            && let Ok(file) = std::fs::File::open(&source)
+            && let Ok(decoder) = rodio::Decoder::try_from(file)
+        {
+            let sink = rodio::Sink::connect_new(stream.mixer());
+            sink.set_volume(self.playback_volume);
+            sink.set_speed(self.playback_speed);
+            sink.append(decoder);
+            sink.play();
+            self.audio_sink = Some(sink);
+            self.audio_stream = Some(stream);
         }
-        #[cfg(test)]
-        crate::semantic_tests::semantic_progress("playback-phase after-audio-chain");
         self.playback_asset = Some(asset_id);
         self.status = if cached_complete {
             format!("Playing embedded video · {asset_name}")
