@@ -16,7 +16,7 @@ use std::io::Write as IoWrite;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-fn semantic_progress(message: &str) {
+pub(crate) fn semantic_progress(message: &str) {
     #[cfg(target_os = "linux")]
     if let Ok(mut stderr) = std::fs::OpenOptions::new()
         .write(true)
@@ -1600,9 +1600,14 @@ fn click_control(
 }
 
 fn run_semantic_gpui_test(test_name: &'static str, body: fn(&mut TestAppContext)) {
+    let stack_size = std::env::var("AERIE_SEMANTIC_TEST_STACK_MB")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(64)
+        .saturating_mul(1024 * 1024);
     let worker = std::thread::Builder::new()
         .name(format!("semantic-{test_name}"))
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(stack_size)
         .spawn(move || {
             let _semantic_test_guard = semantic_test_guard();
             gpui_kit::run_test(
