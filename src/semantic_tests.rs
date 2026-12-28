@@ -12,8 +12,21 @@ use gpui_kit::{
 };
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::io::Write as IoWrite;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+fn semantic_progress(message: &str) {
+    #[cfg(target_os = "linux")]
+    if let Ok(mut stderr) = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/proc/self/fd/2")
+        && writeln!(stderr, "{message}").is_ok()
+    {
+        return;
+    }
+    eprintln!("{message}");
+}
 
 static SEMANTIC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1750,13 +1763,13 @@ fn semantic_click_through_inventory_body(cx: &mut TestAppContext) {
         window.render_frame(cx);
         for (index, control) in controls.iter().enumerate() {
             let scene = scene_for(control);
-            eprintln!(
+            semantic_progress(&format!(
                 "semantic-control-start {}/{} {} scene={}",
                 index + 1,
                 controls.len(),
                 control.id,
                 scene_name(scene)
-            );
+            ));
             results.push(click_control(control, scene, &fixture, window, cx, &view));
         }
     })
