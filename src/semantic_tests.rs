@@ -1681,8 +1681,43 @@ fn semantic_compact_navigation_keyboard_and_unicode(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(fixture.base);
 }
 
-#[gpui_kit::test]
-fn semantic_click_through_inventory(cx: &mut TestAppContext) {
+#[test]
+fn semantic_click_through_inventory() {
+    let worker = std::thread::Builder::new()
+        .name("semantic-click-through-inventory".to_owned())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            gpui_kit::run_test(
+                1,
+                &[],
+                0,
+                &mut |dispatcher, _seed| {
+                    let mut cx = gpui_kit::TestAppContext::build(
+                        dispatcher.clone(),
+                        Some("semantic_click_through_inventory"),
+                    );
+                    let _entity_refcounts = cx.app.borrow().ref_counts_drop_handle();
+                    semantic_click_through_inventory_body(&mut cx);
+                    cx.run_until_parked();
+                    cx.update(|cx| {
+                        cx.background_executor().forbid_parking();
+                        cx.quit();
+                    });
+                    cx.run_until_parked();
+                    drop(cx);
+                    dispatcher.drain_tasks();
+                    drop(dispatcher);
+                },
+                None,
+            );
+        })
+        .expect("failed to spawn large-stack semantic inventory test thread");
+    if let Err(payload) = worker.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn semantic_click_through_inventory_body(cx: &mut TestAppContext) {
     let fixture = create_fixture();
     *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
