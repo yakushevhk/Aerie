@@ -13,7 +13,15 @@ use gpui_kit::{
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+static SEMANTIC_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn semantic_test_guard() -> MutexGuard<'static, ()> {
+    SEMANTIC_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Clone)]
 struct SemanticFixture {
@@ -1556,6 +1564,7 @@ fn click_control(
 
 #[gpui_kit::test]
 fn semantic_filter_button_smoke(cx: &mut TestAppContext) {
+    let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
     *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
@@ -1575,6 +1584,7 @@ fn semantic_filter_button_smoke(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn semantic_compact_navigation_keyboard_and_unicode(cx: &mut TestAppContext) {
+    let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
     *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
@@ -1718,6 +1728,7 @@ fn semantic_click_through_inventory() {
 }
 
 fn semantic_click_through_inventory_body(cx: &mut TestAppContext) {
+    let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
     *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
