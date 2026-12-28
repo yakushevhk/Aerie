@@ -112,6 +112,8 @@ Per the owner correction, the correction commit `eaa2c250a0dcb64e9a756fd75c233e1
 
 Hosted CI is not counted in this local validation table. If a hosted run exists it must be evaluated separately by exact SHA; absence, queueing, zero-step runner or billing failure is infra-blocked/not-run rather than PASS.
 
+The first exact evidence-head hosted run `52206816178` completed all 111 library tests but failed in the binary test process because semantic GPUI tests overflowed the default hosted test-thread stack; the workflow previously omitted the known local `RUST_MIN_STACK=33554432` requirement. The workflow now sets that environment variable explicitly. That is a required harness runtime correction, not a weakened check; the corrected exact-SHA run must be evaluated separately.
+
 ## Fixed defects found during this audit
 
 | Defect | Before | After | Evidence |

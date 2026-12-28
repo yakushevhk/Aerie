@@ -43,6 +43,8 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
+        env:
+          RUST_MIN_STACK: "33554432"
         run: |
           set -o pipefail
           cargo test --locked 2>&1 | tee cargo-test.log
