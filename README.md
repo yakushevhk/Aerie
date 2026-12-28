@@ -7,14 +7,14 @@ The project is independent and is not affiliated with Eagle. Compatibility notes
 ## Current features
 
 - Native Rust/GPUI desktop interface
-- Local `.aerielib` library with SQLite metadata and FTS5 search index
-- Import files and recursive folders without moving the originals through streaming copies with disk-space preflight, live per-file/archive extraction progress, mid-file cancellation/resume and visible per-file error details, plus a per-library auto-import watch folder; Eaglepack/Eagle-library re-imports reuse original item IDs instead of duplicating assets
+- Local `.aerielib` library with SQLite metadata and indexed FTS5 trigram search
+- Import files and recursive folders preserving source subfolders and prompting on duplicates, without moving the originals through streaming copies with disk-space preflight, live per-file/archive extraction progress, mid-file cancellation/resume and visible per-file error details, plus an opt-in per-library auto-import watch folder; Eaglepack/Eagle-library re-imports reuse original item IDs instead of duplicating assets
 - Raster thumbnails, dimensions and automatic color palettes
 - Video thumbnails and dimensions through FFmpeg/FFprobe
-- Search by filename, notes, tags, folders and extension, plus neural cross-modal `ai:` search in the desktop search field
+- Indexed FTS5 trigram search with boolean/negated/quoted/field queries (name, notes, tags, folders, extension, URL, comments, media metadata) plus neural cross-modal `ai:` search in the desktop search field
 - Filter by kind (including bookmarks), rating, color, shape, duration, file size, dimensions, dates, annotation state, BPM, camera, folder, tag, trash and duplicates
 - Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
-- Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and permanent deletion
+- Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and confirmed permanent deletion with staged cleanup
 - Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
 - Grid, waterfall, justified and row-virtualized grid/list layouts with global/per-folder/smart-folder ordering and direction, multi-select drag-based manual ordering, folder-scoped pinning and persistent view preferences
 - Eagle-inspired keyboard shortcuts for navigation, layouts, panels, filters, zoom and organization, plus quick preview, Ctrl+J quick-search palette, clipboard import and drag-and-drop import
@@ -60,7 +60,7 @@ The default library is stored at:
 ~/.local/share/aerie/default.aerielib
 ```
 
-Files dropped into `~/.local/share/aerie/auto-import/default` are imported after they finish copying and then removed from that watch folder. Use the sidebar “Auto-import folder…” button to open the folder for the active library.
+Use **Library tools → Auto-import: Off/On** to opt in to the per-library watch folder. Files dropped into `~/.local/share/aerie/auto-import/<library>` are imported asynchronously after they finish copying and then removed from that watch folder. Use “Auto-import folder…” to open the folder for the active library.
 
 ## Neural AI search
 
@@ -87,6 +87,8 @@ Available action names are `NextAsset`, `PreviousAsset`, `TogglePreview`, `Toggl
 ## Local API and security
 
 The API listener is loopback-only, but loopback is not treated as authorization. It is disabled by default for a new installation; enable it explicitly from **Library tools → Local API: Off**. Minimal health and isolated static plugin shells remain available while disabled. When enabled, Aerie uses `~/.local/share/aerie/security.json` (mode `0600`) with separate installation-bound read and mutate tokens plus origin-associated extension tokens. Tokens are accepted only in `Authorization: Bearer` or `X-Aerie-Token` headers, never in query strings. Exact `Host`, allowed browser `Origin`, JSON content type, JSON object shape, body-size limits, strict schemas for high-risk sensitive routes, read/mutate scope checks, per-minute rate limits and a bounded active-request queue are enforced. Browser-plugin origins are capped to read scope. Sensitive local-file import, mass trash and filesystem reveal routes require the master mutate token rather than a browser-extension token.
+
+Folder passwords are stored as salted PBKDF2-HMAC-SHA256 verifiers (legacy Base64 values are migrated once on open), are never serialized by folder APIs, and locked-folder assets are filtered from item/query/file/thumbnail/search/plugin endpoints until the calling token unlocks the locked ancestor for a 30-minute session. This is access control, not file encryption; locked files remain readable on disk.
 
 Read example:
 

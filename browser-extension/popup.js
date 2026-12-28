@@ -5,6 +5,8 @@ const importButton = document.getElementById("import");
 const selectAllButton = document.getElementById("selectAll");
 const selectNoneButton = document.getElementById("selectNone");
 let scannedImages = [];
+let batchCancelled = false;
+let failedImages = [];
 
 function status(text) {
   statusNode.textContent = text;
@@ -210,9 +212,31 @@ async function scanPageImages() {
   });
   const minWidth = Number(document.getElementById("minWidth").value || 0);
   const minHeight = Number(document.getElementById("minHeight").value || 0);
+  const formatFilter = document.getElementById("formatFilter").value.toLowerCase();
+  const domainFilter = document.getElementById("domainFilter").value.trim().toLowerCase();
   scannedImages = (entries || [])
     .filter((entry) => !entry.width || entry.width >= minWidth)
     .filter((entry) => !entry.height || entry.height >= minHeight)
+    .filter((entry) => {
+      if (!formatFilter) return true;
+      const lower = entry.src.toLowerCase();
+      const ext = lower.split("?")[0].split("#")[0];
+      if (formatFilter === "jpg") return ext.endsWith(".jpg") || ext.endsWith(".jpeg");
+      if (formatFilter === "png") return ext.endsWith(".png");
+      if (formatFilter === "webp") return ext.endsWith(".webp");
+      if (formatFilter === "gif") return ext.endsWith(".gif");
+      if (formatFilter === "svg") return ext.endsWith(".svg");
+      if (formatFilter === "avif") return ext.endsWith(".avif");
+      return true;
+    })
+    .filter((entry) => {
+      if (!domainFilter) return true;
+      try {
+        return new URL(entry.src, location.href).hostname.toLowerCase().includes(domainFilter);
+      } catch {
+        return false;
+      }
+    })
     .map((entry, index) => ({ ...entry, index, selected: true }));
   renderScanResults();
   status(scannedImages.length ? `Found ${scannedImages.length} matching images` : "No matching page images found");
@@ -259,14 +283,21 @@ function updateScanSummary() {
   importButton.textContent = selected ? `Import ${selected} selected` : "Import selected";
 }
 
-async function importSelectedImages() {
+async function importSelectedImages(entriesToImport = undefined) {
   const tab = await activeTab();
-  const selected = scannedImages.filter((entry) => entry.selected);
+  const selected = entriesToImport || scannedImages.filter((entry) => entry.selected);
   if (!selected.length) return;
+  batchCancelled = false;
+  failedImages = [];
   importButton.disabled = true;
+  const cancelButton = document.getElementById("cancelImport");
+  const retryButton = document.getElementById("retryImport");
+  cancelButton.style.display = "block";
+  retryButton.style.display = "none";
   let imported = 0;
   let failed = 0;
   for (const [index, entry] of selected.entries()) {
+    if (batchCancelled) break;
     status(`Importing ${index + 1}/${selected.length}…`);
     try {
       if (entry.src.startsWith("data:image/")) {
@@ -281,11 +312,39 @@ async function importSelectedImages() {
       imported += 1;
     } catch (error) {
       failed += 1;
+      failedImages.push(entry);
       console.warn("Aerie batch image import failed", entry.src, error);
     }
   }
-  status(`Batch import complete: ${imported} imported, ${failed} failed`);
+  cancelButton.style.display = "none";
+  if (failedImages.length) {
+    retryButton.style.display = "block";
+    retryButton.textContent = `Retry ${failedImages.length} failed`;
+  }
+  status(batchCancelled
+    ? `Batch import cancelled: ${imported} imported, ${failed} failed`
+    : `Batch import complete: ${imported} imported, ${failed} failed`);
   importButton.disabled = false;
+}
+
+async function saveDroppedData(dataTransfer) {
+  const uri = (dataTransfer.getData("text/uri-list") || "").split(/\r?\n/).find((line) => /^https?:/i.test(line));
+  const html = dataTransfer.getData("text/html") || "";
+  const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+  let target = uri || (match && match[1]);
+  if (!target) {
+    const plain = (dataTransfer.getData("text/plain") || "").trim();
+    if (/^https?:\/\//i.test(plain)) target = plain;
+  }
+  if (!target) throw new Error("Drop an http(s) image URL, link or text URL");
+  const tab = await activeTab();
+  status("Saving dropped item…");
+  if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|$)/i.test(target)) {
+    await post("/api/item/addFromURL", { url: target, websiteUrl: tab.url || "" });
+  } else {
+    await post("/api/item/addBookmark", { url: target, name: tab.title || target });
+  }
+  status("Dropped item saved to Aerie");
 }
 
 async function checkApi() {
@@ -335,5 +394,29 @@ selectNoneButton.addEventListener("click", () => {
 });
 importButton.addEventListener("click", () => {
   importSelectedImages().catch((error) => status(error.message));
+});
+document.getElementById("cancelImport").addEventListener("click", () => {
+  batchCancelled = true;
+  status("Cancelling batch import after current image…");
+});
+document.getElementById("retryImport").addEventListener("click", () => {
+  const retry = failedImages.slice();
+  importSelectedImages(retry).catch((error) => status(error.message));
+});
+for (const id of ["minWidth", "minHeight", "formatFilter", "domainFilter"]) {
+  document.getElementById(id).addEventListener("change", () => {
+    if (scannedImages.length) scanPageImages().catch((error) => status(error.message));
+  });
+}
+const dropzone = document.getElementById("dropzone");
+dropzone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropzone.classList.add("dragover");
+});
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropzone.classList.remove("dragover");
+  saveDroppedData(event.dataTransfer).catch((error) => status(error.message));
 });
 checkApi();

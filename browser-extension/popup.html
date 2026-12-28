@@ -29,6 +29,12 @@
   .meta { color: #858c98; font-size: 10px; margin-top: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #import { width: 100%; margin-top: 8px; display: none; }
   #status { min-height: 18px; margin-top: 9px; color: #68707d; overflow-wrap: anywhere; }
+  #dropzone { border: 1px dashed #b8c1cf; border-radius: 9px; padding: 9px; text-align: center; color: #68707d; font-size: 11px; margin: 8px 0; background: #fbfcfe; }
+  #dropzone.dragover { border-color: #2f6df6; background: #eef4ff; color: #1d4fbe; }
+  .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+  select { box-sizing: border-box; width: 100%; margin-top: 2px; border: 1px solid #d9dce3; border-radius: 7px; padding: 5px; background: white; }
+  #cancelImport { display: none; margin-top: 6px; width: 100%; }
+  #retryImport { display: none; margin-top: 6px; width: 100%; }
 </style>
 </head>
 <body>
@@ -49,9 +55,27 @@
     <label>Min height<input id="minHeight" type="number" min="0" value="80"></label>
     <button id="selectAll" disabled>Select all</button>
   </div>
+  <div class="filters">
+    <label>Format
+      <select id="formatFilter">
+        <option value="">Any format</option>
+        <option value="jpg">JPEG</option>
+        <option value="png">PNG</option>
+        <option value="webp">WebP</option>
+        <option value="gif">GIF</option>
+        <option value="svg">SVG</option>
+        <option value="avif">AVIF</option>
+      </select>
+    </label>
+    <label>Domain contains
+      <input id="domainFilter" type="text" placeholder="example.com">
+    </label>
+  </div>
   <div class="toolbar"><span id="summary">No image scan yet</span><button id="selectNone" disabled>None</button></div>
   <div id="images"></div>
   <button id="import" class="primary" disabled>Import selected</button>
+  <button id="cancelImport">Cancel batch import</button>
+  <button id="retryImport">Retry failed images</button>
   <div id="status">Checking local Aerie API…</div>
   <script src="popup.js"></script>
 </body>
