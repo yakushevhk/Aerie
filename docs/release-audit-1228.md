@@ -25,7 +25,7 @@ No protected Eagle code or assets were copied into the repository. Eagle public 
 
 ## Git state, ancestry and diff hygiene
 
-Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`; branch was five normal commits ahead and zero behind:
+Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`; implementation source was five normal commits ahead and zero behind. The final audit branch additionally contains documentation/evidence and CI-trigger commits:
 
 1. `bdcb40f52e062e297cc2af9480555810dda02794` — zero-warning Clippy refactor/gate.
 2. `6f5410c35a549531496de46bbd75723a47ce3158` — archive/SQLite dependency security upgrades.
@@ -34,6 +34,8 @@ Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633
 5. `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862` — 10k library render responsiveness fix.
 
 The implementation diff touches only intended project files: CI, Cargo manifest/lock, README, parity documentation, and Rust source files. The final source commit intentionally changes only `src/library.rs`, `src/main.rs`, `src/app_library_state.rs` and `src/app_layout.rs` for the measured 10k responsiveness defect. No credentials, real account data, generated target output, protected Eagle assets, or unrelated files were found in the tracked diff. Token-like diff hits are validation logic in `src/security.rs`, not embedded secrets. Evidence files are synthetic screenshots/audit outputs under `docs/evidence/release/`.
+
+The branch workflow trigger was expanded to `devin/**` because the available GitHub token could not create a pull request (`Resource not accessible by personal access token`) and branch pushes previously had no hosted CI trigger. This expands CI coverage; it does not weaken or bypass any check.
 
 ## Reproducible clean verification
 
