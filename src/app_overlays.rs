@@ -1,4 +1,5 @@
 use crate::*;
+use gpui_base::FocusTrapElement;
 
 impl Aerie {
     pub(crate) fn advanced_filters_overlay(
@@ -11,6 +12,7 @@ impl Aerie {
         Some(
             div()
                 .id("advanced-filters-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
@@ -25,8 +27,14 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("advanced-filters-dialog")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Advanced filters"))
                         .w(px(720.0))
+                        .max_w(relative(0.94))
                         .h(px(520.0))
+                        .max_h(relative(0.9))
                         .rounded_xl()
                         .bg(rgb(th(0xffffff, 0x24262d)))
                         .border_1()
@@ -104,7 +112,8 @@ impl Aerie {
                                             cx.notify();
                                         })),
                                 ),
-                        ),
+                        )
+                        .focus_trap("advanced-filters-trap", &self.modal_focus),
                 ),
         )
     }
@@ -134,6 +143,10 @@ impl Aerie {
                         let query_value = query.clone();
                         h_flex()
                             .id(SharedString::from(format!("quick-history-{index}")))
+                            .role(Role::Button)
+                            .aria_label(format!("Recent search: {query}"))
+                            .tab_index(0)
+                            .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                             .w_full()
                             .h(px(34.0))
                             .px_2()
@@ -142,11 +155,15 @@ impl Aerie {
                             .cursor_pointer()
                             .hover(|row| row.bg(rgb(th(0xf1f4fa, 0x2d3542))))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.quick_query = query_value.clone();
-                                this.quick_search_input.update(cx, |input, cx| {
-                                    input.set_value(query_value.clone(), window, cx)
-                                });
-                                cx.notify();
+                                this.apply_quick_history(query_value.clone(), window, cx);
+                            }))
+                            .on_key_down(cx.listener({
+                                let query_value = query.clone();
+                                move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                        this.apply_quick_history(query_value.clone(), window, cx);
+                                    }
+                                }
                             }))
                             .child(
                                 div()
@@ -184,6 +201,7 @@ impl Aerie {
         Some(
             div()
                 .id("quick-search-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
@@ -197,7 +215,36 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("quick-search-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal QuickSearch")
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            match event.keystroke.key.as_str() {
+                                "down" => {
+                                    let count = this.quick_search_results().len();
+                                    if count > 0 {
+                                        this.quick_search_selected =
+                                            (this.quick_search_selected + 1) % count;
+                                        cx.notify();
+                                    }
+                                }
+                                "up" => {
+                                    let count = this.quick_search_results().len();
+                                    if count > 0 {
+                                        this.quick_search_selected =
+                                            (this.quick_search_selected + count - 1) % count;
+                                        cx.notify();
+                                    }
+                                }
+                                "escape" => {
+                                    this.close_top_modal(window, cx);
+                                }
+                                _ => {}
+                            }
+                        }))
+                        .role(Role::Dialog)
+                        .aria_label(tr("Quick search"))
                         .w(px(560.0))
+                        .max_w(relative(0.94))
                         .max_h(px(520.0))
                         .gap_2()
                         .p_3()
@@ -216,16 +263,37 @@ impl Aerie {
                                     let id = asset.id.clone();
                                     h_flex()
                                         .id(SharedString::from(format!("quick-result-{index}")))
+                                        .role(Role::Button)
+                                        .aria_label(format!("Open {} {}", asset.name, asset.kind()))
+                                        .tab_index(0)
+                                        .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                                         .w_full()
                                         .h(px(42.0))
                                         .px_2()
                                         .rounded_md()
                                         .items_center()
                                         .gap_2()
+                                        .bg(if self.quick_search_selected == index {
+                                            rgb(th(0xe8eefc, 0x2d466f))
+                                        } else {
+                                            rgb(th(0xffffff, 0x24262d)).opacity(0.0)
+                                        })
+                                        .aria_selected(self.quick_search_selected == index)
                                         .cursor_pointer()
                                         .hover(|row| row.bg(rgb(th(0xf1f4fa, 0x2d3542))))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.select_quick_result(id.clone(), cx)
+                                        }))
+                                        .on_key_down(cx.listener({
+                                            let id = asset.id.clone();
+                                            move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                                if matches!(
+                                                    event.keystroke.key.as_str(),
+                                                    "enter" | "space"
+                                                ) {
+                                                    this.select_quick_result(id.clone(), cx)
+                                                }
+                                            }
                                         }))
                                         .child(
                                             div()
@@ -265,7 +333,8 @@ impl Aerie {
                                 })
                                 .collect::<Vec<_>>()
                         }),
-                ),
+                )
+                .focus_trap("quick-search-trap", &self.modal_focus),
         )
     }
 
@@ -289,6 +358,8 @@ impl Aerie {
         self.shortcut_editor_open = true;
         self.shortcut_status.clear();
         self.sync_shortcut_input(window, cx);
+        let handle = self.shortcut_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
         cx.notify();
     }
 
@@ -321,6 +392,22 @@ impl Aerie {
             self.shortcut_status = "Invalid GPUI keystroke syntax".into();
             cx.notify();
             return;
+        }
+        if !reset && !value.is_empty() {
+            let overrides = shortcut_overrides();
+            if let Some(conflict) = SHORTCUT_SPECS.iter().find(|candidate| {
+                candidate.action != spec.action
+                    && overrides
+                        .get(candidate.action)
+                        .cloned()
+                        .unwrap_or_else(|| candidate.default.to_string())
+                        .eq_ignore_ascii_case(&value)
+            }) {
+                self.shortcut_status =
+                    format!("Conflict: {} already uses {value}", tr(conflict.label));
+                cx.notify();
+                return;
+            }
         }
         let path = shortcut_overrides_path();
         let mut object = std::fs::read_to_string(&path)
@@ -367,9 +454,26 @@ impl Aerie {
         }
         let overrides = shortcut_overrides();
         let selected = SHORTCUT_SPECS.get(self.shortcut_action_index);
+        let filter = self
+            .shortcut_filter_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         let rows = SHORTCUT_SPECS
             .iter()
             .enumerate()
+            .filter(|(_, spec)| {
+                filter.is_empty()
+                    || spec.label.to_lowercase().contains(&filter)
+                    || spec.action.to_lowercase().contains(&filter)
+                    || overrides
+                        .get(spec.action)
+                        .cloned()
+                        .unwrap_or_else(|| spec.default.to_string())
+                        .to_lowercase()
+                        .contains(&filter)
+            })
             .map(|(index, spec)| {
                 let is_selected = index == self.shortcut_action_index;
                 let effective = overrides
@@ -393,7 +497,7 @@ impl Aerie {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_shortcut_action(index, window, cx)
                     }))
-                    .child(div().text_sm().child(spec.label))
+                    .child(div().text_sm().child(tr(spec.label)))
                     .child(
                         div()
                             .text_xs()
@@ -414,17 +518,30 @@ impl Aerie {
             .collect::<Vec<_>>();
         Some(
             div()
+                .id("shortcut-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.shortcut_editor_open = false;
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                }))
                 .child(
                     v_flex()
                         .id("shortcut-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Keyboard shortcuts"))
                         .w(px(560.0))
+                        .max_w(relative(0.94))
                         .h(px(620.0))
+                        .max_h(relative(0.92))
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -458,6 +575,7 @@ impl Aerie {
                                 .text_color(rgb(th(0x626873, 0xa0a7b2)))
                                 .child(tr("Select an action, edit its GPUI keystroke syntax, then save. Changes apply immediately and persist in shortcuts.json.")),
                         )
+                        .child(Input::new(&self.shortcut_filter_input).small())
                         .child(
                             v_flex()
                                 .id("shortcut-list")
@@ -477,7 +595,7 @@ impl Aerie {
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child(selected.map(|spec| spec.label).unwrap_or("Shortcut")),
+                                        .child(selected.map(|spec| tr(spec.label)).unwrap_or("Shortcut")),
                                 )
                                 .child(Input::new(&self.shortcut_input).small())
                                 .child(
@@ -525,7 +643,8 @@ impl Aerie {
                                         }),
                                 ),
                         ),
-                ),
+                )
+                .focus_trap("shortcut-trap", &self.modal_focus),
         )
     }
 
@@ -556,7 +675,7 @@ impl Aerie {
             Self::dependency_unavailable_message(
                 "soffice",
                 "Office layout preview",
-                "sudo apt install libreoffice-writer",
+                "sudo apt install libreoffice",
             )
         } else {
             Self::dependency_unavailable_message(
@@ -624,6 +743,7 @@ impl Aerie {
         Some(
             div()
                 .id("dependencies-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
@@ -637,7 +757,14 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("dependencies-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("System dependencies"))
                         .w(px(520.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -669,7 +796,8 @@ impl Aerie {
                                     })),
                             ),
                         ),
-                ),
+                )
+                .focus_trap("dependencies-trap", &self.modal_focus),
         )
     }
 
@@ -689,16 +817,31 @@ impl Aerie {
             .unwrap_or_else(|| "No hint".into());
         Some(
             div()
+                .id("password-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.password_folder = None;
+                    this.password_status.clear();
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                }))
                 .child(
                     v_flex()
                         .id("password-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(if protected { "Locked folder" } else { "Protect folder" })
                         .w(px(360.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -785,7 +928,8 @@ impl Aerie {
                                         })),
                                 ),
                         ),
-                ),
+                )
+                .focus_trap("password-trap", &self.modal_focus),
         )
     }
 }
@@ -807,6 +951,7 @@ impl Aerie {
         Some(
             div()
                 .id("replacement-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
@@ -817,7 +962,14 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("replacement-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Replace file?"))
                         .w(px(400.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -859,11 +1011,12 @@ impl Aerie {
                                         .xsmall()
                                         .label(tr("Cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cancel_file_replacement(cx)
+                                            this.cancel_file_replacement(cx);
                                         })),
                                 ),
                         ),
-                ),
+                )
+                .focus_trap("replacement-trap", &self.modal_focus),
         )
     }
 }
@@ -901,6 +1054,7 @@ impl Aerie {
         Some(
             div()
                 .id("specified-export-backdrop")
+                .key_context("Modal")
                 .absolute()
                 .inset_0()
                 .flex()
@@ -911,7 +1065,14 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("specified-export-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Export in specified format/dimension"))
                         .w(px(430.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -985,7 +1146,218 @@ impl Aerie {
                                         })),
                                 ),
                         ),
-                ),
+                )
+                .focus_trap("specified-export-trap", &self.modal_focus),
+        )
+    }
+
+    pub(crate) fn duplicate_import_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let (_, duplicates) = self.pending_import_duplicates.as_ref()?;
+        let total = duplicates.len();
+        let preview = duplicates
+            .iter()
+            .take(5)
+            .map(|duplicate| {
+                let source = duplicate
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                format!("{source} → already imported as {}", duplicate.existing_name)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(
+            div()
+                .id("duplicate-import-backdrop")
+                .key_context("Modal")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_import_duplicates(cx)))
+                .child(
+                    v_flex()
+                        .id("duplicate-import-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::AlertDialog)
+                        .aria_label("Duplicate files found")
+                        .w(px(520.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("Duplicate files found ({total})")),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(th(0x3d4450, 0xc8ced8)))
+                                .child("These files match assets already in the library. Reuse the existing assets or keep both copies."),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x626873, 0xa0a7b2)))
+                                .child(preview),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("duplicate-import-cancel")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_import_duplicates(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("duplicate-import-keep")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Keep both"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.resolve_import_duplicates(
+                                                aerie::library::DuplicateImportPolicy::KeepBoth,
+                                                cx,
+                                            )
+                                        })),
+                                )
+                                .child(
+                                    Button::new("duplicate-import-reuse")
+                                        .primary()
+                                        .xsmall()
+                                        .label(tr("Use existing"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.resolve_import_duplicates(
+                                                aerie::library::DuplicateImportPolicy::ReuseExisting,
+                                                cx,
+                                            )
+                                        })),
+                                ),
+                        ),
+                )
+                .focus_trap("duplicate-import-trap", &self.modal_focus),
+        )
+    }
+
+    pub(crate) fn delete_confirmation_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let ids = self.pending_delete_ids.as_ref()?;
+        let count = ids.len();
+        let names = ids
+            .iter()
+            .filter_map(|id| {
+                self.assets
+                    .iter()
+                    .find(|asset| &asset.id == id)
+                    .map(|asset| asset.name.clone())
+            })
+            .collect::<Vec<_>>();
+        let preview = if names.is_empty() {
+            String::new()
+        } else {
+            let shown = names.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+            if names.len() > 4 {
+                format!("{shown} … +{} more", names.len() - 4)
+            } else {
+                shown
+            }
+        };
+        Some(
+            div()
+                .id("delete-confirm-backdrop")
+                .key_context("Modal")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.55))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_remove_forever(cx)))
+                .child(
+                    v_flex()
+                        .id("delete-confirm-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::AlertDialog)
+                        .aria_label(tr("Delete permanently?"))
+                        .w(px(440.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.92))
+                        .overflow_y_scroll()
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if count == 1 {
+                                    tr("Delete permanently?").to_string()
+                                } else {
+                                    format!("{} ({count})", tr("Delete permanently?"))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(th(0x3d4450, 0xc8ced8)))
+                                .child(format!(
+                                    "{} {}",
+                                    tr("This cannot be undone. Files, thumbnails, metadata, edit history, embeddings and sidecars will be removed:"),
+                                    preview
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("delete-confirm-cancel")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_remove_forever(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-confirm-confirm")
+                                        .danger()
+                                        .xsmall()
+                                        .label(tr("Delete forever"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_remove_forever(cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .focus_trap("delete-confirm-trap", &self.modal_focus),
         )
     }
 }

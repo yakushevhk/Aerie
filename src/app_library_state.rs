@@ -228,6 +228,13 @@ impl Aerie {
                 HashSet::new()
             };
         let locked_folders = self.locked_folder_names();
+        let search_query = self.query.trim().to_string();
+        let search_state = if search_query.is_empty() {
+            None
+        } else {
+            let ai_prefix = search_query.to_ascii_lowercase().starts_with("ai:");
+            Some((ai_prefix, self.search_cache_for(&search_query)))
+        };
         let annotations = self
             .library
             .as_ref()
@@ -361,7 +368,29 @@ impl Aerie {
                         asset.rating == rating
                     })
             })
-            .filter(|asset| self.matches_query(asset))
+            .filter(|asset| match &search_state {
+                None => true,
+                Some((true, _)) => self.matches_query(asset),
+                Some((false, cache)) => {
+                    if cache
+                        .candidates
+                        .as_ref()
+                        .is_some_and(|candidates| !candidates.contains(&asset.id))
+                    {
+                        return false;
+                    }
+                    let ai_match = |asset: &Asset, key: &str| self.ai_query_match(asset, key);
+                    let similar_match =
+                        |asset: &Asset, reference: &str| self.similar_asset_match(asset, reference);
+                    aerie::search_query::evaluate_query(
+                        &cache.expr,
+                        asset,
+                        &cache.comments,
+                        &ai_match,
+                        &similar_match,
+                    )
+                }
+            })
             .filter(|asset| {
                 self.selected_color.as_ref().is_none_or(|color| {
                     palette_color_similarity_match_with_accuracy(
@@ -758,6 +787,23 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn apply_quick_history(
+        &mut self,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quick_query = query.clone();
+        self.quick_search_selected = 0;
+        self.quick_search_input
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        if let Some(asset) = self.quick_search_results().first().cloned() {
+            self.select_quick_result(asset.id, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn on_quick_search_open(
         &mut self,
         _: &QuickSearchOpen,
@@ -765,6 +811,7 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         self.quick_search_open = true;
+        self.quick_search_selected = 0;
         let handle = self.quick_search_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -859,6 +906,45 @@ impl Aerie {
             return true;
         };
         scores.contains_key(&asset.id)
+    }
+
+    pub(crate) fn search_cache_for(&self, query: &str) -> Rc<SearchCache> {
+        if let Some((cached_query, cache)) = self.search_cache.borrow().as_ref()
+            && cached_query == query
+        {
+            return cache.clone();
+        }
+        let expr = aerie::search_query::parse_query(query);
+        let candidates = self
+            .library
+            .as_ref()
+            .and_then(|library| library.search_candidates(&expr).ok())
+            .flatten();
+        let comments = self
+            .library
+            .as_ref()
+            .and_then(|library| library.comment_text_map().ok())
+            .unwrap_or_default();
+        let cache = Rc::new(SearchCache {
+            expr,
+            candidates,
+            comments,
+        });
+        *self.search_cache.borrow_mut() = Some((query.to_string(), cache.clone()));
+        cache
+    }
+
+    pub(crate) fn similar_asset_match(&self, asset: &Asset, reference_id: &str) -> bool {
+        let Some(reference) = self
+            .assets
+            .iter()
+            .find(|candidate| candidate.id == reference_id)
+        else {
+            return false;
+        };
+        self.library
+            .as_ref()
+            .is_some_and(|library| library.assets_are_similar(reference, asset))
     }
 
     pub(crate) fn matches_query(&self, asset: &Asset) -> bool {
@@ -1057,6 +1143,19 @@ impl Aerie {
         self.locked_folder_names().contains(folder)
     }
 
+    pub(crate) fn open_password_prompt(
+        &mut self,
+        folder: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.password_folder = Some(folder);
+        self.password_status.clear();
+        let handle = self.password_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
     pub(crate) fn unlock_password_folder(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.password_folder.clone() else {
             return;
@@ -1250,7 +1349,9 @@ impl Aerie {
                 }
             }
         }
-        counts.into_iter().collect()
+        let mut entries = counts.into_iter().collect::<Vec<_>>();
+        entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        entries
     }
 
     pub(crate) fn palette_counts(&self) -> Vec<(String, usize)> {
@@ -1268,6 +1369,16 @@ impl Aerie {
         colors
     }
 
+    pub(crate) fn reload_assets_if_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let signature = database_change_signature(&library.root);
+        if signature != self.library_change_signature {
+            self.reload_assets(cx);
+        }
+    }
+
     pub(crate) fn reload_assets(&mut self, cx: &mut Context<Self>) {
         let shared_root = self.library_root.read().ok().map(|root| root.clone());
         if let Some(shared_root) = shared_root {
@@ -1279,6 +1390,7 @@ impl Aerie {
                 self.stop_playback();
                 match Library::open(shared_root.clone()) {
                     Ok(library) => {
+                        self.library_error = None;
                         let preferences = load_preferences(&library.root);
                         let theme = preferences_interface_theme(&preferences);
                         set_interface_theme(theme);
@@ -1288,7 +1400,20 @@ impl Aerie {
                         self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
                         self.exact_rating = preferences.exact_rating;
                         self.card_width = preferences.card_width.unwrap_or(176.0);
-                        self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                        self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Waterfall);
+                        self.auto_import_enabled = preferences.auto_import_enabled.unwrap_or(false);
+                        self.local_api_enabled = preferences.local_api_enabled.unwrap_or(false);
+                        self.cache_budget_mb =
+                            preferences.cache_budget_mb.unwrap_or(1024).clamp(64, 8192);
+                        self.playback_volume =
+                            preferences.playback_volume.unwrap_or(1.0).clamp(0.0, 1.5);
+                        self.playback_speed =
+                            preferences.playback_speed.unwrap_or(1.0).clamp(0.25, 4.0);
+                        self.video_loop = preferences.video_loop.unwrap_or(false);
+                        self.preview_grayscale = preferences.preview_grayscale.unwrap_or(false);
+                        self.thumbnail_background = preferences
+                            .thumbnail_background
+                            .unwrap_or(ThumbnailBackground::None);
                         self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                         self.show_inspector = preferences.show_inspector.unwrap_or(true);
                         self.show_card_names = preferences.show_card_names.unwrap_or(true);
@@ -1312,6 +1437,7 @@ impl Aerie {
                         self.selected_assets.clear();
                     }
                     Err(error) => {
+                        self.library_error = Some(format!("{error:#}"));
                         self.status = format!("Library open failed: {error:#}");
                         cx.notify();
                         return;
@@ -1347,6 +1473,12 @@ impl Aerie {
                 Err(error) => self.status = format!("Could not reload library: {error:#}"),
             }
         }
+        *self.search_cache.borrow_mut() = None;
+        self.library_change_signature = self
+            .library
+            .as_ref()
+            .map(|library| database_change_signature(&library.root))
+            .unwrap_or(0);
         cx.notify();
     }
     pub(crate) fn reorder_manual_assets(

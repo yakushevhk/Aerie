@@ -337,6 +337,12 @@ impl Aerie {
             .unwrap_or_default();
         self.notes_input
             .update(cx, |input, cx| input.set_value(notes, window, cx));
+        let url = self
+            .selected()
+            .map(|asset| asset.url.clone())
+            .unwrap_or_default();
+        self.url_edit_input
+            .update(cx, |input, cx| input.set_value(url, window, cx));
         let name = self
             .selected()
             .map(|asset| asset.name.clone())
@@ -558,26 +564,14 @@ impl Aerie {
         for (index, id) in ids.iter().enumerate() {
             if let Some(asset_index) = self.assets.iter().position(|asset| &asset.id == id) {
                 let asset = &mut self.assets[asset_index];
-                let original_stem = asset
-                    .name
-                    .strip_suffix(&format!(".{}", asset.extension))
-                    .unwrap_or(&asset.name);
-                let mut name = pattern
-                    .replace("{name}", original_stem)
-                    .replace("{ext}", &asset.extension)
-                    .replace("{index}", &(index + 1).to_string());
-                let numbered = regex::Regex::new(r"\{n(?::(\d+))?\}")
-                    .unwrap()
-                    .replace_all(&name, |captures: &regex::Captures<'_>| {
-                        let width = captures
-                            .get(1)
-                            .and_then(|capture| capture.as_str().parse::<usize>().ok())
-                            .unwrap_or(0);
-                        format!("{:0width$}", index + 1, width = width)
-                    })
-                    .to_string();
-                name = numbered;
-                if ids.len() > 1 && !pattern.contains("{n}") && !pattern.contains("{index}") {
+                let mut name =
+                    aerie::library::expand_rename_pattern(pattern.as_str(), asset, index);
+                if ids.len() > 1
+                    && !pattern.contains("{n}")
+                    && !pattern.contains("{index}")
+                    && !pattern.contains("%N")
+                    && !pattern.contains('%')
+                {
                     let path = std::path::Path::new(&name);
                     let stem = path
                         .file_stem()
@@ -585,8 +579,8 @@ impl Aerie {
                         .unwrap_or(&name);
                     let extension = path.extension().and_then(|value| value.to_str());
                     name = match extension {
-                        Some(extension) => format!("{stem}-{}.{extension}", index + 1),
-                        None => format!("{name}-{}", index + 1),
+                        Some(extension) => format!("{stem}-{:02}.{extension}", index + 1),
+                        None => format!("{name}-{:02}", index + 1),
                     };
                 }
                 if std::path::Path::new(&name).extension().is_none() && !asset.extension.is_empty()
@@ -641,7 +635,7 @@ impl Aerie {
         if items.is_empty() {
             return div()
                 .text_xs()
-                .text_color(rgb(th(0x969aa3, 0xaab1bc)))
+                .text_color(rgb(th(0x626873, 0xaab1bc)))
                 .child(tr("None yet"))
                 .into_any_element();
         }
@@ -650,11 +644,19 @@ impl Aerie {
             .gap_1()
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let value = item.clone();
+                let value_click = value.clone();
                 div()
                     .id((
                         "editable-badge",
                         if is_tag { index } else { index + 10_000 },
                     ))
+                    .role(Role::Button)
+                    .aria_label(format!(
+                        "Remove {} {item}",
+                        if is_tag { "tag" } else { "folder" }
+                    ))
+                    .tab_index(0)
+                    .focus(|badge| badge.border_1().border_color(rgb(0x2f68dd)))
                     .px_2()
                     .h(px(22.0))
                     .rounded_full()
@@ -671,9 +673,18 @@ impl Aerie {
                     .child(format!("{item} ×"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if is_tag {
-                            this.remove_tag(value.clone(), cx);
+                            this.remove_tag(value_click.clone(), cx);
                         } else {
-                            this.remove_folder(value.clone(), cx);
+                            this.remove_folder(value_click.clone(), cx);
+                        }
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            if is_tag {
+                                this.remove_tag(value.clone(), cx);
+                            } else {
+                                this.remove_folder(value.clone(), cx);
+                            }
                         }
                     }))
             }))
@@ -691,7 +702,7 @@ impl Aerie {
         cx.notify();
     }
 
-    pub(crate) fn open_specified_export(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_specified_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raster_count = self
             .selected_ids()
             .iter()
@@ -702,6 +713,8 @@ impl Aerie {
             self.status = "Select at least one raster image to export".into();
         } else {
             self.specified_export_open = true;
+            let handle = self.specified_export_size_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
             self.status = format!("Custom export · {raster_count} raster images");
         }
         cx.notify();
@@ -1177,6 +1190,38 @@ impl Aerie {
     pub(crate) fn save_notes(&mut self, cx: &mut Context<Self>) {
         let notes = self.notes_input.read(cx).value().to_string();
         self.mutate_selected(cx, |asset| asset.notes = notes.clone());
+    }
+
+    pub(crate) fn save_selected_url(&mut self, cx: &mut Context<Self>) {
+        let value = self.url_edit_input.read(cx).value().trim().to_string();
+        if !value.is_empty() {
+            let Ok(parsed) = url::Url::parse(&value) else {
+                self.status = "Invalid URL · use an http(s) URL".into();
+                cx.notify();
+                return;
+            };
+            if !matches!(parsed.scheme(), "http" | "https") {
+                self.status = "Only http(s) URLs can be saved".into();
+                cx.notify();
+                return;
+            }
+        }
+        self.mutate_selected(cx, |asset| asset.url = value.clone());
+        self.status = if value.is_empty() {
+            "Cleared source URL".into()
+        } else {
+            format!("Saved source URL · {value}")
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn clear_selected_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.url_edit_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.mutate_selected(cx, |asset| asset.url.clear());
+        self.status = "Cleared source URL".into();
+        cx.notify();
     }
 
     pub(crate) fn find_similar_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1753,7 +1798,7 @@ impl Aerie {
                                     app.exact_rating = preferences.exact_rating;
                                     app.card_width = preferences.card_width.unwrap_or(176.0);
                                     app.layout_mode =
-                                        preferences.layout_mode.unwrap_or(LayoutMode::Grid);
+                                        preferences.layout_mode.unwrap_or(LayoutMode::Waterfall);
                                     app.show_sidebar = preferences.show_sidebar.unwrap_or(true);
                                     app.show_inspector = preferences.show_inspector.unwrap_or(true);
                                     app.show_card_names =

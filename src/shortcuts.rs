@@ -31,6 +31,8 @@ pub mod actions {
             FocusHeightFilter,
             PasteImport,
             QuickSearchOpen,
+            QuickSearchNext,
+            QuickSearchPrevious,
             ToggleFilterPanel,
             ResetFilterPanel,
             CopyTagsShortcut,
@@ -553,6 +555,42 @@ pub fn register_key_bindings(cx: &mut gpui_kit::App) {
         .into_iter()
         .flatten(),
     );
+    // Active modal panels set the "Modal" key context so Escape closes the
+    // topmost dialog even while a text input has focus (the normal
+    // ClosePreview binding is intentionally suppressed while Input is active).
+    cx.bind_keys([
+        KeyBinding::new(
+            "up",
+            QuickSearchPrevious,
+            Some("Aerie && Modal && QuickSearch"),
+        ),
+        KeyBinding::new(
+            "down",
+            QuickSearchNext,
+            Some("Aerie && Modal && QuickSearch"),
+        ),
+        KeyBinding::new("d", NextAsset, Some("Aerie && !Input")),
+        KeyBinding::new("a", PreviousAsset, Some("Aerie && !Input")),
+        KeyBinding::new("enter", TogglePreview, Some("Aerie && !Input")),
+        KeyBinding::new("ctrl-r", RenameSelection, Some("Aerie && !Input")),
+    ]);
+    if !overrides
+        .get("ClosePreview")
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        let modal_escape = overrides
+            .get("ClosePreview")
+            .cloned()
+            .unwrap_or_else(|| "escape".to_string());
+        let modal_escape: &'static str = Box::leak(modal_escape.into_boxed_str());
+        if gpui_kit::Keystroke::parse(modal_escape).is_ok() {
+            cx.bind_keys([KeyBinding::new(
+                modal_escape,
+                ClosePreview,
+                Some("Aerie && Modal"),
+            )]);
+        }
+    }
 }
 
 pub struct ShortcutSpec {

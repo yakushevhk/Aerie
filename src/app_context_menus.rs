@@ -11,8 +11,14 @@ impl Aerie {
                     label: &'static str,
                     action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
                     cx: &mut Context<Self>| {
+            let action_click = action.clone();
+            let action_key = action;
             div()
                 .id(key)
+                .role(Role::MenuItem)
+                .aria_label(tr(label))
+                .tab_index(0)
+                .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                 .w_full()
                 .h(px(30.0))
                 .px_3()
@@ -26,9 +32,18 @@ impl Aerie {
                 .child(tr(label))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.catalog_context_menu = None;
-                    action(this, window, cx);
+                    action_click(this, window, cx);
                     cx.notify();
                 }))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.catalog_context_menu = None;
+                            action_key(this, window, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
                 .into_any_element()
         };
         let mut items = Vec::new();
@@ -38,10 +53,8 @@ impl Aerie {
                 items.push(item(
                     "catalog-folder-password",
                     "Protect / unlock…",
-                    Rc::new(move |this, _, cx| {
-                        this.password_folder = Some(password_folder.clone());
-                        this.password_status.clear();
-                        cx.notify();
+                    Rc::new(move |this, window, cx| {
+                        this.open_password_prompt(password_folder.clone(), window, cx);
                     }),
                     cx,
                 ));
@@ -182,6 +195,9 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("catalog-context-menu")
+                        .role(Role::Menu)
+                        .aria_label("Folder actions")
+                        .key_context("Modal")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
@@ -215,8 +231,14 @@ impl Aerie {
                     label: &'static str,
                     action: std::rc::Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
                     cx: &mut Context<Self>| {
+            let action_click = action.clone();
+            let action_key = action;
             div()
                 .id(key)
+                .role(Role::MenuItem)
+                .aria_label(tr(label))
+                .tab_index(0)
+                .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                 .w_full()
                 .h(px(30.0))
                 .px_3()
@@ -231,15 +253,30 @@ impl Aerie {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.asset_context_menu = None;
                     this.asset_context_menu_section = None;
-                    action(this, window, cx);
+                    action_click(this, window, cx);
                     cx.notify();
                 }))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.asset_context_menu = None;
+                            this.asset_context_menu_section = None;
+                            action_key(this, window, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
                 .into_any_element()
         };
         let section =
             |key: &'static str, label: &'static str, active: bool, cx: &mut Context<Self>| {
                 div()
                     .id(key)
+                    .role(Role::Button)
+                    .aria_label(tr(label))
+                    .aria_expanded(active)
+                    .tab_index(0)
+                    .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                     .w_full()
                     .h(px(30.0))
                     .px_3()
@@ -260,6 +297,12 @@ impl Aerie {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.asset_context_menu_section = if active { None } else { Some(key) };
                         cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.asset_context_menu_section = if active { None } else { Some(key) };
+                            cx.notify();
+                        }
                     }))
                     .into_any_element()
             };
@@ -579,6 +622,9 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("asset-context-menu")
+                        .role(Role::Menu)
+                        .aria_label("Asset actions")
+                        .key_context("Modal")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
@@ -728,7 +774,7 @@ impl Aerie {
                         .child(item(
                             "context-export-format",
                             "Export in Specified Format/Dimension …",
-                            Rc::new(|this, _, cx| this.open_specified_export(cx)),
+                            Rc::new(|this, window, cx| this.open_specified_export(window, cx)),
                             cx,
                         ))
                         .child(item(

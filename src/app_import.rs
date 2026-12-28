@@ -47,15 +47,89 @@ impl Aerie {
             cx.notify();
             return;
         }
+        self.status = format!("Checking {} paths for duplicates…", paths.len());
+        cx.notify();
+        let check_paths = paths.clone();
+        let task = cx.background_spawn(async move {
+            let library = Library::open(root)?;
+            library.find_import_duplicates(&check_paths)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| match result {
+                Ok(duplicates) if !duplicates.is_empty() => {
+                    app.status = format!(
+                        "{} duplicate file(s) already in the library · choose how to import",
+                        duplicates.len()
+                    );
+                    app.pending_import_duplicates = Some((paths, duplicates));
+                    cx.notify();
+                }
+                Ok(_) => app.start_import_paths(
+                    paths,
+                    aerie::library::DuplicateImportPolicy::KeepBoth,
+                    cx,
+                ),
+                Err(error) => {
+                    app.status = format!("Duplicate check failed; importing: {error:#}");
+                    app.start_import_paths(
+                        paths,
+                        aerie::library::DuplicateImportPolicy::KeepBoth,
+                        cx,
+                    );
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn resolve_import_duplicates(
+        &mut self,
+        policy: aerie::library::DuplicateImportPolicy,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((paths, _duplicates)) = self.pending_import_duplicates.take() else {
+            return;
+        };
+        self.start_import_paths(paths, policy, cx);
+    }
+
+    pub(crate) fn cancel_import_duplicates(&mut self, cx: &mut Context<Self>) {
+        self.pending_import_duplicates = None;
+        self.status = "Import cancelled".into();
+        cx.notify();
+    }
+
+    pub(crate) fn start_import_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        policy: aerie::library::DuplicateImportPolicy,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
+            self.status = "Library is not available".into();
+            cx.notify();
+            return;
+        };
+        if self.import_control.is_some() {
+            self.status = "An import is already running".into();
+            cx.notify();
+            return;
+        }
         let control = Arc::new(ImportControl::default());
         self.import_control = Some(control.clone());
         self.import_errors.clear();
         self.status = format!("Importing {} paths…", paths.len());
         cx.notify();
         let task_control = control.clone();
+        let options = aerie::library::ImportOptions {
+            preserve_folders: true,
+            duplicate_policy: policy,
+        };
         let task = cx.background_spawn(async move {
             let mut library = Library::open(root)?;
-            library.import_paths_with_control(&paths, Some(task_control))
+            library.import_paths_with_options(&paths, Some(task_control), options)
         });
         let progress_control = control.clone();
         cx.spawn(async move |this, cx| {
@@ -102,16 +176,21 @@ impl Aerie {
                             Vec::new()
                         };
                         app.import_errors = report.errors.iter().take(20).cloned().collect();
+                        let reused = if report.reused > 0 {
+                            format!(" · {} reused", report.reused)
+                        } else {
+                            String::new()
+                        };
                         app.status = if report.cancelled {
                             format!(
                                 "Import cancelled · {} imported · {} skipped",
                                 report.imported, report.skipped
                             )
                         } else if report.failed == 0 {
-                            format!("Imported {} assets", report.imported)
+                            format!("Imported {} assets{reused}", report.imported)
                         } else {
                             format!(
-                                "Imported {} assets · {} failed",
+                                "Imported {} assets{reused} · {} failed",
                                 report.imported, report.failed
                             )
                         };
@@ -119,8 +198,14 @@ impl Aerie {
                         if let Some(first) = report.assets.first() {
                             app.selected_asset = Some(first.id.clone());
                         }
+                        if !app.pending_urls_after_import.is_empty() && app.import_control.is_none()
+                        {
+                            let urls = std::mem::take(&mut app.pending_urls_after_import);
+                            app.start_url_imports(urls, cx);
+                        }
                     }
                     Err(error) => {
+                        app.pending_urls_after_import.clear();
                         app.status = format!("Import failed: {error:#}");
                         cx.notify();
                     }
@@ -210,10 +295,13 @@ impl Aerie {
     }
 
     pub(crate) fn scan_auto_import(&mut self, cx: &mut Context<Self>) {
-        let Some(library) = self.library.as_mut() else {
+        if !self.auto_import_enabled || self.auto_import_running {
+            return;
+        }
+        let Some(library_root) = self.library.as_ref().map(|library| library.root.clone()) else {
             return;
         };
-        let directory = auto_import_dir(&library.root);
+        let directory = auto_import_dir(&library_root);
         if std::fs::create_dir_all(&directory).is_err() {
             return;
         }
@@ -265,36 +353,84 @@ impl Aerie {
         if stable.is_empty() {
             return;
         }
-        let mut imported = 0;
-        let mut failed = 0;
-        for path in stable.into_iter().take(8) {
-            match library.import_paths(std::slice::from_ref(&path)) {
-                Ok(report) if report.imported > 0 => {
-                    imported += report.imported;
-                    let _ = std::fs::remove_file(&path);
-                    self.auto_import_seen.remove(&path);
+        let batch = stable.into_iter().take(8).collect::<Vec<_>>();
+        self.auto_import_running = true;
+        let log_directory = directory.clone();
+        let task = cx.background_spawn(async move {
+            let mut library = Library::open(library_root)?;
+            let mut imported = 0usize;
+            let mut failed = 0usize;
+            let mut remove_paths = Vec::new();
+            for path in batch {
+                match library.import_paths_with_options(
+                    std::slice::from_ref(&path),
+                    None,
+                    aerie::library::ImportOptions {
+                        preserve_folders: false,
+                        duplicate_policy: aerie::library::DuplicateImportPolicy::ReuseExisting,
+                    },
+                ) {
+                    Ok(report) if report.imported + report.reused > 0 => {
+                        imported += report.imported + report.reused;
+                        if std::fs::remove_file(&path).is_ok() {
+                            remove_paths.push(path);
+                        }
+                    }
+                    Ok(_) => failed += 1,
+                    Err(_) => failed += 1,
                 }
-                Ok(report) => {
-                    failed += report.failed.max(1);
-                }
-                Err(_) => failed += 1,
             }
-        }
-        if imported > 0 || failed > 0 {
-            self.reload_assets(cx);
-            self.status = if failed > 0 {
-                format!(
-                    "Auto-imported {imported} file(s) · {failed} failed · {}",
-                    directory.display()
-                )
+            anyhow::Ok((imported, failed, remove_paths, log_directory))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.auto_import_running = false;
+                match result {
+                    Ok((imported, failed, removed, directory)) if imported > 0 || failed > 0 => {
+                        for path in removed {
+                            app.auto_import_seen.remove(&path);
+                        }
+                        app.status = if failed > 0 {
+                            format!(
+                                "Auto-imported {imported} file(s) · {failed} failed · {}",
+                                directory.display()
+                            )
+                        } else {
+                            format!(
+                                "Auto-imported {imported} file(s) · drop files in {}",
+                                directory.display()
+                            )
+                        };
+                        app.reload_assets(cx);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        app.status = format!("Auto-import failed: {error:#}");
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle_auto_import(&mut self, cx: &mut Context<Self>) {
+        self.auto_import_enabled = !self.auto_import_enabled;
+        self.save_preferences();
+        self.status = if self.auto_import_enabled {
+            if let Some(library) = &self.library {
+                let directory = auto_import_dir(&library.root);
+                let _ = std::fs::create_dir_all(&directory);
+                format!("Auto-import enabled · {}", directory.display())
             } else {
-                format!(
-                    "Auto-imported {imported} file(s) · drop files in {}",
-                    directory.display()
-                )
-            };
-            cx.notify();
-        }
+                "Auto-import enabled".into()
+            }
+        } else {
+            "Auto-import disabled".into()
+        };
+        cx.notify();
     }
 
     pub(crate) fn import_clipboard_image(
@@ -339,47 +475,129 @@ impl Aerie {
     }
 
     pub(crate) fn import_url(&mut self, cx: &mut Context<Self>) {
-        let url = self.url_input.read(cx).value().trim().to_string();
-        if url.is_empty() {
+        let text = self.url_input.read(cx).value().trim().to_string();
+        let urls = text
+            .split(|character: char| character.is_whitespace() || character == ',')
+            .map(str::trim)
+            .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if urls.is_empty() {
+            self.status = "Enter at least one http(s) URL".into();
+            cx.notify();
             return;
         }
-        self.start_url_import(url, cx);
+        self.start_url_imports(urls, cx);
     }
 
-    pub(crate) fn start_url_import(&mut self, url: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_url_imports(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
             self.status = "Library is not available".into();
             cx.notify();
             return;
         };
-        self.status = "Downloading URL…".into();
+        if urls.is_empty() {
+            return;
+        }
+        if self.import_control.is_some() {
+            self.status = "An import is already running".into();
+            cx.notify();
+            return;
+        }
+        let control = Arc::new(ImportControl::default());
+        control.add_total(urls.len());
+        self.import_control = Some(control.clone());
+        self.import_errors.clear();
+        self.status = format!("Downloading {} URL(s)…", urls.len());
         cx.notify();
+        let task_control = control.clone();
         let task = cx.background_spawn(async move {
             let mut library = Library::open(root)?;
-            library.import_url(&url)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |app, cx| match result {
-                Ok(report) => {
-                    app.status = if report.failed == 0 {
-                        format!("Imported {} URL assets", report.imported)
-                    } else {
-                        format!(
-                            "Imported {} URL assets · {} failed",
-                            report.imported, report.failed
-                        )
-                    };
-                    app.url_import_open = false;
-                    app.reload_assets(cx);
-                    if let Some(first) = report.assets.first() {
-                        app.selected_assets.clear();
-                        app.selected_asset = Some(first.id.clone());
+            let mut report = aerie::library::ImportReport::default();
+            for url in urls {
+                if task_control.is_cancelled() {
+                    report.cancelled = true;
+                    break;
+                }
+                let path = PathBuf::from(&url);
+                task_control.begin_file(&path);
+                match library.import_url(&url) {
+                    Ok(source) => {
+                        report.imported += source.imported;
+                        report.reused += source.reused;
+                        report.failed += source.failed;
+                        report.assets.extend(source.assets);
+                        report.errors.extend(source.errors);
+                    }
+                    Err(error) => {
+                        report.failed += 1;
+                        report.errors.push(format!("{url}: {error:#}"));
                     }
                 }
-                Err(error) => {
-                    app.status = format!("URL import failed: {error:#}");
-                    cx.notify();
+                task_control.finish_file(&path);
+                task_control.complete_one();
+            }
+            anyhow::Ok(report)
+        });
+        let progress_control = control.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep_running = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .import_control
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &progress_control));
+                        if !active {
+                            return false;
+                        }
+                        let (completed, total) = progress_control.progress();
+                        app.status = if let Some(active) = progress_control.active_summary() {
+                            format!("Importing URL · {completed}/{total} · {active}")
+                        } else {
+                            format!("Importing URL · {completed}/{total}")
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.import_control = None;
+                match result {
+                    Ok(report) => {
+                        app.import_errors = report.errors.iter().take(20).cloned().collect();
+                        app.status = if report.cancelled {
+                            format!("URL import cancelled · {} imported", report.imported)
+                        } else if report.failed == 0 {
+                            format!("Imported {} URL assets", report.imported)
+                        } else {
+                            format!(
+                                "Imported {} URL assets · {} failed",
+                                report.imported, report.failed
+                            )
+                        };
+                        app.url_import_open = false;
+                        app.reload_assets(cx);
+                        if let Some(first) = report.assets.first() {
+                            app.selected_assets.clear();
+                            app.selected_asset = Some(first.id.clone());
+                        }
+                    }
+                    Err(error) => {
+                        app.status = format!("URL import failed: {error:#}");
+                        cx.notify();
+                    }
                 }
             })
             .ok();

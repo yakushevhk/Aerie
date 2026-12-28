@@ -805,24 +805,45 @@ impl Aerie {
         .detach();
     }
 
-    pub(crate) fn remove_forever(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn request_remove_forever(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
             return;
         }
+        self.pending_delete_ids = Some(ids);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_remove_forever(&mut self, cx: &mut Context<Self>) {
+        self.pending_delete_ids = None;
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_remove_forever(&mut self, cx: &mut Context<Self>) {
+        let Some(ids) = self.pending_delete_ids.take() else {
+            return;
+        };
         if let Some(library) = self.library.as_mut() {
             let mut deleted = 0;
             let mut failed = 0;
+            let mut first_error = None;
             for id in &ids {
                 if let Some(asset) = self.assets.iter().find(|asset| &asset.id == id).cloned() {
                     match library.remove_forever(&asset) {
                         Ok(()) => deleted += 1,
-                        Err(_) => failed += 1,
+                        Err(error) => {
+                            failed += 1;
+                            if first_error.is_none() {
+                                first_error = Some(format!("{error:#}"));
+                            }
+                        }
                     }
                 }
             }
             self.status = if failed == 0 {
                 format!("Deleted · {deleted} assets")
+            } else if let Some(error) = first_error {
+                format!("Deleted {deleted} assets · {failed} failed · {error}")
             } else {
                 format!("Deleted {deleted} assets · {failed} failed")
             };

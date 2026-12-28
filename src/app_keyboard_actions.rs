@@ -4,11 +4,14 @@ impl Aerie {
     pub(crate) fn on_toggle_filter_panel(
         &mut self,
         _: &ToggleFilterPanel,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.filter_panel_open = !self.filter_panel_open;
         self.save_preferences();
+        if self.filter_panel_open {
+            self.modal_focus.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -18,35 +21,10 @@ impl Aerie {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for input in [
-            &self.duration_filter_input,
-            &self.size_filter_input,
-            &self.bpm_filter_input,
-            &self.camera_filter_input,
-            &self.width_filter_input,
-            &self.height_filter_input,
-            &self.imported_date_filter_input,
-            &self.modified_date_filter_input,
-        ] {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.clear_advanced_filters(window, cx);
         self.filter_panel_open = false;
-        self.shape_filter = ShapeFilter::Any;
-        self.shape_filter_exclude = false;
-        self.annotation_filter = AnnotationFilter::Any;
-        self.annotation_filter_exclude = false;
-        self.advanced_filter_exclude = false;
-        self.duration_filter.clear();
-        self.size_filter.clear();
-        self.bpm_filter.clear();
-        self.camera_filter.clear();
-        self.width_filter.clear();
-        self.height_filter.clear();
-        self.imported_date_filter.clear();
-        self.modified_date_filter.clear();
-        self.selected_color = None;
-        self.minimum_rating = 0;
         self.kind_filter = KindFilter::All;
+        self.save_preferences();
         cx.notify();
     }
 
@@ -432,10 +410,7 @@ impl Aerie {
             return;
         };
         if self.folder_is_locked(&folder) {
-            self.password_folder = Some(folder.clone());
-            self.password_status.clear();
-            let handle = self.password_input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+            self.open_password_prompt(folder.clone(), window, cx);
             self.status = format!("Unlock folder · {folder}");
         } else {
             let protected = self.library.as_ref().is_some_and(|library| {
@@ -462,10 +437,7 @@ impl Aerie {
                 self.status = format!("Folder locked · {folder}");
                 self.reload_assets(cx);
             } else {
-                self.password_folder = Some(folder.clone());
-                self.password_status.clear();
-                let handle = self.password_input.read(cx).focus_handle(cx);
-                window.focus(&handle, cx);
+                self.open_password_prompt(folder.clone(), window, cx);
                 self.status = format!("Protect folder · {folder}");
             }
         }
@@ -657,11 +629,14 @@ impl Aerie {
             }
         }
         if !paths.is_empty() {
+            if !urls.is_empty() {
+                self.pending_urls_after_import = urls;
+            }
             self.import_paths(paths, cx);
         } else if let Some(image) = images.into_iter().next() {
             self.import_clipboard_image(image, cx);
-        } else if let Some(url) = urls.first() {
-            self.start_url_import(url.clone(), cx);
+        } else if !urls.is_empty() {
+            self.start_url_imports(urls, cx);
         } else {
             self.status = "Clipboard has no files or URLs".into();
             cx.notify();
@@ -730,13 +705,88 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn close_top_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pending_import_duplicates.take().is_some() {
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.pending_delete_ids.take().is_some() {
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.pending_file_replacement.take().is_some() {
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.specified_export_open {
+            self.cancel_specified_export(cx);
+            self.focus_handle.focus(window, cx);
+            return true;
+        }
+        if self.password_folder.take().is_some() {
+            self.password_status.clear();
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.dependencies_open {
+            self.dependencies_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.shortcut_editor_open {
+            self.shortcut_editor_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.quick_search_open {
+            self.quick_search_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.asset_context_menu.take().is_some() {
+            self.asset_context_menu_section = None;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.catalog_context_menu.take().is_some() {
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.compact_navigation_open {
+            self.compact_navigation_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.filter_panel_open {
+            self.filter_panel_open = false;
+            self.save_preferences();
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn on_close_preview(
         &mut self,
         _: &ClosePreview,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let narrow_inspector = f32::from(window.viewport_size().width) < 1100.0;
+        if self.close_top_modal(window, cx) {
+            return;
+        }
+        let narrow_inspector = f32::from(window.viewport_size().width) < 960.0;
         if self.preview_open {
             self.preview_open = false;
             self.slideshow_active = false;
@@ -769,12 +819,46 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) {
         let _ = window;
-        self.selected_assets = self
+        let ids = self
             .active_assets()
             .into_iter()
             .map(|asset| asset.id)
-            .collect();
+            .collect::<Vec<_>>();
+        self.selected_asset = ids.first().cloned();
+        self.selected_assets = ids.into_iter().collect();
         cx.notify();
+    }
+
+    pub(crate) fn on_quick_search_next(
+        &mut self,
+        _: &QuickSearchNext,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.quick_search_open {
+            return;
+        }
+        let count = self.quick_search_results().len();
+        if count > 0 {
+            self.quick_search_selected = (self.quick_search_selected + 1) % count;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn on_quick_search_previous(
+        &mut self,
+        _: &QuickSearchPrevious,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.quick_search_open {
+            return;
+        }
+        let count = self.quick_search_results().len();
+        if count > 0 {
+            self.quick_search_selected = (self.quick_search_selected + count - 1) % count;
+            cx.notify();
+        }
     }
 
     pub(crate) fn on_focus_search(

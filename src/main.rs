@@ -14,7 +14,6 @@ mod formatting;
 mod i18n;
 mod operation_history;
 mod preview_geometry;
-mod query;
 mod settings;
 mod shortcuts;
 mod smart_rules;
@@ -22,6 +21,7 @@ mod system_dependencies;
 mod theme;
 mod ui_helpers;
 
+use aerie::query::{numeric_query_match, scaled_size_query_match};
 use formatting::{format_duration, format_size, parse_hex};
 use i18n::{interface_language, language_from_name, set_interface_language, system_language, tr};
 use operation_history::{
@@ -32,7 +32,6 @@ use preview_geometry::{
     PreviewDrag, PreviewDragAction, PreviewDragMode, preview_drag_rect, preview_image_metrics,
     preview_scaled_image_origin,
 };
-use query::{numeric_query_match, scaled_size_query_match};
 use settings::Preferences;
 use shortcuts::{
     SHORTCUT_SPECS, ShortcutSpec, actions::*, register_key_bindings, shortcut_overrides,
@@ -59,6 +58,7 @@ use aerie::{
     subtitles::SubtitleCue,
 };
 use chrono::{Duration, Utc};
+use gpui::Role;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -397,10 +397,18 @@ fn smart_rule_builder_row(
     }
 }
 
+struct SearchCache {
+    expr: aerie::search_query::SearchExpr,
+    candidates: Option<HashSet<String>>,
+    comments: HashMap<String, String>,
+}
+
 struct Aerie {
     library: Option<Library>,
+    library_error: Option<String>,
     focus_handle: FocusHandle,
     compact_navigation_focus: FocusHandle,
+    modal_focus: FocusHandle,
     library_root: Arc<RwLock<PathBuf>>,
     api_port: Option<u16>,
     local_api_enabled: bool,
@@ -419,10 +427,12 @@ struct Aerie {
     waterfall_layout_signature: Cell<u64>,
     layout_mode: LayoutMode,
     query: String,
+    search_cache: RefCell<Option<(String, Rc<SearchCache>)>>,
     ai_search_results: BTreeMap<String, BTreeMap<String, f32>>,
     ai_search_pending: HashSet<String>,
     ai_search_generation: u64,
     quick_search_open: bool,
+    quick_search_selected: usize,
     quick_query: String,
     quick_history: Vec<String>,
     search_all: bool,
@@ -509,10 +519,12 @@ struct Aerie {
     smart_builder_open: bool,
     compact_navigation_open: bool,
     folder_creator_open: bool,
+    collapsed_folders: HashSet<String>,
     tag_creator_open: bool,
     smart_parent_index: usize,
     editing_smart_folder: Option<String>,
     url_import_open: bool,
+    pending_urls_after_import: Vec<String>,
     library_actions_open: bool,
     dependencies_open: bool,
     pending_restore: Option<PathBuf>,
@@ -532,6 +544,7 @@ struct Aerie {
     tag_input: Entity<InputState>,
     folder_input: Entity<InputState>,
     notes_input: Entity<InputState>,
+    url_edit_input: Entity<InputState>,
     smart_name_input: Entity<InputState>,
     smart_conditions: Vec<SmartConditionBuilder>,
     url_input: Entity<InputState>,
@@ -559,6 +572,9 @@ struct Aerie {
     scan_duplicate_hash_cache: aerie::model::DuplicateHashCache,
     card_annotation_counts: RefCell<HashMap<String, (usize, usize)>>,
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
+    auto_import_enabled: bool,
+    auto_import_running: bool,
+    library_change_signature: u64,
     unlocked_folders: HashSet<String>,
     password_folder: Option<String>,
     pending_file_replacement: Option<(String, PathBuf)>,
@@ -568,9 +584,13 @@ struct Aerie {
     password_input: Entity<InputState>,
     new_password_input: Entity<InputState>,
     password_status: String,
+    pending_delete_ids: Option<Vec<String>>,
+    pending_import_duplicates:
+        Option<(Vec<PathBuf>, Vec<aerie::library::DuplicateImportCandidate>)>,
     shortcut_editor_open: bool,
     shortcut_action_index: usize,
     shortcut_input: Entity<InputState>,
+    shortcut_filter_input: Entity<InputState>,
     shortcut_status: String,
     _subscriptions: Vec<Subscription>,
 }
@@ -590,6 +610,23 @@ fn save_quick_history(root: &std::path::Path, history: &[String]) {
     if let Ok(json) = serde_json::to_vec_pretty(history) {
         let _ = std::fs::write(root.join("quick-search-history.json"), json);
     }
+}
+
+fn database_change_signature(root: &std::path::Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    for name in ["library.db", "library.db-wal", "smartfolders.json"] {
+        let path = root.join(name);
+        if let Ok(metadata) = std::fs::metadata(&path) {
+            metadata.len().hash(&mut hasher);
+            if let Ok(modified) = metadata.modified()
+                && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                duration.as_nanos().hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
 }
 
 fn auto_import_dir(library_root: &std::path::Path) -> PathBuf {
@@ -775,6 +812,7 @@ impl Aerie {
         );
         let focus_handle = cx.focus_handle();
         let compact_navigation_focus = cx.focus_handle().tab_stop(true);
+        let modal_focus = cx.focus_handle().tab_stop(false);
         window.focus(&focus_handle, cx);
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -787,6 +825,7 @@ impl Aerie {
         let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add folder")));
         let notes_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Annotation or note")));
+        let url_edit_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Source URL")));
         let smart_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Smart folder name")));
         let smart_conditions = vec![SmartConditionBuilder {
@@ -797,8 +836,9 @@ impl Aerie {
             match_any: false,
             boolean_true: true,
         }];
-        let url_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("https://example.com/reference.jpg"));
+        let url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Paste one or more URLs (whitespace separated)")
+        });
         let rename_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("New name · use {n} for numbering"));
         let new_folder_input = cx.new(|cx| {
@@ -818,6 +858,13 @@ impl Aerie {
         });
         let shortcut_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("ctrl-shift-c, alt-1, space…"));
+        let shortcut_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search shortcut actions")));
+        let shortcut_filter_events = cx.subscribe(&shortcut_filter_input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let specified_export_size_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Dimensions · empty, 1920 or 1920x1080")
         });
@@ -873,10 +920,15 @@ impl Aerie {
             cx.subscribe(&quick_search_input, |this, input, event, cx| match event {
                 InputEvent::Change => {
                     this.quick_query = input.read(cx).value().trim().to_string();
+                    this.quick_search_selected = 0;
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    if let Some(asset) = this.quick_search_results().first().cloned() {
+                    if let Some(asset) = this
+                        .quick_search_results()
+                        .get(this.quick_search_selected)
+                        .cloned()
+                    {
                         this.select_quick_result(asset.id, cx);
                     }
                 }
@@ -987,7 +1039,7 @@ impl Aerie {
 
         let initial_root = Library::default_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
-        let (library, assets, status, api_port) = match Library::open(initial_root) {
+        let (library, assets, status, api_port, library_error) = match Library::open(initial_root) {
             Ok(library) => {
                 let assets = library.assets().unwrap_or_default();
                 let api_port = api::start(library_root.clone());
@@ -999,9 +1051,19 @@ impl Aerie {
                     assets,
                     format!("{}{api_status}", tr("Library ready")),
                     api_port,
+                    None,
                 )
             }
-            Err(error) => (None, Vec::new(), format!("Library error: {error:#}"), None),
+            Err(error) => {
+                let message = format!("{error:#}");
+                (
+                    None,
+                    Vec::new(),
+                    format!("Library error: {message}"),
+                    None,
+                    Some(message),
+                )
+            }
         };
 
         let smart_folders = library
@@ -1051,7 +1113,7 @@ impl Aerie {
                     .update(cx, |app, cx| {
                         app.scan_auto_import(cx);
                         if !app.preview_open {
-                            app.reload_assets(cx);
+                            app.reload_assets_if_changed(cx);
                         }
                     })
                     .is_err()
@@ -1228,14 +1290,20 @@ impl Aerie {
             }
         }
 
+        let initial_library_signature = library
+            .as_ref()
+            .map(|library| database_change_signature(&library.root))
+            .unwrap_or(0);
         Self {
             library,
+            library_error,
             library_root,
             api_port,
             local_api_enabled,
             cache_budget_mb,
             focus_handle,
             compact_navigation_focus,
+            modal_focus,
             assets,
             smart_folders,
             selection: preferences
@@ -1248,15 +1316,17 @@ impl Aerie {
             kind_filter: preferences.kind_filter.unwrap_or(KindFilter::All),
             minimum_rating: preferences.minimum_rating.unwrap_or(0),
             exact_rating: preferences.exact_rating,
-            card_width: preferences.card_width.unwrap_or(192.0),
+            card_width: preferences.card_width.unwrap_or(176.0),
             waterfall_list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(560.0)),
             waterfall_layout_signature: Cell::new(0),
-            layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Grid),
+            layout_mode: preferences.layout_mode.unwrap_or(LayoutMode::Waterfall),
             query: String::new(),
+            search_cache: RefCell::new(None),
             ai_search_results: BTreeMap::new(),
             ai_search_pending: HashSet::new(),
             ai_search_generation: 0,
             quick_search_open: false,
+            quick_search_selected: 0,
             quick_query: String::new(),
             quick_history,
             search_all: preferences.search_all.unwrap_or(false),
@@ -1347,10 +1417,12 @@ impl Aerie {
             smart_builder_open: false,
             compact_navigation_open: false,
             folder_creator_open: false,
+            collapsed_folders: HashSet::new(),
             tag_creator_open: false,
             smart_parent_index: 0,
             editing_smart_folder: None,
             url_import_open: false,
+            pending_urls_after_import: Vec::new(),
             library_actions_open: false,
             dependencies_open: false,
             pending_restore: None,
@@ -1370,6 +1442,7 @@ impl Aerie {
             tag_input,
             folder_input,
             notes_input,
+            url_edit_input,
             smart_name_input,
             smart_conditions,
             url_input,
@@ -1397,6 +1470,9 @@ impl Aerie {
             scan_duplicate_hash_cache: aerie::model::DuplicateHashCache::default(),
             card_annotation_counts: RefCell::new(HashMap::new()),
             auto_import_seen: HashMap::new(),
+            auto_import_enabled: preferences.auto_import_enabled.unwrap_or(false),
+            auto_import_running: false,
+            library_change_signature: initial_library_signature,
             unlocked_folders: HashSet::new(),
             password_folder: None,
             pending_file_replacement: None,
@@ -1406,9 +1482,12 @@ impl Aerie {
             password_input,
             new_password_input,
             password_status: String::new(),
+            pending_delete_ids: None,
+            pending_import_duplicates: None,
             shortcut_editor_open: false,
             shortcut_action_index: 0,
             shortcut_input,
+            shortcut_filter_input,
             shortcut_status: String::new(),
             _subscriptions: vec![
                 appearance_events,
@@ -1425,6 +1504,7 @@ impl Aerie {
                 height_filter_events,
                 imported_date_filter_events,
                 modified_date_filter_events,
+                shortcut_filter_events,
             ],
         }
     }
@@ -1476,6 +1556,7 @@ impl Aerie {
                 interface_theme: Some(interface_theme().name().to_ascii_uppercase()),
                 preview_grayscale: Some(self.preview_grayscale),
                 local_api_enabled: Some(self.local_api_enabled),
+                auto_import_enabled: Some(self.auto_import_enabled),
                 cache_budget_mb: Some(self.cache_budget_mb),
                 language: Some(interface_language().name().to_string()),
             };
@@ -1529,8 +1610,8 @@ impl Render for Aerie {
         let count = assets.len();
         let viewport_width = f32::from(window.viewport_size().width);
         let compact_chrome = viewport_width < 1360.0;
-        let narrow_sidebar = viewport_width < 1100.0;
-        let inspector_drawer = viewport_width < 1100.0;
+        let narrow_sidebar = viewport_width < 960.0;
+        let inspector_drawer = viewport_width < 960.0;
         let sidebar = if narrow_sidebar {
             self.compact_sidebar(cx)
         } else {
@@ -1544,10 +1625,14 @@ impl Render for Aerie {
 
         div()
             .id("aerie-root")
+            .role(Role::Application)
+            .aria_label("Aerie")
             .key_context("Aerie")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_next_asset))
             .on_action(cx.listener(Self::on_previous_asset))
+            .on_action(cx.listener(Self::on_quick_search_next))
+            .on_action(cx.listener(Self::on_quick_search_previous))
             .on_action(cx.listener(Self::on_toggle_preview))
             .on_action(cx.listener(Self::on_toggle_slideshow))
             .on_action(cx.listener(Self::on_close_preview))
@@ -1718,6 +1803,8 @@ impl Render for Aerie {
             .children(self.password_overlay(cx))
             .children(self.specified_export_overlay(cx))
             .children(self.replacement_overlay(cx))
+            .children(self.delete_confirmation_overlay(cx))
+            .children(self.duplicate_import_overlay(cx))
     }
 }
 

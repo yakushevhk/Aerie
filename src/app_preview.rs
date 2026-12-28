@@ -602,7 +602,27 @@ impl Aerie {
             return None;
         }
         let asset = self.selected()?.clone();
-        let content = if asset.is_image() {
+        let content = if asset.is_image()
+            && !aerie::library::raster_within_decode_limit(&asset.managed_path)
+        {
+            v_flex()
+                .w(px(520.0))
+                .h(px(300.0))
+                .rounded_xl()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .text_center()
+                .bg(rgb(0x17181c))
+                .text_color(rgb(0xf2f5fa))
+                .child(format!(
+                    "Image exceeds the safe preview limit ({} MP). Original dimensions: {}×{}.",
+                    aerie::library::MAX_IMAGE_PIXELS / 1_000_000,
+                    asset.width.unwrap_or_default(),
+                    asset.height.unwrap_or_default()
+                ))
+                .into_any_element()
+        } else if asset.is_image() {
             let viewport = window.viewport_size();
             let (fit_scale, preview_width, preview_height) =
                 preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
@@ -842,7 +862,7 @@ impl Aerie {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(th(0xe8edf5, 0x2d3542)))
+                                .text_color(rgb(0xe8edf5))
                                 .child(asset.extension.to_uppercase()),
                         )
                         .child(
@@ -864,7 +884,7 @@ impl Aerie {
                                 .font_family("monospace")
                                 .text_xs()
                                 .line_height(px(18.0))
-                                .text_color(rgb(th(0xd6e0ee, 0x455064)))
+                                .text_color(rgb(0xd6e0ee))
                                 .child(text.as_str().to_string()),
                         ),
                 )
@@ -920,7 +940,7 @@ impl Aerie {
                                     .py_1()
                                     .rounded_md()
                                     .bg(rgba(0x000000b8))
-                                    .text_color(rgb(th(0xffffff, 0x24262d)))
+                                    .text_color(rgb(0xf2f5fa))
                                     .text_sm()
                                     .text_center()
                                     .child(text.replace('\n', "  ")),
@@ -1075,7 +1095,7 @@ impl Aerie {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(rgb(th(0xffffff, 0x24262d)))
+                    .text_color(rgb(0xf2f5fa))
                     .child(self.video_unavailable_message())
                     .into_any_element()
             }
@@ -1114,7 +1134,7 @@ impl Aerie {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(rgb(th(0xffffff, 0x24262d)))
+                        .text_color(rgb(0xf2f5fa))
                         .child(asset.extension.to_uppercase()),
                 );
             }
@@ -1271,7 +1291,7 @@ impl Aerie {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(rgb(th(0xffffff, 0x24262d)))
+                        .text_color(rgb(0xf2f5fa))
                         .child(self.pdf_unavailable_message(&asset)),
                 );
             }
@@ -1308,7 +1328,7 @@ impl Aerie {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(th(0xffffff, 0x24262d)))
+                                        .text_color(rgb(0xf2f5fa))
                                         .child(format!("{page} / {page_count}")),
                                 )
                                 .child(
@@ -1323,6 +1343,22 @@ impl Aerie {
                                 ),
                         ),
                 )
+                .into_any_element()
+        } else if aerie::library::is_office_document_extension(&asset.extension)
+            && self.pdf_preview_source_path(&asset).is_none()
+        {
+            v_flex()
+                .w(px(560.0))
+                .h(px(280.0))
+                .rounded_xl()
+                .items_center()
+                .justify_center()
+                .p_5()
+                .text_center()
+                .bg(rgb(0x17181c))
+                .text_color(rgb(0xf2f5fa))
+                .text_sm()
+                .child(self.pdf_unavailable_message(&asset))
                 .into_any_element()
         } else if let Some(thumbnail) = asset.thumbnail_path.clone() {
             div()
@@ -1419,7 +1455,7 @@ impl Aerie {
                         tile = tile.child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(th(0xdde2ea, 0x4d5562)))
+                                .text_color(rgb(0xdde2ea))
                                 .child(item.extension.to_uppercase()),
                         );
                     }
@@ -1479,7 +1515,7 @@ impl Aerie {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(th(0xffffff, 0x24262d)))
+                                .text_color(rgb(0xf2f5fa))
                                 .child(asset.name.clone()),
                         )
                         .children(if asset.is_image() {
@@ -1501,7 +1537,7 @@ impl Aerie {
                                             .id("preview-zoom-percent")
                                             .cursor_pointer()
                                             .text_xs()
-                                            .text_color(rgb(th(0xffffff, 0x24262d)))
+                                            .text_color(rgb(0xf2f5fa))
                                             .child(format!("{effective_zoom_percent:.0}%"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.preview_zoom_presets_open =

@@ -8,7 +8,7 @@ pub(crate) fn section_label(text: &'static str) -> impl IntoElement {
     div()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(th(0x858a94, 0xa3a9b4)))
+        .text_color(rgb(th(0x626873, 0xa3a9b4)))
         .child(text)
 }
 
@@ -60,6 +60,28 @@ pub(crate) fn artwork(
         asset.thumbnail_path.clone()
     };
     if let Some(path) = image_path {
+        if large && !aerie::library::raster_within_decode_limit(&path) {
+            return v_flex()
+                .w(width)
+                .h(height)
+                .rounded_md()
+                .overflow_hidden()
+                .bg(rgb(th(0x2a1414, 0x3a2222)))
+                .items_center()
+                .justify_center()
+                .p_4()
+                .text_center()
+                .text_xs()
+                .text_color(rgb(th(0x8a2f2f, 0xf0b7b0)))
+                .child(format!(
+                    "{} · {}×{} exceeds the safe preview limit ({} MP)",
+                    asset.extension.to_uppercase(),
+                    asset.width.unwrap_or_default(),
+                    asset.height.unwrap_or_default(),
+                    aerie::library::MAX_IMAGE_PIXELS / 1_000_000
+                ))
+                .into_any_element();
+        }
         return div()
             .w(width)
             .h(height)

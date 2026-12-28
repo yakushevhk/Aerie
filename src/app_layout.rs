@@ -9,6 +9,13 @@ const ICON_TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18"
 
 const ICON_MENU: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h12M3 9h12M3 13h12"/></svg>"#;
 
+fn fold_hash(value: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn compact_nav_icon(selection: &SidebarSelection) -> &'static [u8] {
     match selection {
         SidebarSelection::All => ICON_GRID,
@@ -101,6 +108,9 @@ impl Aerie {
             } else {
                 rgb(th(0x3d4149, 0xc9ced7))
             })
+            .role(Role::Button)
+            .aria_label(format!("{label} · {count}"))
+            .aria_selected(selected)
             .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
             .tab_index(0)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -178,6 +188,9 @@ impl Aerie {
             } else {
                 rgb(th(0x3d4149, 0xc9ced7))
             })
+            .role(Role::Button)
+            .aria_label(format!("{label} · {count}"))
+            .aria_selected(selected)
             .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
             .tab_index(0)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -206,11 +219,11 @@ impl Aerie {
             } else {
                 rgb(th(0x565c66, 0xc8ced7))
             }))
-            .child(div().text_size(px(9.0)).child(label))
+            .child(div().text_size(px(11.0)).child(label))
             .child(
                 div()
                     .text_color(rgb(th(0x626873, 0xa7afbb)))
-                    .text_size(px(9.0))
+                    .text_size(px(11.0))
                     .child(count.to_string()),
             )
             .into_any_element()
@@ -268,6 +281,8 @@ impl Aerie {
                     .cursor_pointer()
                     .text_color(rgb(th(0x565c66, 0xc8ced7)))
                     .hover(|row| row.bg(rgb(th(0xf0f1f4, 0x2b2e35))))
+                    .role(Role::Button)
+                    .aria_label(tr("Library navigation"))
                     .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                     .tab_index(0)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -288,7 +303,7 @@ impl Aerie {
                     }))
                     .tooltip(|_, cx| cx.new(|_| TextTooltip(tr("Library navigation"))).into())
                     .child(svg().data(ICON_MENU).size(px(16.0)))
-                    .child(div().text_size(px(9.0)).child(tr("Menu"))),
+                    .child(div().text_size(px(11.0)).child(tr("Menu"))),
             )
             .child(self.compact_nav_row(
                 "compact-nav-all",
@@ -374,6 +389,7 @@ impl Aerie {
             })
             .collect();
         let folders = self.folder_counts();
+        let folder_tree = folders.clone();
         let tags = self.tag_counts();
         let starred_tags: HashSet<String> = self
             .library
@@ -602,6 +618,19 @@ impl Aerie {
                                     ),
                             )
                             .child(
+                                Button::new("toggle-auto-import")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(if self.auto_import_enabled {
+                                        tr("Auto-import: On")
+                                    } else {
+                                        tr("Auto-import: Off")
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_auto_import(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("open-auto-import")
                                     .ghost()
                                     .xsmall()
@@ -700,9 +729,10 @@ impl Aerie {
                                     .ghost()
                                     .xsmall()
                                     .label(tr("Dependencies…"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.library_actions_open = false;
                                         this.dependencies_open = true;
+                                        this.modal_focus.focus(window, cx);
                                         cx.notify();
                                     })),
                             )
@@ -935,10 +965,8 @@ impl Aerie {
                                 .label(tr("Protect / unlock selected folder"))
                                 .on_click(cx.listener({
                                     let folder = folder.clone();
-                                    move |this, _, _, cx| {
-                                        this.password_folder = Some(folder.clone());
-                                        this.password_status.clear();
-                                        cx.notify();
+                                    move |this, _, window, cx| {
+                                        this.open_password_prompt(folder.clone(), window, cx);
                                     }
                                 }))
                                 .into_any_element(),
@@ -993,28 +1021,79 @@ impl Aerie {
                             .min_h(px(0.0))
                             .overflow_y_scroll()
                             .gap(px(2.0))
-                            .children(folders.into_iter().enumerate().map(
-                                |(index, (folder, count))| {
-                                    let row_id = SharedString::from(format!("folder-row-{index}"));
-                                    let depth = folder.matches('/').count();
-                                    let base_label = folder.rsplit('/').next().unwrap_or(&folder);
-                                    let label = if self.folder_is_locked(&folder) {
-                                        format!("{base_label} [locked]")
-                                    } else {
-                                        base_label.to_string()
-                                    };
-                                    self.nav_row_dynamic(
-                                        row_id,
-                                        &label,
-                                        count,
-                                        SidebarSelection::Folder(folder.clone()),
-                                        depth,
-                                        self.folder_cover_path(&folder),
-                                        None,
-                                        cx,
-                                    )
-                                },
-                            )),
+                            .children(
+                                folders
+                                    .into_iter()
+                                    .enumerate()
+                                    .filter(|(_, (folder, _))| {
+                                        !self.collapsed_folders.iter().any(|collapsed| {
+                                            folder.starts_with(&format!("{collapsed}/"))
+                                        })
+                                    })
+                                    .map(|(index, (folder, count))| {
+                                        let row_id =
+                                            SharedString::from(format!("folder-row-{index}"));
+                                        let depth = folder.matches('/').count();
+                                        let base_label =
+                                            folder.rsplit('/').next().unwrap_or(&folder);
+                                        let label = if self.folder_is_locked(&folder) {
+                                            format!("{base_label} [locked]")
+                                        } else {
+                                            base_label.to_string()
+                                        };
+                                        let has_children =
+                                            folder_tree.iter().any(|(candidate, _)| {
+                                                candidate.starts_with(&format!("{folder}/"))
+                                            });
+                                        let collapsed = self.collapsed_folders.contains(&folder);
+                                        let row = self.nav_row_dynamic(
+                                            row_id,
+                                            &label,
+                                            count,
+                                            SidebarSelection::Folder(folder.clone()),
+                                            depth,
+                                            self.folder_cover_path(&folder),
+                                            None,
+                                            cx,
+                                        );
+                                        if !has_children {
+                                            return row;
+                                        }
+                                        let toggle_folder = folder.clone();
+                                        let toggle_collapsed = collapsed;
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_0()
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "folder-collapse-{}",
+                                                    fold_hash(&folder)
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .label(if collapsed { ">" } else { "v" })
+                                                .accessibility_label(if collapsed {
+                                                    format!("Expand folder {base_label}")
+                                                } else {
+                                                    format!("Collapse folder {base_label}")
+                                                })
+                                                .aria_expanded(!collapsed)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if toggle_collapsed {
+                                                        this.collapsed_folders
+                                                            .remove(&toggle_folder);
+                                                    } else {
+                                                        this.collapsed_folders
+                                                            .insert(toggle_folder.clone());
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(row))
+                                            .into_any_element()
+                                    }),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -1294,8 +1373,7 @@ impl Aerie {
                 if let SidebarSelection::Folder(folder) = &click_selection
                     && this.folder_is_locked(folder)
                 {
-                    this.password_folder = Some(folder.clone());
-                    this.password_status.clear();
+                    this.open_password_prompt(folder.clone(), window, cx);
                 }
                 this.selection = click_selection.clone();
                 this.selected_color = None;
@@ -1314,8 +1392,7 @@ impl Aerie {
                     if let SidebarSelection::Folder(folder) = &key_selection
                         && this.folder_is_locked(folder)
                     {
-                        this.password_folder = Some(folder.clone());
-                        this.password_status.clear();
+                        this.open_password_prompt(folder.clone(), window, cx);
                     }
                     this.selection = key_selection.clone();
                     this.selected_color = None;
@@ -1392,6 +1469,10 @@ impl Aerie {
             let selected = self.selected_color.as_deref() == Some("gray");
             div()
                 .id("toolbar-palette-grayscale")
+                .role(Role::Button)
+                .aria_label(tr("Filter grayscale"))
+                .tab_index(0)
+                .focus(|dot| dot.border_color(rgb(0x2f68dd)))
                 .size(px(16.0))
                 .rounded_full()
                 .bg(rgb(0x9e9e9e))
@@ -1412,6 +1493,18 @@ impl Aerie {
                     this.save_preferences();
                     cx.notify();
                 }))
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        let next = (this.selected_color.as_deref() != Some("gray"))
+                            .then(|| "gray".to_string());
+                        this.selected_color = next.clone();
+                        this.color_filter_input.update(cx, |input, cx| {
+                            input.set_value(next.unwrap_or_default(), window, cx)
+                        });
+                        this.save_preferences();
+                        cx.notify();
+                    }
+                }))
                 .into_any_element()
         }];
         items.extend(
@@ -1421,8 +1514,13 @@ impl Aerie {
                 .map(|(index, (color, _))| {
                     let selected = self.selected_color.as_ref() == Some(&color);
                     let parsed = parse_hex(&color).unwrap_or(0x999999);
+                    let color_click = color.clone();
                     div()
                         .id(("toolbar-palette", index))
+                        .role(Role::Button)
+                        .aria_label(format!("Filter color {color}"))
+                        .tab_index(0)
+                        .focus(|dot| dot.border_color(rgb(0x2f68dd)))
                         .size(px(16.0))
                         .rounded_full()
                         .bg(rgb(parsed))
@@ -1434,10 +1532,10 @@ impl Aerie {
                         })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let next = if this.selected_color.as_ref() == Some(&color) {
+                            let next = if this.selected_color.as_ref() == Some(&color_click) {
                                 None
                             } else {
-                                Some(color.clone())
+                                Some(color_click.clone())
                             };
                             this.selected_color = next.clone();
                             this.color_filter_input.update(cx, |input, cx| {
@@ -1446,6 +1544,23 @@ impl Aerie {
                             this.save_preferences();
                             cx.notify();
                         }))
+                        .on_key_down(cx.listener(
+                            move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    let next = if this.selected_color.as_ref() == Some(&color) {
+                                        None
+                                    } else {
+                                        Some(color.clone())
+                                    };
+                                    this.selected_color = next.clone();
+                                    this.color_filter_input.update(cx, |input, cx| {
+                                        input.set_value(next.unwrap_or_default(), window, cx)
+                                    });
+                                    this.save_preferences();
+                                    cx.notify();
+                                }
+                            },
+                        ))
                         .into_any_element()
                 }),
         );
@@ -1846,8 +1961,11 @@ impl Aerie {
                             .ghost()
                             .xsmall()
                             .label(tr("Filters"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.filter_panel_open = !this.filter_panel_open;
+                                if this.filter_panel_open {
+                                    this.modal_focus.focus(window, cx);
+                                }
                                 this.save_preferences();
                                 cx.notify();
                             })),
@@ -1855,6 +1973,10 @@ impl Aerie {
                     .child(
                         div()
                             .id("import-files")
+                            .role(Role::Button)
+                            .aria_label(tr("Import files"))
+                            .tab_index(0)
+                            .focus(|button| button.border_1().border_color(rgb(0xbfd3ff)))
                             .h(px(28.0))
                             .px_3()
                             .rounded_md()
@@ -1868,6 +1990,11 @@ impl Aerie {
                             .cursor_pointer()
                             .hover(|button| button.bg(rgb(0x2860cc)))
                             .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx)))
+                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    this.import_with(false, cx);
+                                }
+                            }))
                             .child(import_label),
                     )
                     .child(
@@ -2258,7 +2385,10 @@ impl Aerie {
                         .outline()
                         .xsmall()
                         .label(format!("{} ×", $label))
-                        .on_click(cx.listener(move |$this, _, $window, $cx_inner| $body))
+                        .on_click(cx.listener(move |$this, _, $window, $cx_inner| {
+                            let _ = &$window;
+                            $body
+                        }))
                         .into_any_element(),
                 );
             };
@@ -2429,7 +2559,7 @@ impl Aerie {
                 .w_full()
                 .items_center()
                 .gap_1()
-                .overflow_hidden()
+                .flex_wrap()
                 .child(
                     div()
                         .text_xs()
@@ -2443,9 +2573,10 @@ impl Aerie {
 
     pub(crate) fn card_details_height(&self) -> f32 {
         match (self.show_card_names, self.show_card_metadata) {
-            (true, true) => 46.0,
-            (true, false) | (false, true) => 26.0,
-            (false, false) => 6.0,
+            (true, true) => 58.0,
+            (true, false) => 40.0,
+            (false, true) => 36.0,
+            (false, false) => 8.0,
         }
     }
 
@@ -2479,6 +2610,7 @@ impl Aerie {
         let selected = self.selected_asset.as_ref() == Some(&asset.id)
             || self.selected_assets.contains(&asset.id);
         let id = asset.id.clone();
+        let asset_id_for_key = id.clone();
         let drop_target_id = asset.id.clone();
         let title = asset.name.clone();
         let mut drag_ids = self.selected_ids();
@@ -2522,6 +2654,11 @@ impl Aerie {
         );
         let card = v_flex()
             .id(("asset", index))
+            .role(Role::Button)
+            .aria_label(format!("{} {meta}", title))
+            .aria_selected(selected)
+            .tab_index(0)
+            .focus(|card| card.border_color(rgb(0x2f68dd)))
             .rounded_lg()
             .overflow_hidden()
             .p_1()
@@ -2578,6 +2715,18 @@ impl Aerie {
                     cx.notify();
                 }
             }))
+            .on_key_down(cx.listener({
+                let id = asset_id_for_key.clone();
+                move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.select_asset(id.clone(), false, false, window, cx);
+                        if event.keystroke.key == "space" {
+                            this.preview_open = true;
+                            cx.notify();
+                        }
+                    }
+                }
+            }))
             .child(art)
             .child(
                 v_flex()
@@ -2621,6 +2770,52 @@ impl Aerie {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if assets.is_empty() {
+            if let Some(error) = &self.library_error {
+                return v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_6()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(th(0x9c2f2f, 0xf0aaaa)))
+                            .child(tr("Library could not be opened")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(640.0))
+                            .text_sm()
+                            .text_color(rgb(th(0x3d4450, 0xc8ced8)))
+                            .child(error.clone()),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(640.0))
+                            .text_xs()
+                            .text_color(rgb(th(0x626873, 0xa0a7b2)))
+                            .child("Your library was not changed. Repair or restore library.db, or open another library."),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("retry-open-library")
+                                    .primary()
+                                    .label(tr("Retry"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.reload_assets(cx))),
+                            )
+                            .child(
+                                Button::new("open-other-library")
+                                    .outline()
+                                    .label(tr("Open library…"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.switch_library(cx))),
+                            ),
+                    )
+                    .into_any_element();
+            }
             let library_empty = !self.assets.iter().any(|asset| !asset.trashed);
             if library_empty {
                 return v_flex()
@@ -2634,7 +2829,7 @@ impl Aerie {
                         Button::new("empty-import")
                             .primary()
                             .label(tr("Import files"))
-                            .on_click(cx.listener(|this, _, _, cx| this.import_with(false, cx))),
+                            .on_click(cx.listener(|this, _,_, cx| this.import_with(false, cx))),
                     )
                     .into_any_element();
             }
@@ -2691,12 +2886,12 @@ impl Aerie {
         let viewport_width = window.viewport_size().width.as_f32();
         let compact_chrome = viewport_width < 1360.0;
         let sidebar_width = if self.show_sidebar {
-            if viewport_width < 1100.0 { 54.0 } else { 240.0 }
+            if viewport_width < 960.0 { 54.0 } else { 240.0 }
         } else {
             0.0
         };
         let inline_inspector_width =
-            if self.show_inspector && self.selected().is_some() && viewport_width >= 1100.0 {
+            if self.show_inspector && self.selected().is_some() && viewport_width >= 960.0 {
                 if compact_chrome { 272.0 } else { 288.0 }
             } else {
                 0.0
@@ -2930,12 +3125,25 @@ impl Aerie {
         let id = asset.id.clone();
         let selected = self.selected_asset.as_ref() == Some(&asset.id)
             || self.selected_assets.contains(&asset.id);
+        let title = asset.name.clone();
+        let mut drag_ids = self.selected_ids();
+        if !drag_ids.iter().any(|id| id == &asset.id) {
+            drag_ids.clear();
+            drag_ids.push(asset.id.clone());
+        }
+        let drag = AssetDrag::new(drag_ids, index, title.clone());
+        let drop_target_id = asset.id.clone();
         let dimensions = match (asset.width, asset.height) {
             (Some(width), Some(height)) => format!("{width}×{height}"),
             _ => "—".into(),
         };
         h_flex()
             .id(("asset-list", index))
+            .role(Role::Button)
+            .aria_label(format!("{} {}", title, dimensions))
+            .aria_selected(selected)
+            .tab_index(0)
+            .focus(|row| row.border_color(rgb(0x2f68dd)))
             .w_full()
             .h(px(64.0))
             .px_2()
@@ -2965,6 +3173,38 @@ impl Aerie {
                     cx.notify();
                 }
             }))
+            .on_key_down(cx.listener({
+                let key_id = asset.id.clone();
+                move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.select_asset(key_id.clone(), false, false, window, cx);
+                        if event.keystroke.key == "space" {
+                            this.preview_open = true;
+                            cx.notify();
+                        }
+                    }
+                }
+            }))
+            .on_drag(drag, |info, position, _, cx| {
+                cx.new(|_| info.clone().position(position))
+            })
+            .on_drop(cx.listener(move |this, drag: &AssetDrag, _, cx| {
+                this.reorder_manual_assets(
+                    drag.asset_ids.clone(),
+                    drag.source_index,
+                    drop_target_id.clone(),
+                    cx,
+                );
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener({
+                    let id = asset.id.clone();
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.open_asset_context_menu(id.clone(), event.position, window, cx);
+                    }
+                }),
+            )
             .child(artwork(
                 &asset,
                 px(48.0),
@@ -3107,7 +3347,7 @@ impl Aerie {
                     tag.to_lowercase().contains(&tag_query)
                         && !asset.tags.iter().any(|existing| existing == tag)
                 })
-                .take(4)
+                .take(8)
                 .map(|(tag, _)| tag)
                 .collect::<Vec<_>>()
         };
@@ -3235,6 +3475,11 @@ impl Aerie {
                     let active = asset.rating >= rating;
                     div()
                         .id(("rating", rating as usize))
+                        .role(Role::Button)
+                        .aria_label(format!("Set rating {rating} of 5"))
+                        .aria_selected(active)
+                        .tab_index(0)
+                        .focus(|dot| dot.border_color(rgb(0x2f68dd)))
                         .size(px(22.0))
                         .rounded_full()
                         .border_1()
@@ -3254,6 +3499,13 @@ impl Aerie {
                                 asset.rating = if asset.rating == rating { 0 } else { rating };
                             });
                         }))
+                        .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                this.mutate_selected(cx, |asset| {
+                                    asset.rating = if asset.rating == rating { 0 } else { rating };
+                                });
+                            }
+                        }))
                 })),
             ))
             .child(
@@ -3268,8 +3520,13 @@ impl Aerie {
                             .flex_wrap()
                             .children(tag_suggestions.into_iter().map(|tag| {
                                 let value = tag.clone();
+                                let value_click = value.clone();
                                 div()
                                     .id(SharedString::from(format!("tag-suggestion-{tag}")))
+                                    .role(Role::Button)
+                                    .aria_label(format!("Add tag {tag}"))
+                                    .tab_index(0)
+                                    .focus(|chip| chip.bg(rgb(th(0xdfe8fa, 0x2d466f))))
                                     .px_2()
                                     .h(px(22.0))
                                     .rounded_full()
@@ -3282,8 +3539,18 @@ impl Aerie {
                                     .hover(|row| row.bg(rgb(th(0xdfe8fa, 0x2d466f))))
                                     .child(tag)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.add_tag_value(value.clone(), cx)
+                                        this.add_tag_value(value_click.clone(), cx)
                                     }))
+                                    .on_key_down(cx.listener(
+                                        move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "enter" | "space"
+                                            ) {
+                                                this.add_tag_value(value.clone(), cx);
+                                            }
+                                        },
+                                    ))
                                     .into_any_element()
                             })),
                     )
@@ -3420,6 +3687,52 @@ impl Aerie {
                                     )
                                     .into_any_element()
                             })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(section_label(tr("Source URL")))
+                    .child(Input::new(&self.url_edit_input).small())
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new("save-source-url")
+                                    .secondary()
+                                    .xsmall()
+                                    .label(tr("Save URL"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.save_selected_url(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("clear-source-url")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Clear"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear_selected_url(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("open-source-url")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("Open"))
+                                    .disabled(asset.url.trim().is_empty())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(asset) = this.selected().cloned() {
+                                            if let Some(url) = asset_bookmark_url(&asset) {
+                                                cx.open_url(&url);
+                                                this.status =
+                                                    format!("Opened source link · {}", asset.name);
+                                                cx.notify();
+                                            }
+                                        }
+                                    })),
+                            ),
                     ),
             )
             .child(
@@ -3598,11 +3911,6 @@ impl Aerie {
                         .into_any_element()
                     }))
                     .child(meta_row(tr("Format"), asset.extension.to_uppercase()))
-                    .children(if asset.url.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![meta_row("URL", asset.url.clone()).into_any_element()]
-                    })
                     .children(
                         asset.attribution.as_ref().map(|value| {
                             meta_row(tr("Attribution"), value.clone()).into_any_element()
@@ -4095,7 +4403,9 @@ impl Aerie {
                             .xsmall()
                             .label(tr("Delete"))
                             .disabled(!in_trash)
-                            .on_click(cx.listener(|this, _, _, cx| this.remove_forever(cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.request_remove_forever(cx)),
+                            ),
                     ),
             )
             .child(
@@ -4126,6 +4436,9 @@ impl Aerie {
                     v_flex()
                         .id("compact-navigation-panel")
                         .track_focus(&self.compact_navigation_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Library navigation"))
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                             if event.keystroke.key == "escape" {
                                 this.compact_navigation_open = false;
