@@ -1,7 +1,7 @@
-sha: d8236d73c6b19186429ee32143fc59650761cdfb
+sha: 613159631de0d03c99538c2616eb529190a9c948
 cwd: /home/ubuntu/repos/Aerie
 command: cargo package --locked --list
-started_utc: 2026-12-28T02:21:53Z
+started_utc: 2026-12-28T02:32:03Z
 .cargo_vcs_info.json
 .github/workflows/ci.yml
 .gitignore
@@ -239,20 +239,20 @@ src/theme.rs
 src/ui_helpers.rs
 tools/input_latency_matrix.py
 	Command being timed: "cargo package --locked --list"
-	User time (seconds): 0.10
-	System time (seconds): 0.07
+	User time (seconds): 0.11
+	System time (seconds): 0.06
 	Percent of CPU this job got: 102%
 	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.17
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 97604
+	Maximum resident set size (kbytes): 98116
 	Average resident set size (kbytes): 0
 	Major (requiring I/O) page faults: 0
-	Minor (reclaiming a frame) page faults: 27393
-	Voluntary context switches: 105
-	Involuntary context switches: 14
+	Minor (reclaiming a frame) page faults: 27420
+	Voluntary context switches: 104
+	Involuntary context switches: 10
 	Swaps: 0
 	File system inputs: 0
 	File system outputs: 16
@@ -261,5 +261,5 @@ tools/input_latency_matrix.py
 	Signals delivered: 0
 	Page size (bytes): 4096
 	Exit status: 0
-finished_utc: 2026-12-28T02:21:53Z
+finished_utc: 2026-12-28T02:32:03Z
 exit_code: 0
