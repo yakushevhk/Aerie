@@ -1,7 +1,7 @@
-sha: eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75
+sha: d8236d73c6b19186429ee32143fc59650761cdfb
 cwd: /home/ubuntu/repos/Aerie
 command: cargo package --locked --list
-started_utc: 2026-12-28T01:59:28Z
+started_utc: 2026-12-28T02:21:53Z
 .cargo_vcs_info.json
 .github/workflows/ci.yml
 .gitignore
@@ -107,9 +107,48 @@ docs/evidence/release/final-waterfall-scrolled-1280-light.png
 docs/evidence/release/final-wide-context-menu-1280-light.png
 docs/evidence/release/final-wide-inspector-open-1280-light.png
 docs/evidence/release/final-wide-preview-open-1280-light.png
+docs/evidence/release/input-latency-1280x800-scale1-cold-r1-screen.png
+docs/evidence/release/input-latency-1280x800-scale1-cold-r2-screen.png
+docs/evidence/release/input-latency-1280x800-scale1-cold-r3-screen.png
+docs/evidence/release/input-latency-1280x800-scale1-warm-r1-screen.png
+docs/evidence/release/input-latency-1280x800-scale1-warm-r2-screen.png
+docs/evidence/release/input-latency-1280x800-scale1-warm-r3-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-cold-r1-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-cold-r2-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-cold-r3-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-warm-r1-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-warm-r2-screen.png
+docs/evidence/release/input-latency-1280x800-scale2-warm-r3-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-cold-r1-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-cold-r2-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-cold-r3-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-warm-r1-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-warm-r2-screen.png
+docs/evidence/release/input-latency-1920x1080-scale1-warm-r3-screen.png
+docs/evidence/release/input-latency-800x600-scale1-cold-r1-screen.png
+docs/evidence/release/input-latency-800x600-scale1-cold-r2-screen.png
+docs/evidence/release/input-latency-800x600-scale1-cold-r3-screen.png
+docs/evidence/release/input-latency-800x600-scale1-warm-r1-screen.png
+docs/evidence/release/input-latency-800x600-scale1-warm-r2-screen.png
+docs/evidence/release/input-latency-800x600-scale1-warm-r3-screen.png
+docs/evidence/release/input-latency-matrix.json
+docs/evidence/release/input-latency-run-log.txt
+docs/evidence/release/input-latency-summary.md
 docs/evidence/release/license-audit.txt
+docs/evidence/release/local-gates/clippy.txt
+docs/evidence/release/local-gates/fmt.txt
+docs/evidence/release/local-gates/normal-dependency-scope.txt
+docs/evidence/release/local-gates/package-create.txt
+docs/evidence/release/local-gates/package-list.txt
+docs/evidence/release/local-gates/release-build.txt
+docs/evidence/release/local-gates/test.txt
 docs/evidence/release/osv-audit.txt
+docs/evidence/release/production-dependency-scope.txt
 docs/evidence/release/scale-benchmarks.txt
+docs/evidence/release/semantic-compact-folder-selected-800-dark.png
+docs/evidence/release/semantic-compact-navigation-closed-click-800-dark.png
+docs/evidence/release/semantic-compact-navigation-open-800-dark.png
+docs/evidence/release/semantic-compact-navigation-scrolled-tags-800-dark.png
 docs/evidence/release/semantic-control-matrix.json
 docs/evidence/release/semantic-control-matrix.md
 docs/evidence/release/synthetic-fixture-contact.png
@@ -200,27 +239,27 @@ src/theme.rs
 src/ui_helpers.rs
 tools/input_latency_matrix.py
 	Command being timed: "cargo package --locked --list"
-	User time (seconds): 0.11
+	User time (seconds): 0.10
 	System time (seconds): 0.07
-	Percent of CPU this job got: 101%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.18
+	Percent of CPU this job got: 102%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.17
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 98144
+	Maximum resident set size (kbytes): 97604
 	Average resident set size (kbytes): 0
 	Major (requiring I/O) page faults: 0
-	Minor (reclaiming a frame) page faults: 27406
-	Voluntary context switches: 102
-	Involuntary context switches: 12
+	Minor (reclaiming a frame) page faults: 27393
+	Voluntary context switches: 105
+	Involuntary context switches: 14
 	Swaps: 0
 	File system inputs: 0
-	File system outputs: 8
+	File system outputs: 16
 	Socket messages sent: 0
 	Socket messages received: 0
 	Signals delivered: 0
 	Page size (bytes): 4096
 	Exit status: 0
-finished_utc: 2026-12-28T01:59:29Z
+finished_utc: 2026-12-28T02:21:53Z
 exit_code: 0

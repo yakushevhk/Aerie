@@ -23,7 +23,7 @@ Status: **draft / not approved for release**. This file documents the audited ca
 
 ## Verification summary for the audit candidate
 
-- Exact implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`.
+- Production runtime implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact code validation including the test-only semantic inventory harness correction: `d8236d73c6b19186429ee32143fc59650761cdfb`.
 - Local regression suite: 111 unit/integration tests plus 8 binary/GPUI semantic tests passed, 0 failed.
 - `cargo fmt --all -- --check` and `cargo clippy --locked --all-targets -- -D warnings` passed on the audited source.
 - Evidence, exact acceptance matrix, screenshots and hashes: `docs/release-audit-1228.md` and `docs/evidence/release/`.

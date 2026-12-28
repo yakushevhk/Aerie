@@ -6,10 +6,10 @@
 
 No critical/data-loss failure was found in the manually exercised supported scope. This audit does **not** claim full Eagle parity, compositor presentation timestamps, touch support, external drag-and-drop export, macOS/Windows support, or production readiness.
 
-Audited correction-round implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; the original implementation audit began at `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862`.
+Audited correction-round production implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact code validation including the test-harness correction was rerun at `d8236d73c6b19186429ee32143fc59650761cdfb`. The original implementation audit began at `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862`.
 Base `origin/main`: `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`.
 Audit branch: `devin/1798410092-final-release-audit`.
-The final branch also contains this report/evidence as documentation-only commits; source code is exactly the audited implementation commit unless a later section says otherwise.
+The final branch also contains this report/evidence as documentation-only commits; production runtime source is exactly the audited implementation commit unless a later section says otherwise. The only later source difference is the test-only semantic inventory stack harness correction.
 
 ## Scope and evidence rules
 
@@ -26,7 +26,7 @@ No protected Eagle code or assets were copied into the repository. Eagle public 
 
 ## Correction round: semantic controls and native latency
 
-This section supersedes the earlier correction-stage gaps for control coverage, 1920/scale-2 evidence and input latency. It uses implementation commit `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75` plus the exact commands and raw logs referenced below.
+This section supersedes the earlier correction-stage gaps for control coverage, 1920/scale-2 evidence and input latency. Production implementation is commit `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact validation after the test-only inventory stack correction is commit `d8236d73c6b19186429ee32143fc59650761cdfb`, with commands and raw logs referenced below.
 
 ### Semantic click-through matrix
 
@@ -73,6 +73,7 @@ Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633
 8. `1dfdae6cdf88b51b1cc5754ce7a4339187709bfa` — stabilized input-latency capture/backlog handling.
 9. `f3144db451111d70448378ba18f630fb6941d21a` — search-input-only crop and non-overlapping key spacing.
 10. `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75` — precise semantic/latency evidence metadata.
+11. `d8236d73c6b19186429ee32143fc59650761cdfb` — test-only large-stack semantic inventory harness correction after exact hosted failures.
 
 The implementation diff touches only intended project files: CI, Cargo manifest/lock, README, parity documentation, Rust source files, semantic test/evidence files and the latency harness. The original final source commit intentionally changed only `src/library.rs`, `src/main.rs`, `src/app_library_state.rs` and `src/app_layout.rs` for the measured 10k responsiveness defect; correction-round production-source changes are limited to accessibility semantics/layout/test-support metadata and media-preview/thumbnail robustness. No credentials, real account data, generated target output, protected Eagle assets, or unrelated files were found in the tracked diff. Token-like diff hits are validation logic in `src/security.rs`, not embedded secrets. Evidence files are synthetic screenshots/audit outputs under `docs/evidence/release/`.
 
@@ -98,16 +99,16 @@ These timings are compile-inclusive clean-clone measurements on this VM, not use
 
 ### Correction-round exact-SHA local validation
 
-Per the owner correction, the correction commit `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75` was validated locally on this Devin machine. These are incremental exact-worktree runs, not a second clean-clone compile benchmark; raw logs include SHA, cwd, command, start/finish UTC, exit code and `/usr/bin/time -v` data under `docs/evidence/release/local-gates/`.
+Per the owner correction, the exact code commit `d8236d73c6b19186429ee32143fc59650761cdfb` was validated locally on this Devin machine. Production runtime source remains `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; the delta is limited to the semantic inventory test harness and this report. These are incremental exact-worktree runs, not a second clean-clone compile benchmark; raw logs include SHA, cwd, command, start/finish UTC, exit code and `/usr/bin/time -v` data under `docs/evidence/release/local-gates/`.
 
 | Gate | Result | Exact local measurement |
 |---|---:|---|
-| `cargo fmt --all -- --check` | PASS | exit 0; wall 0.75 s; max RSS 62,584 KiB |
-| `cargo clippy --locked --all-targets -- -D warnings` | PASS | exit 0; wall 1.39 s incremental; max RSS 461,984 KiB; zero warnings because warnings deny the build |
-| `env RUST_MIN_STACK=33554432 cargo test --locked` | PASS | exit 0; 111+8 passed, 0 failed; wall 14.60 s incremental; max RSS 218,184 KiB |
-| `cargo build --release --locked` | PASS | exit 0; wall 0.72 s incremental; max RSS 152,952 KiB |
-| `cargo package --locked --list` | PASS for source-package inventory | exit 0; wall 0.18 s; max RSS 98,144 KiB |
-| `cargo package --locked --no-verify` | PASS for source-package creation smoke | exit 0; 197 files, 36.0 MiB / 33.8 MiB compressed; wall 1.53 s; not a packaged-copy rebuild |
+| `cargo fmt --all -- --check` | PASS | exit 0; wall 0.82 s; max RSS 62,588 KiB |
+| `cargo clippy --locked --all-targets -- -D warnings` | PASS | exit 0; wall 1.74 s incremental; max RSS 456,276 KiB; zero warnings because warnings deny the build |
+| `env RUST_MIN_STACK=33554432 cargo test --locked` | PASS | exit 0; 111+8 passed, 0 failed; wall 16.42 s incremental; max RSS 218,240 KiB |
+| `cargo build --release --locked` | PASS | exit 0; wall 0.46 s incremental; max RSS 153,208 KiB |
+| `cargo package --locked --list` | PASS for source-package inventory | exit 0; wall 0.17 s; max RSS 97,604 KiB |
+| `cargo package --locked --no-verify` | PASS for source-package creation smoke | exit 0; 236 files, 38.1 MiB / 35.4 MiB compressed; wall 1.47 s; not a packaged-copy rebuild |
 | normal dependency scope | PASS | exit 0; no `gpui_bench_metrics` in `cargo tree --locked -e normal`; test/bench support remains dev-only |
 
 Hosted CI is not counted in this local validation table. If a hosted run exists it must be evaluated separately by exact SHA; absence, queueing, zero-step runner or billing failure is infra-blocked/not-run rather than PASS.
@@ -124,6 +125,7 @@ The first exact evidence-head hosted run `52206816178` completed all 111 library
 | Mixed English quick-preview edit controls in Russian UI | `B&W`, `Annotate`, crop state labels untranslated | RU strings added and exact native preview screenshot shows localized controls | `3694be1`; `final-wide-preview-open-1280-light.png` |
 | Muted light-theme explanatory text contrast | about 4.14:1 or lower on light surfaces | light token `0x68707c`, about 5.0:1 on white; dark token unchanged | `18ca4e2`; A/S |
 | Stale parity/README statements | overlay drawer/filter dialog incorrectly listed as missing; Clippy caveat stale | README/parity corrected | `3694be1`; S |
+| Hosted semantic test stack overflow | exact hosted runs 52206816178/52207643289 overflowed default/32 MiB test-thread stacks in GPUI semantic tests | workflow retains 32 MiB and full inventory runs on an explicit 64 MiB worker while preserving scheduler teardown/assertions | `d8236d7`; exact local 111+8 PASS |
 | 10k native search/render starvation | `folder_entries()`/`tag_entries()` repeatedly materialized every full asset row; warm sidebar render measured 1.21–1.80s and input did not land after 70s | narrow JSON-column derivation plus conservative derived-view/sidebar/palette caching and visible-row asset cloning; search `009999` filters 10k→1 and warm sidebar setup measures about 15–46ms | `8c0df5f`; B/M |
 
 ## Dependency, license and security audit
