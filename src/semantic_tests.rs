@@ -1515,12 +1515,22 @@ fn click_control(
     prefill_inputs_for(control.id.as_str(), window, cx, view);
     let before = fingerprint(view, cx);
     let input_entity = input_entity_for(view.read(cx), &control.id);
+    if control.id.starts_with("preview-video") {
+        semantic_progress(&format!("semantic-phase {} before-click", control.id));
+    }
     let clicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         window.click(control.id.clone(), cx);
         if control.kind == "input" {
             window.input("x", cx);
         }
     }));
+    if control.id.starts_with("preview-video") {
+        semantic_progress(&format!(
+            "semantic-phase {} after-click err={}",
+            control.id,
+            clicked.is_err()
+        ));
+    }
     if let Err(error) = clicked {
         return ControlResult {
             id: control.id.clone(),
@@ -1538,7 +1548,13 @@ fn click_control(
         };
     }
     window.render_frame(cx);
+    if control.id.starts_with("preview-video") {
+        semantic_progress(&format!("semantic-phase {} after-render", control.id));
+    }
     let after = fingerprint(view, cx);
+    if control.id.starts_with("preview-video") {
+        semantic_progress(&format!("semantic-phase {} after-fingerprint", control.id));
+    }
     let changed = before != after;
     if control.kind == "input" {
         let accepted = input_entity
