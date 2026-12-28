@@ -1,6 +1,38 @@
 use crate::*;
 
+#[cfg(target_os = "linux")]
+fn linux_audio_endpoint_exists() -> bool {
+    if std::path::Path::new("/dev/snd").is_dir()
+        || std::env::var_os("PULSE_SERVER").is_some_and(|value| !value.is_empty())
+    {
+        return true;
+    }
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let runtime_dir = std::path::Path::new(&runtime_dir);
+        if runtime_dir.join("pulse/native").exists() || runtime_dir.join("pipewire-0").exists() {
+            return true;
+        }
+    }
+    std::fs::read_dir("/tmp").ok().is_some_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("pulse-"))
+                && entry.path().join("native").exists()
+        })
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn linux_audio_endpoint_exists() -> bool {
+    true
+}
+
 fn open_default_audio_stream() -> Result<rodio::OutputStream, rodio::StreamError> {
+    if !linux_audio_endpoint_exists() {
+        return Err(rodio::StreamError::NoDevice);
+    }
     rodio::OutputStreamBuilder::from_default_device()?.open_stream()
 }
 
