@@ -409,14 +409,16 @@ for (const id of ["minWidth", "minHeight", "formatFilter", "domainFilter"]) {
   });
 }
 const dropzone = document.getElementById("dropzone");
-dropzone.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  dropzone.classList.add("dragover");
-});
-dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-dropzone.addEventListener("drop", (event) => {
-  event.preventDefault();
-  dropzone.classList.remove("dragover");
-  saveDroppedData(event.dataTransfer).catch((error) => status(error.message));
-});
+if (dropzone) {
+  dropzone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("dragover");
+    saveDroppedData(event.dataTransfer).catch((error) => status(error.message));
+  });
+}
 checkApi();

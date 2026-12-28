@@ -322,11 +322,15 @@ impl Aerie {
                                                         .text_xs()
                                                         .text_color(rgb(th(0x626873, 0xa3a9b4)))
                                                         .text_ellipsis()
-                                                        .child(format!(
-                                                            "{} · {}",
-                                                            asset.kind(),
-                                                            asset.tags.join(", ")
-                                                        )),
+                                                        .child(if asset.tags.is_empty() {
+                                                            asset.kind().to_string()
+                                                        } else {
+                                                            format!(
+                                                                "{} · {}",
+                                                                asset.kind(),
+                                                                asset.tags.join(", ")
+                                                            )
+                                                        }),
                                                 ),
                                         )
                                         .into_any_element()
@@ -395,16 +399,19 @@ impl Aerie {
         }
         if !reset && !value.is_empty() {
             let overrides = shortcut_overrides();
-            if let Some(conflict) = SHORTCUT_SPECS.iter().find(|candidate| {
-                candidate.action != spec.action
-                    && overrides
-                        .get(candidate.action)
-                        .cloned()
-                        .unwrap_or_else(|| candidate.default.to_string())
-                        .eq_ignore_ascii_case(&value)
-            }) {
-                self.shortcut_status =
-                    format!("Conflict: {} already uses {value}", tr(conflict.label));
+            if let Some((conflict_action, conflict_key)) =
+                crate::shortcuts::shortcut_conflict(spec.action, &value, &overrides)
+            {
+                let label = SHORTCUT_SPECS
+                    .iter()
+                    .find(|candidate| candidate.action == conflict_action)
+                    .map(|candidate| tr(candidate.label))
+                    .unwrap_or_else(|| match conflict_action.as_str() {
+                        "QuickSearchPrevious" => tr("Previous quick-search result"),
+                        "QuickSearchNext" => tr("Next quick-search result"),
+                        _ => tr("Another shortcut"),
+                    });
+                self.shortcut_status = format!("Conflict: {label} already uses {conflict_key}");
                 cx.notify();
                 return;
             }
@@ -480,8 +487,14 @@ impl Aerie {
                     .get(spec.action)
                     .cloned()
                     .unwrap_or_else(|| spec.default.to_string());
+                let row_label = format!("{} {}", tr(spec.label), effective);
                 div()
                     .id(("shortcut-row", index))
+                    .role(Role::Button)
+                    .aria_label(row_label)
+                    .aria_selected(is_selected)
+                    .tab_index(0)
+                    .focus(|row| row.bg(rgb(th(0xdfe7f5, 0x2b3d59))))
                     .h(px(34.0))
                     .px_3()
                     .rounded_md()
@@ -497,6 +510,13 @@ impl Aerie {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_shortcut_action(index, window, cx)
                     }))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                this.select_shortcut_action(index, window, cx);
+                            }
+                        },
+                    ))
                     .child(div().text_sm().child(tr(spec.label)))
                     .child(
                         div()
@@ -763,8 +783,8 @@ impl Aerie {
                         .aria_label(tr("System dependencies"))
                         .w(px(520.0))
                         .max_w(relative(0.94))
-                        .max_h(relative(0.92))
-                        .overflow_y_scroll()
+                        .h(px(620.0))
+                        .max_h(relative(0.9))
                         .gap_3()
                         .p_5()
                         .rounded_xl()
@@ -783,7 +803,15 @@ impl Aerie {
                                 .text_color(rgb(th(0x6c737f, 0x9aa1ad)))
                                 .child(tr("Missing dependencies disable only the matching preview or plugin capability; the library remains usable offline.")),
                         )
-                        .children(rows)
+                        .child(
+                            v_flex()
+                                .id("dependencies-scroll")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .overflow_y_scroll()
+                                .gap_3()
+                                .children(rows),
+                        )
                         .child(
                             h_flex().justify_end().child(
                                 Button::new("close-dependencies")
@@ -935,6 +963,143 @@ impl Aerie {
 }
 
 impl Aerie {
+    pub(crate) fn smart_builder_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.smart_builder_open {
+            return None;
+        }
+        Some(
+            div()
+                .id("smart-builder-backdrop")
+                .key_context("Modal")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x000000).opacity(0.5))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.smart_builder_open = false;
+                    this.editing_smart_folder = None;
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                }))
+                .child(
+                    v_flex()
+                        .id("smart-builder-panel")
+                        .track_focus(&self.modal_focus)
+                        .key_context("Modal")
+                        .role(Role::Dialog)
+                        .aria_label(tr("Smart folders"))
+                        .w(px(640.0))
+                        .max_w(relative(0.94))
+                        .max_h(relative(0.9))
+                        .gap_3()
+                        .p_5()
+                        .rounded_xl()
+                        .bg(rgb(th(0xffffff, 0x24262d)))
+                        .shadow_lg()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
+                                    if self.editing_smart_folder.is_some() {
+                                        tr("Edit smart folder…")
+                                    } else {
+                                        tr("New smart folder")
+                                    },
+                                ))
+                                .child(
+                                    Button::new("close-smart-builder")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Close"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_builder_open = false;
+                                            this.editing_smart_folder = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .id("smart-builder-scroll")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .overflow_y_scroll()
+                                .gap_3()
+                                .child(Input::new(&self.smart_name_input))
+                                .children(
+                                    (0..self.smart_conditions.len())
+                                        .map(|index| self.smart_condition_editor(index, cx)),
+                                )
+                                .child(
+                                    Button::new("smart-parent")
+                                        .outline()
+                                        .xsmall()
+                                        .label(if self.smart_parent_index == 0 {
+                                            tr("Parent: none").to_string()
+                                        } else {
+                                            format!(
+                                                "{}: {}",
+                                                tr("Parent"),
+                                                self.smart_folders
+                                                    .get(self.smart_parent_index - 1)
+                                                    .map(|folder| folder.name.as_str())
+                                                    .unwrap_or(tr("missing"))
+                                            )
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_parent_index = (this.smart_parent_index + 1)
+                                                % (this.smart_folders.len() + 1);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("add-smart-condition")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr("Add condition group"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_smart_condition(window, cx)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("cancel-smart-folder")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.smart_builder_open = false;
+                                            this.editing_smart_folder = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("save-smart-folder")
+                                        .primary()
+                                        .xsmall()
+                                        .label(if self.editing_smart_folder.is_some() {
+                                            tr("Update smart folder")
+                                        } else {
+                                            tr("Save smart folder")
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.create_smart_folder(cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .focus_trap("smart-builder-trap", &self.modal_focus),
+        )
+    }
+
     pub(crate) fn replacement_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (asset_id, path) = self.pending_file_replacement.clone()?;
         let asset_name = self

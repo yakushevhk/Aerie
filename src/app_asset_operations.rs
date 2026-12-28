@@ -1753,8 +1753,10 @@ impl Aerie {
     }
 
     pub(crate) fn trash_or_restore(&mut self, cx: &mut Context<Self>) {
-        let in_trash = self.selection == SidebarSelection::Trash;
-        self.mutate_selected(cx, |asset| asset.trashed = !in_trash);
+        if self.selected().is_none() {
+            return;
+        }
+        self.mutate_selected(cx, |asset| asset.trashed = !asset.trashed);
     }
 
     pub(crate) fn switch_library(&mut self, cx: &mut Context<Self>) {
@@ -1819,6 +1821,12 @@ impl Aerie {
                                         .selection
                                         .clone()
                                         .unwrap_or(SidebarSelection::All);
+                                    app.collapsed_folders = preferences
+                                        .collapsed_folders
+                                        .clone()
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .collect();
                                     app.filter_panel_open =
                                         preferences.filter_panel_open.unwrap_or(false);
                                     app.shape_filter =

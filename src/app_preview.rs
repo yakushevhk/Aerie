@@ -1506,6 +1506,21 @@ impl Aerie {
                     }),
                 )
                 .child(
+                    Button::new("preview-close")
+                        .absolute()
+                        .top(px(14.0))
+                        .right(px(14.0))
+                        .outline()
+                        .small()
+                        .label(format!("✕ {}", tr("Close")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.preview_open = false;
+                            this.slideshow_active = false;
+                            this.preview_drag_mode = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
                     v_flex()
                         .id("preview-content")
                         .gap_3()

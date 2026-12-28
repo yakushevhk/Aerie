@@ -81,6 +81,28 @@ fn random_salt() -> [u8; SALT_BYTES] {
     salt
 }
 
+/// Resolve the folder whose password protects `folder`.
+///
+/// A folder's own password takes precedence; otherwise the nearest locked
+/// ancestor (longest path prefix) is returned. This keeps desktop and API
+/// unlock flows aligned for nested folders.
+pub fn resolve_lock_root(entries: &[crate::model::FolderEntry], folder: &str) -> Option<String> {
+    if entries
+        .iter()
+        .find(|entry| entry.name == folder)
+        .is_some_and(|entry| entry.password.is_some())
+    {
+        return Some(folder.to_string());
+    }
+    entries
+        .iter()
+        .filter(|candidate| {
+            candidate.password.is_some() && folder.starts_with(&format!("{}/", candidate.name))
+        })
+        .max_by_key(|candidate| candidate.name.len())
+        .map(|candidate| candidate.name.clone())
+}
+
 /// Hash a plaintext folder password with a fresh random salt.
 pub fn hash_password(password: &str) -> Result<String> {
     if password.is_empty() {
@@ -213,6 +235,37 @@ mod tests {
         assert!(!verify_password("pbkdf2-sha256$notanumber$00$00", "x"));
         assert!(!verify_password("pbkdf2-sha256$210000$abcd$00", "x"));
         assert!(hash_password("").is_err());
+    }
+
+    #[test]
+    fn resolves_nearest_locked_ancestor_for_nested_folders() {
+        let entry = |name: &str, password: Option<&str>| crate::model::FolderEntry {
+            id: format!("id-{name}"),
+            name: name.into(),
+            parent: name.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+            tags: Vec::new(),
+            password: password.map(str::to_string),
+            password_tips: None,
+            cover_id: None,
+            order_by: None,
+            sort_increase: None,
+        };
+        let entries = vec![
+            entry("Parent", Some("hash-parent")),
+            entry("Parent/Inner", None),
+            entry("Parent/Inner/Deep", Some("hash-deep")),
+            entry("Sibling", None),
+        ];
+        assert_eq!(
+            resolve_lock_root(&entries, "Parent/Inner"),
+            Some("Parent".into())
+        );
+        assert_eq!(
+            resolve_lock_root(&entries, "Parent/Inner/Deep"),
+            Some("Parent/Inner/Deep".into())
+        );
+        assert_eq!(resolve_lock_root(&entries, "Sibling"), None);
+        assert_eq!(resolve_lock_root(&entries, "Parent"), Some("Parent".into()));
     }
 
     #[test]

@@ -250,6 +250,7 @@ impl Aerie {
                         );
                         self.new_folder_input
                             .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.folder_creator_open = false;
                         self.reload_assets(cx);
                     }
                     Err(error) => self.status = format!("Folder auto-tags failed: {error:#}"),
@@ -266,6 +267,7 @@ impl Aerie {
                         self.status = format!("Folder renamed · {}", new_name.trim());
                         self.new_folder_input
                             .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.folder_creator_open = false;
                         self.reload_assets(cx);
                     }
                     Err(error) => self.status = format!("Folder rename failed: {error:#}"),
@@ -281,6 +283,7 @@ impl Aerie {
                     self.status = format!("Folder created · {}", entry.name);
                     self.new_folder_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.folder_creator_open = false;
                 }
                 Err(error) => self.status = format!("Folder create failed: {error:#}"),
             }
@@ -501,6 +504,7 @@ impl Aerie {
                         self.status = format!("Tag renamed · {}", new_name.trim());
                         self.new_tag_input
                             .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.tag_creator_open = false;
                         self.reload_assets(cx);
                     }
                     Err(error) => self.status = format!("Tag rename failed: {error:#}"),
@@ -516,6 +520,7 @@ impl Aerie {
                     self.status = format!("Tag created · {}", entry.name);
                     self.new_tag_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.tag_creator_open = false;
                 }
                 Err(error) => self.status = format!("Tag create failed: {error:#}"),
             }

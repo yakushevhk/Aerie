@@ -806,7 +806,18 @@ impl Aerie {
     }
 
     pub(crate) fn request_remove_forever(&mut self, cx: &mut Context<Self>) {
-        let ids = self.selected_ids();
+        if self.selection != SidebarSelection::Trash {
+            return;
+        }
+        let ids = self
+            .selected_ids()
+            .into_iter()
+            .filter(|id| {
+                self.assets
+                    .iter()
+                    .any(|asset| &asset.id == id && asset.trashed)
+            })
+            .collect::<Vec<_>>();
         if ids.is_empty() {
             return;
         }
@@ -828,7 +839,12 @@ impl Aerie {
             let mut failed = 0;
             let mut first_error = None;
             for id in &ids {
-                if let Some(asset) = self.assets.iter().find(|asset| &asset.id == id).cloned() {
+                if let Some(asset) = self
+                    .assets
+                    .iter()
+                    .find(|asset| &asset.id == id && asset.trashed)
+                    .cloned()
+                {
                     match library.remove_forever(&asset) {
                         Ok(()) => deleted += 1,
                         Err(error) => {

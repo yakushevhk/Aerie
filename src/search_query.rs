@@ -110,23 +110,31 @@ enum Token {
     Term(SearchTerm),
 }
 
-fn read_quoted(chars: &[char], mut index: usize) -> (String, usize) {
+fn read_quoted(chars: &[char], mut index: usize) -> Result<(String, usize), String> {
     let mut value = String::new();
+    let mut closed = false;
     while index < chars.len() {
         let ch = chars[index];
-        if ch == '\\' && index + 1 < chars.len() {
+        if ch == '\\' {
+            if index + 1 >= chars.len() {
+                return Err("dangling escape in quoted phrase".into());
+            }
             value.push(chars[index + 1]);
             index += 2;
             continue;
         }
         if ch == '"' {
             index += 1;
+            closed = true;
             break;
         }
         value.push(ch);
         index += 1;
     }
-    (value.trim().to_lowercase(), index)
+    if !closed {
+        return Err("unterminated quoted phrase".into());
+    }
+    Ok((value.trim().to_lowercase(), index))
 }
 
 fn normalize_value(raw: &str) -> (String, bool) {
@@ -140,7 +148,7 @@ fn normalize_value(raw: &str) -> (String, bool) {
     (value, wildcard)
 }
 
-fn lex(input: &str) -> Vec<Token> {
+fn lex(input: &str) -> Result<Vec<Token>, String> {
     let chars = input.chars().collect::<Vec<_>>();
     let mut tokens = Vec::new();
     let mut index = 0usize;
@@ -177,7 +185,7 @@ fn lex(input: &str) -> Vec<Token> {
                 continue;
             }
             '"' => {
-                let (value, next) = read_quoted(&chars, index + 1);
+                let (value, next) = read_quoted(&chars, index + 1)?;
                 index = next;
                 if !value.is_empty() {
                     tokens.push(Token::Term(SearchTerm {
@@ -206,16 +214,17 @@ fn lex(input: &str) -> Vec<Token> {
             if let Some(field) = SearchField::from_name(&prefix) {
                 index = colon + 1;
                 if chars.get(index) == Some(&'"') {
-                    let (value, next) = read_quoted(&chars, index + 1);
+                    let (value, next) = read_quoted(&chars, index + 1)?;
                     index = next;
-                    if !value.is_empty() {
-                        tokens.push(Token::Term(SearchTerm {
-                            field: Some(field),
-                            value,
-                            phrase: true,
-                            wildcard: false,
-                        }));
+                    if value.is_empty() {
+                        return Err(format!("field `{prefix}:` needs a value"));
                     }
+                    tokens.push(Token::Term(SearchTerm {
+                        field: Some(field),
+                        value,
+                        phrase: true,
+                        wildcard: false,
+                    }));
                     continue;
                 }
                 let start = index;
@@ -227,14 +236,15 @@ fn lex(input: &str) -> Vec<Token> {
                 }
                 let raw = chars[start..index].iter().collect::<String>();
                 let (value, wildcard) = normalize_value(&raw);
-                if !value.is_empty() {
-                    tokens.push(Token::Term(SearchTerm {
-                        field: Some(field),
-                        value,
-                        phrase: false,
-                        wildcard,
-                    }));
+                if value.is_empty() {
+                    return Err(format!("field `{prefix}:` needs a value"));
                 }
+                tokens.push(Token::Term(SearchTerm {
+                    field: Some(field),
+                    value,
+                    phrase: false,
+                    wildcard,
+                }));
                 continue;
             }
         }
@@ -247,8 +257,7 @@ fn lex(input: &str) -> Vec<Token> {
             index += 1;
         }
         if index == start {
-            index += 1;
-            continue;
+            return Err(format!("unexpected character `{}`", chars[index]));
         }
         let raw = chars[start..index].iter().collect::<String>();
         let lower = raw.to_ascii_lowercase();
@@ -256,6 +265,7 @@ fn lex(input: &str) -> Vec<Token> {
             "or" => tokens.push(Token::Or),
             "and" => tokens.push(Token::And),
             "not" => tokens.push(Token::Not),
+            "|" | "&" => return Err(format!("unexpected operator `{raw}` (use OR/AND or ||/&&)")),
             _ => {
                 let (value, wildcard) = normalize_value(&raw);
                 if !value.is_empty() {
@@ -269,7 +279,7 @@ fn lex(input: &str) -> Vec<Token> {
             }
         }
     }
-    tokens
+    Ok(tokens)
 }
 
 struct Parser {
@@ -290,39 +300,59 @@ impl Parser {
         token
     }
 
-    fn parse_or(&mut self) -> SearchExpr {
-        let mut branches = vec![self.parse_and()];
+    fn parse_or(&mut self) -> Result<SearchExpr, String> {
+        if matches!(self.peek(), Some(Token::Or)) {
+            return Err("missing expression before OR".into());
+        }
+        let first = self.parse_and()?;
+        let mut branches = Vec::new();
+        if !matches!(first, SearchExpr::Empty) {
+            branches.push(first);
+        }
         while matches!(self.peek(), Some(Token::Or)) {
             self.index += 1;
-            let branch = self.parse_and();
-            if !matches!(branch, SearchExpr::Empty) {
-                branches.push(branch);
+            if matches!(
+                self.peek(),
+                None | Some(Token::Or) | Some(Token::RParen) | Some(Token::And)
+            ) {
+                return Err("missing expression after OR".into());
             }
+            let branch = self.parse_and()?;
+            if matches!(branch, SearchExpr::Empty) {
+                return Err("missing expression after OR".into());
+            }
+            branches.push(branch);
         }
-        let branches = branches
-            .into_iter()
-            .filter(|branch| !matches!(branch, SearchExpr::Empty))
-            .collect::<Vec<_>>();
-        match branches.len() {
+        Ok(match branches.len() {
             0 => SearchExpr::Empty,
             1 => branches.into_iter().next().unwrap_or(SearchExpr::Empty),
             _ => SearchExpr::Or(branches),
-        }
+        })
     }
 
-    fn parse_and(&mut self) -> SearchExpr {
+    fn parse_and(&mut self) -> Result<SearchExpr, String> {
         let mut parts = Vec::new();
         loop {
             match self.peek() {
                 Some(Token::And) => {
-                    self.index += 1;
-                    let part = self.parse_unary();
-                    if !matches!(part, SearchExpr::Empty) {
-                        parts.push(part);
+                    if parts.is_empty() {
+                        return Err("missing expression before AND".into());
                     }
+                    self.index += 1;
+                    if matches!(
+                        self.peek(),
+                        None | Some(Token::And) | Some(Token::Or) | Some(Token::RParen)
+                    ) {
+                        return Err("missing expression after AND".into());
+                    }
+                    let part = self.parse_unary()?;
+                    if matches!(part, SearchExpr::Empty) {
+                        return Err("missing expression after AND".into());
+                    }
+                    parts.push(part);
                 }
                 Some(Token::Not) | Some(Token::LParen) | Some(Token::Term(_)) => {
-                    let part = self.parse_unary();
+                    let part = self.parse_unary()?;
                     if !matches!(part, SearchExpr::Empty) {
                         parts.push(part);
                     }
@@ -330,55 +360,74 @@ impl Parser {
                 _ => break,
             }
         }
-        match parts.len() {
+        Ok(match parts.len() {
             0 => SearchExpr::Empty,
             1 => parts.into_iter().next().unwrap_or(SearchExpr::Empty),
             _ => SearchExpr::And(parts),
-        }
+        })
     }
 
-    fn parse_unary(&mut self) -> SearchExpr {
+    fn parse_unary(&mut self) -> Result<SearchExpr, String> {
         match self.peek() {
             Some(Token::Not) => {
                 self.index += 1;
-                let inner = self.parse_unary();
-                if matches!(inner, SearchExpr::Empty) {
-                    SearchExpr::Empty
-                } else {
-                    SearchExpr::Not(Box::new(inner))
+                if matches!(self.peek(), None | Some(Token::RParen)) {
+                    return Err("missing expression after NOT".into());
                 }
+                let inner = self.parse_unary()?;
+                if matches!(inner, SearchExpr::Empty) {
+                    return Err("missing expression after NOT".into());
+                }
+                Ok(SearchExpr::Not(Box::new(inner)))
             }
             Some(Token::LParen) => {
                 self.index += 1;
-                let inner = self.parse_or();
                 if matches!(self.peek(), Some(Token::RParen)) {
-                    self.index += 1;
+                    return Err("empty parentheses".into());
                 }
-                inner
+                let inner = self.parse_or()?;
+                if !matches!(self.peek(), Some(Token::RParen)) {
+                    return Err("unclosed parenthesis".into());
+                }
+                self.index += 1;
+                if matches!(inner, SearchExpr::Empty) {
+                    return Err("empty parentheses".into());
+                }
+                Ok(inner)
             }
             Some(Token::Term(_)) => {
                 if let Some(Token::Term(term)) = self.next() {
-                    SearchExpr::Term(term)
+                    Ok(SearchExpr::Term(term))
                 } else {
-                    SearchExpr::Empty
+                    Err("invalid term".into())
                 }
             }
-            _ => SearchExpr::Empty,
+            Some(Token::RParen) => Err("unmatched closing parenthesis".into()),
+            Some(Token::And) | Some(Token::Or) => Err("unexpected operator".into()),
+            None => Ok(SearchExpr::Empty),
         }
     }
 }
 
-pub fn parse_query(input: &str) -> SearchExpr {
-    let tokens = lex(input);
+pub fn parse_query_checked(input: &str) -> Result<SearchExpr, String> {
+    let tokens = lex(input)?;
     if tokens.is_empty() {
-        return SearchExpr::Empty;
+        return Ok(SearchExpr::Empty);
     }
     let mut parser = Parser { tokens, index: 0 };
-    let expr = parser.parse_or();
-    if matches!(expr, SearchExpr::Empty) {
-        return SearchExpr::Empty;
+    let expr = parser.parse_or()?;
+    if parser.index < parser.tokens.len() {
+        return Err(match parser.peek() {
+            Some(Token::RParen) => "unmatched closing parenthesis".into(),
+            Some(Token::And) | Some(Token::Or) => "unexpected operator".into(),
+            _ => "unexpected token".into(),
+        });
     }
-    expr
+    Ok(expr)
+}
+
+pub fn parse_query(input: &str) -> SearchExpr {
+    parse_query_checked(input).unwrap_or(SearchExpr::Empty)
 }
 
 fn query_is_empty(expr: &SearchExpr) -> bool {
@@ -729,5 +778,43 @@ mod tests {
         let mut terms = Vec::new();
         collect_positive_content_terms(&short, &mut terms);
         assert!(fts_match_expression(&terms[0]).is_none());
+    }
+
+    #[test]
+    fn checked_parser_reports_invalid_grammar_instead_of_showing_all() {
+        for invalid in [
+            "(",
+            ")",
+            "()",
+            "\"unterminated",
+            "blue OR",
+            "OR blue",
+            "blue AND",
+            "NOT",
+            "-",
+            "tag:",
+            "tag:\"\"",
+            "blue || || tower",
+        ] {
+            assert!(
+                parse_query_checked(invalid).is_err(),
+                "query {invalid:?} should be reported as invalid"
+            );
+        }
+        for valid in [
+            "",
+            "wave -city",
+            "(tower OR lake) featured",
+            "name:\"blue tower\"",
+            "tag:blue",
+            "-blue",
+            "NOT tower",
+            "a OR b AND c",
+        ] {
+            assert!(
+                parse_query_checked(valid).is_ok(),
+                "query {valid:?} should remain valid"
+            );
+        }
     }
 }

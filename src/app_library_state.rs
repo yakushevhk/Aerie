@@ -372,6 +372,9 @@ impl Aerie {
                 None => true,
                 Some((true, _)) => self.matches_query(asset),
                 Some((false, cache)) => {
+                    if cache.error.is_some() {
+                        return false;
+                    }
                     if cache
                         .candidates
                         .as_ref()
@@ -782,8 +785,9 @@ impl Aerie {
         self.selected_color = None;
         self.selected_asset = Some(id.clone());
         self.selected_assets.clear();
-        self.selected_assets.insert(id);
+        self.selected_assets.insert(id.clone());
         self.quick_search_open = false;
+        self.pending_quick_selection = Some(id);
         cx.notify();
     }
 
@@ -914,12 +918,18 @@ impl Aerie {
         {
             return cache.clone();
         }
-        let expr = aerie::search_query::parse_query(query);
-        let candidates = self
-            .library
-            .as_ref()
-            .and_then(|library| library.search_candidates(&expr).ok())
-            .flatten();
+        let (expr, error) = match aerie::search_query::parse_query_checked(query) {
+            Ok(expr) => (expr, None),
+            Err(error) => (aerie::search_query::SearchExpr::Empty, Some(error)),
+        };
+        let candidates = if error.is_none() {
+            self.library
+                .as_ref()
+                .and_then(|library| library.search_candidates(&expr).ok())
+                .flatten()
+        } else {
+            Some(HashSet::new())
+        };
         let comments = self
             .library
             .as_ref()
@@ -929,9 +939,18 @@ impl Aerie {
             expr,
             candidates,
             comments,
+            error,
         });
         *self.search_cache.borrow_mut() = Some((query.to_string(), cache.clone()));
         cache
+    }
+
+    pub(crate) fn search_query_error(&self) -> Option<String> {
+        let query = self.query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        self.search_cache_for(query).error.clone()
     }
 
     pub(crate) fn similar_asset_match(&self, asset: &Asset, reference_id: &str) -> bool {
@@ -1107,9 +1126,14 @@ impl Aerie {
     }
 
     pub(crate) fn selected(&self) -> Option<&Asset> {
-        self.selected_asset
+        let asset = self
+            .selected_asset
             .as_ref()
-            .and_then(|id| self.assets.iter().find(|asset| &asset.id == id))
+            .and_then(|id| self.assets.iter().find(|asset| &asset.id == id))?;
+        match self.selection {
+            SidebarSelection::Trash => asset.trashed.then_some(asset),
+            _ => (!asset.trashed).then_some(asset),
+        }
     }
 
     pub(crate) fn locked_folder_names(&self) -> HashSet<String> {
@@ -1149,6 +1173,12 @@ impl Aerie {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = self
+            .library
+            .as_ref()
+            .and_then(|library| library.folder_entries().ok())
+            .and_then(|entries| aerie::folder_security::resolve_lock_root(&entries, &folder))
+            .unwrap_or(folder);
         self.password_folder = Some(folder);
         self.password_status.clear();
         let handle = self.password_input.read(cx).focus_handle(cx);
@@ -1428,6 +1458,12 @@ impl Aerie {
                             .selection
                             .clone()
                             .unwrap_or(SidebarSelection::All);
+                        self.collapsed_folders = preferences
+                            .collapsed_folders
+                            .clone()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect();
                         let operation_history = load_operation_history(&library.root);
                         self.quick_history = load_quick_history(&library.root);
                         self.operation_undo = operation_history.undo;

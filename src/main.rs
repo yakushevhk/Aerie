@@ -401,6 +401,7 @@ struct SearchCache {
     expr: aerie::search_query::SearchExpr,
     candidates: Option<HashSet<String>>,
     comments: HashMap<String, String>,
+    error: Option<String>,
 }
 
 struct Aerie {
@@ -433,6 +434,7 @@ struct Aerie {
     ai_search_generation: u64,
     quick_search_open: bool,
     quick_search_selected: usize,
+    pending_quick_selection: Option<String>,
     quick_query: String,
     quick_history: Vec<String>,
     search_all: bool,
@@ -819,7 +821,7 @@ impl Aerie {
                 .placeholder(tr("Search references, tags, formats, ai:query…"))
         });
         let quick_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Quick search all assets…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Quick search all assets…")));
         let color_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add tag")));
         let folder_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add folder")));
@@ -1327,6 +1329,7 @@ impl Aerie {
             ai_search_generation: 0,
             quick_search_open: false,
             quick_search_selected: 0,
+            pending_quick_selection: None,
             quick_query: String::new(),
             quick_history,
             search_all: preferences.search_all.unwrap_or(false),
@@ -1417,7 +1420,12 @@ impl Aerie {
             smart_builder_open: false,
             compact_navigation_open: false,
             folder_creator_open: false,
-            collapsed_folders: HashSet::new(),
+            collapsed_folders: preferences
+                .collapsed_folders
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
             tag_creator_open: false,
             smart_parent_index: 0,
             editing_smart_folder: None,
@@ -1559,6 +1567,11 @@ impl Aerie {
                 auto_import_enabled: Some(self.auto_import_enabled),
                 cache_budget_mb: Some(self.cache_budget_mb),
                 language: Some(interface_language().name().to_string()),
+                collapsed_folders: Some({
+                    let mut folded = self.collapsed_folders.iter().cloned().collect::<Vec<_>>();
+                    folded.sort();
+                    folded
+                }),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);
@@ -1605,6 +1618,18 @@ impl Render for Aerie {
                     input.set_value(value.unwrap_or_default(), window, cx)
                 });
             }
+        }
+        if self.pending_quick_selection.take().is_some() {
+            self.query.clear();
+            self.search_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.kind_filter = KindFilter::All;
+            self.minimum_rating = 0;
+            self.exact_rating = None;
+            self.clear_advanced_filters(window, cx);
+            self.sync_inspector_inputs(window, cx);
+            self.save_preferences();
+            self.focus_handle.focus(window, cx);
         }
         let assets = self.active_assets();
         let count = assets.len();
@@ -1735,6 +1760,15 @@ impl Render for Aerie {
                             h_flex()
                                 .flex_1()
                                 .min_h(px(0.0))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        if this.toolbar_overflow_open {
+                                            this.toolbar_overflow_open = false;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -1797,6 +1831,7 @@ impl Render for Aerie {
             .children(self.catalog_context_menu_overlay(window, cx))
             .children(self.asset_context_menu_overlay(window, cx))
             .children(self.quick_search_overlay(cx))
+            .children(self.smart_builder_overlay(cx))
             .children(self.preview_overlay(window, cx))
             .children(self.shortcut_overlay(window, cx))
             .children(self.dependencies_overlay(cx))

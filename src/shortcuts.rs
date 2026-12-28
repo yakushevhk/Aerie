@@ -146,7 +146,12 @@ fn binding<A: gpui_kit::Action>(
     if keystrokes.trim().is_empty() || gpui_kit::Keystroke::parse(keystrokes).is_err() {
         return None;
     }
-    Some(KeyBinding::new(keystrokes, action, Some("Aerie && !Input")))
+    let context = if action_name == "QuickSearchOpen" {
+        "Aerie"
+    } else {
+        "Aerie && !Input"
+    };
+    Some(KeyBinding::new(keystrokes, action, Some(context)))
 }
 
 pub fn register_key_bindings(cx: &mut gpui_kit::App) {
@@ -593,6 +598,57 @@ pub fn register_key_bindings(cx: &mut gpui_kit::App) {
     }
 }
 
+/// Additional key bindings registered outside the primary shortcut list.
+/// These still participate in conflict detection in the shortcut editor.
+const SECONDARY_SHORTCUT_BINDINGS: &[(&str, &str)] = &[
+    ("TrashSelection", "backspace"),
+    ("NextAsset", "d"),
+    ("PreviousAsset", "a"),
+    ("TogglePreview", "enter"),
+    ("RenameSelection", "ctrl-r"),
+    ("QuickSearchPrevious", "up"),
+    ("QuickSearchNext", "down"),
+];
+
+pub fn shortcut_conflict(
+    action: &str,
+    value: &str,
+    overrides: &HashMap<String, String>,
+) -> Option<(String, String)> {
+    let candidate_key = value.trim();
+    if candidate_key.is_empty() {
+        return None;
+    }
+    for spec in SHORTCUT_SPECS {
+        if spec.action == action {
+            continue;
+        }
+        let configured = overrides
+            .get(spec.action)
+            .cloned()
+            .unwrap_or_else(|| spec.default.to_string());
+        if !configured.trim().is_empty() && configured.trim().eq_ignore_ascii_case(candidate_key) {
+            return Some((spec.action.to_string(), configured.trim().to_string()));
+        }
+        if !overrides.contains_key(spec.action) {
+            for (extra_action, extra) in SECONDARY_SHORTCUT_BINDINGS {
+                if *extra_action == spec.action && extra.eq_ignore_ascii_case(candidate_key) {
+                    return Some((spec.action.to_string(), (*extra).to_string()));
+                }
+            }
+        }
+    }
+    for (extra_action, extra) in SECONDARY_SHORTCUT_BINDINGS {
+        if *extra_action == action || overrides.contains_key(*extra_action) {
+            continue;
+        }
+        if extra.eq_ignore_ascii_case(candidate_key) {
+            return Some(((*extra_action).to_string(), (*extra).to_string()));
+        }
+    }
+    None
+}
+
 pub struct ShortcutSpec {
     pub action: &'static str,
     pub label: &'static str,
@@ -1021,3 +1077,30 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         default: "ctrl-shift-z",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_detection_covers_primary_and_secondary_bindings() {
+        let overrides = HashMap::new();
+        for (action, key, expected) in [
+            ("NextAsset", "right", None),
+            ("NextAsset", "alt-1", Some("LayoutGridMode")),
+            ("NextAsset", "backspace", Some("TrashSelection")),
+            ("PreviousAsset", "d", Some("NextAsset")),
+            ("TogglePreview", "backspace", Some("TrashSelection")),
+            ("NextAsset", "enter", Some("TogglePreview")),
+            ("NextAsset", "ctrl-r", Some("RenameSelection")),
+            ("NextAsset", "up", Some("QuickSearchPrevious")),
+            ("NextAsset", "down", Some("QuickSearchNext")),
+        ] {
+            let conflict = shortcut_conflict(action, key, &overrides).map(|(other, _)| other);
+            assert_eq!(conflict.as_deref(), expected, "conflict for {action}={key}");
+        }
+        let mut overrides = HashMap::new();
+        overrides.insert("LayoutGridMode".into(), "ctrl-alt-9".into());
+        assert_eq!(shortcut_conflict("NextAsset", "alt-1", &overrides), None);
+    }
+}

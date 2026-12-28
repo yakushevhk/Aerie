@@ -744,9 +744,21 @@ impl Aerie {
             cx.notify();
             return true;
         }
+        if self.smart_builder_open {
+            self.smart_builder_open = false;
+            self.editing_smart_folder = None;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
         if self.quick_search_open {
             self.quick_search_open = false;
             self.focus_handle.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.toolbar_overflow_open {
+            self.toolbar_overflow_open = false;
             cx.notify();
             return true;
         }

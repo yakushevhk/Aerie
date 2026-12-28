@@ -431,6 +431,27 @@ pub fn tr(english: &'static str) -> &'static str {
         "Gray" => "Серый",
         "Black" => "Чёрный",
         "· Add to last used folder" => "· Добавить в последнюю папку",
+        "Quick search all assets…" => "Быстрый поиск по всем объектам…",
+        "Paste one or more URLs (whitespace separated)" => {
+            "Вставьте один или несколько URL (через пробел)"
+        }
+        "New name · use {n} for numbering" => "Новое имя · {n} для нумерации",
+        "Current folder password" => "Текущий пароль папки",
+        "New password (for protecting/changing)" => "Новый пароль (защита/изменение)",
+        "ctrl-shift-c, alt-1, space…" => "ctrl-shift-c, alt-1, space…",
+        "Search shortcut actions" => "Поиск действий клавиш",
+        "Invalid search query" => "Некорректный поисковый запрос",
+        "AI…" => "ИИ…",
+        "AI on" => "ИИ вкл.",
+        "Close preview" => "Закрыть просмотр",
+        "Save smart folder" => "Сохранить умную папку",
+        "Update smart folder" => "Обновить умную папку",
+        "Parent: none" => "Родитель: нет",
+        "Parent" => "Родитель",
+        "missing" => "нет",
+        "Previous quick-search result" => "Предыдущий результат быстрого поиска",
+        "Next quick-search result" => "Следующий результат быстрого поиска",
+        "Another shortcut" => "Другой ярлык",
         _ => english,
     }
 }

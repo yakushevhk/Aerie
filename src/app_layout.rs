@@ -219,11 +219,11 @@ impl Aerie {
             } else {
                 rgb(th(0x565c66, 0xc8ced7))
             }))
-            .child(div().text_size(px(11.0)).child(label))
+            .child(div().text_size(px(12.0)).child(label))
             .child(
                 div()
                     .text_color(rgb(th(0x626873, 0xa7afbb)))
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .child(count.to_string()),
             )
             .into_any_element()
@@ -249,7 +249,7 @@ impl Aerie {
             ("All", "Unf", "Unt", "Rnd", "Tr")
         };
         v_flex()
-            .w(px(54.0))
+            .w(px(60.0))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(th(0xf7f7f8, 0x202329)))
@@ -301,9 +301,8 @@ impl Aerie {
                             cx.notify();
                         }
                     }))
-                    .tooltip(|_, cx| cx.new(|_| TextTooltip(tr("Library navigation"))).into())
                     .child(svg().data(ICON_MENU).size(px(16.0)))
-                    .child(div().text_size(px(11.0)).child(tr("Menu"))),
+                    .child(div().text_size(px(12.0)).child(tr("Menu"))),
             )
             .child(self.compact_nav_row(
                 "compact-nav-all",
@@ -458,8 +457,11 @@ impl Aerie {
             .filter(|path| path.exists());
 
         v_flex()
+            .id("sidebar-scroll")
             .w(px(240.0))
-            .when(!overlay, |this| this.h_full())
+            .when(!overlay, |this| {
+                this.h_full().min_h(px(0.0)).overflow_y_scroll()
+            })
             .flex_shrink_0()
             .bg(rgb(th(0xf7f7f8, 0x202329)))
             .border_r_1()
@@ -692,8 +694,9 @@ impl Aerie {
                                         tr("Language"),
                                         interface_language().name()
                                     ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         set_interface_language(interface_language().next());
+                                        this.refresh_localized_placeholders(window, cx);
                                         this.save_preferences();
                                         cx.notify();
                                     })),
@@ -825,8 +828,11 @@ impl Aerie {
                             } else {
                                 tr("New smart folder")
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.smart_builder_open = !this.smart_builder_open;
+                                if this.smart_builder_open {
+                                    this.modal_focus.focus(window, cx);
+                                }
                                 cx.notify();
                             })),
                     )
@@ -853,74 +859,10 @@ impl Aerie {
                         } else {
                             Vec::new()
                         },
-                    )
-                    .children(if self.smart_builder_open {
-                        vec![
-                            v_flex()
-                                .gap_2()
-                                .p_2()
-                                .rounded_md()
-                                .bg(rgb(th(0xffffff, 0x24262d)))
-                                .border_1()
-                                .border_color(rgb(th(0xe0e2e8, 0x3a3e47)))
-                                .child(Input::new(&self.smart_name_input).small())
-                                .children(
-                                    (0..self.smart_conditions.len())
-                                        .map(|index| self.smart_condition_editor(index, cx)),
-                                )
-                                .child(
-                                    Button::new("smart-parent")
-                                        .outline()
-                                        .xsmall()
-                                        .label(if self.smart_parent_index == 0 {
-                                            "Parent: none".to_string()
-                                        } else {
-                                            format!(
-                                                "Parent: {}",
-                                                self.smart_folders
-                                                    .get(self.smart_parent_index - 1)
-                                                    .map(|folder| folder.name.as_str())
-                                                    .unwrap_or("missing")
-                                            )
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.smart_parent_index = (this.smart_parent_index + 1)
-                                                % (this.smart_folders.len() + 1);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("add-smart-condition")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(tr("Add condition group"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.add_smart_condition(window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("save-smart-folder")
-                                        .primary()
-                                        .xsmall()
-                                        .label(if self.editing_smart_folder.is_some() {
-                                            "Update smart folder"
-                                        } else {
-                                            "Save smart folder"
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.create_smart_folder(cx)
-                                        })),
-                                )
-                                .into_any_element(),
-                        ]
-                    } else {
-                        Vec::new()
-                    }),
+                    ),
             )
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h(px(0.0))
                     .gap(px(6.0))
                     .child(
                         h_flex()
@@ -1015,85 +957,76 @@ impl Aerie {
                         Vec::new()
                     })
                     .child(
-                        v_flex()
-                            .id("folder-list")
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .overflow_y_scroll()
-                            .gap(px(2.0))
-                            .children(
-                                folders
-                                    .into_iter()
-                                    .enumerate()
-                                    .filter(|(_, (folder, _))| {
-                                        !self.collapsed_folders.iter().any(|collapsed| {
-                                            folder.starts_with(&format!("{collapsed}/"))
-                                        })
+                        v_flex().id("folder-list").gap(px(2.0)).children(
+                            folders
+                                .into_iter()
+                                .enumerate()
+                                .filter(|(_, (folder, _))| {
+                                    !self.collapsed_folders.iter().any(|collapsed| {
+                                        folder.starts_with(&format!("{collapsed}/"))
                                     })
-                                    .map(|(index, (folder, count))| {
-                                        let row_id =
-                                            SharedString::from(format!("folder-row-{index}"));
-                                        let depth = folder.matches('/').count();
-                                        let base_label =
-                                            folder.rsplit('/').next().unwrap_or(&folder);
-                                        let label = if self.folder_is_locked(&folder) {
-                                            format!("{base_label} [locked]")
-                                        } else {
-                                            base_label.to_string()
-                                        };
-                                        let has_children =
-                                            folder_tree.iter().any(|(candidate, _)| {
-                                                candidate.starts_with(&format!("{folder}/"))
-                                            });
-                                        let collapsed = self.collapsed_folders.contains(&folder);
-                                        let row = self.nav_row_dynamic(
-                                            row_id,
-                                            &label,
-                                            count,
-                                            SidebarSelection::Folder(folder.clone()),
-                                            depth,
-                                            self.folder_cover_path(&folder),
-                                            None,
-                                            cx,
-                                        );
-                                        if !has_children {
-                                            return row;
-                                        }
-                                        let toggle_folder = folder.clone();
-                                        let toggle_collapsed = collapsed;
-                                        h_flex()
-                                            .w_full()
-                                            .items_center()
-                                            .gap_0()
-                                            .child(
-                                                Button::new(SharedString::from(format!(
-                                                    "folder-collapse-{}",
-                                                    fold_hash(&folder)
-                                                )))
-                                                .ghost()
-                                                .xsmall()
-                                                .label(if collapsed { ">" } else { "v" })
-                                                .accessibility_label(if collapsed {
-                                                    format!("Expand folder {base_label}")
+                                })
+                                .map(|(index, (folder, count))| {
+                                    let row_id = SharedString::from(format!("folder-row-{index}"));
+                                    let depth = folder.matches('/').count();
+                                    let base_label = folder.rsplit('/').next().unwrap_or(&folder);
+                                    let label = if self.folder_is_locked(&folder) {
+                                        format!("{base_label} [locked]")
+                                    } else {
+                                        base_label.to_string()
+                                    };
+                                    let has_children = folder_tree.iter().any(|(candidate, _)| {
+                                        candidate.starts_with(&format!("{folder}/"))
+                                    });
+                                    let collapsed = self.collapsed_folders.contains(&folder);
+                                    let row = self.nav_row_dynamic(
+                                        row_id,
+                                        &label,
+                                        count,
+                                        SidebarSelection::Folder(folder.clone()),
+                                        depth,
+                                        self.folder_cover_path(&folder),
+                                        None,
+                                        cx,
+                                    );
+                                    if !has_children {
+                                        return row;
+                                    }
+                                    let toggle_folder = folder.clone();
+                                    let toggle_collapsed = collapsed;
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .gap_0()
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "folder-collapse-{}",
+                                                fold_hash(&folder)
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .label(if collapsed { ">" } else { "v" })
+                                            .accessibility_label(if collapsed {
+                                                format!("Expand folder {base_label}")
+                                            } else {
+                                                format!("Collapse folder {base_label}")
+                                            })
+                                            .aria_expanded(!collapsed)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if toggle_collapsed {
+                                                    this.collapsed_folders.remove(&toggle_folder);
                                                 } else {
-                                                    format!("Collapse folder {base_label}")
-                                                })
-                                                .aria_expanded(!collapsed)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    if toggle_collapsed {
-                                                        this.collapsed_folders
-                                                            .remove(&toggle_folder);
-                                                    } else {
-                                                        this.collapsed_folders
-                                                            .insert(toggle_folder.clone());
-                                                    }
-                                                    cx.notify();
-                                                })),
-                                            )
-                                            .child(div().flex_1().min_w_0().child(row))
-                                            .into_any_element()
-                                    }),
-                            ),
+                                                    this.collapsed_folders
+                                                        .insert(toggle_folder.clone());
+                                                }
+                                                this.save_preferences();
+                                                cx.notify();
+                                            })),
+                                        )
+                                        .child(div().flex_1().min_w_0().child(row))
+                                        .into_any_element()
+                                }),
+                        ),
                     )
                     .child(
                         h_flex()
@@ -1272,27 +1205,21 @@ impl Aerie {
                     } else {
                         Vec::new()
                     })
-                    .child(
-                        v_flex()
-                            .id("tag-list")
-                            .when(!overlay, |this| this.flex_1().min_h(px(0.0)))
-                            .when(overlay, |this| this.h(px(160.0)))
-                            .overflow_y_scroll()
-                            .gap(px(2.0))
-                            .children(tags.into_iter().enumerate().map(|(index, (tag, count))| {
-                                let row_id = SharedString::from(format!("tag-row-{index}"));
-                                self.nav_row_dynamic(
-                                    row_id,
-                                    &tag,
-                                    count,
-                                    SidebarSelection::Tag(tag.clone()),
-                                    0,
-                                    None,
-                                    starred_tags.contains(&tag).then_some(0xe8bd42),
-                                    cx,
-                                )
-                            })),
-                    ),
+                    .child(v_flex().id("tag-list").gap(px(2.0)).children(
+                        tags.into_iter().enumerate().map(|(index, (tag, count))| {
+                            let row_id = SharedString::from(format!("tag-row-{index}"));
+                            self.nav_row_dynamic(
+                                row_id,
+                                &tag,
+                                count,
+                                SidebarSelection::Tag(tag.clone()),
+                                0,
+                                None,
+                                starred_tags.contains(&tag).then_some(0xe8bd42),
+                                cx,
+                            )
+                        }),
+                    )),
             )
             .into_any_element()
     }
@@ -1880,11 +1807,11 @@ impl Aerie {
                             .ghost()
                             .xsmall()
                             .label(if !self.ai_search_pending.is_empty() {
-                                "AI…"
+                                tr("AI…")
                             } else if self.query.to_lowercase().starts_with("ai:") {
-                                "AI on"
+                                tr("AI on")
                             } else {
-                                "AI"
+                                tr("AI")
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let next = if this.query.to_lowercase().starts_with("ai:") {
@@ -2041,6 +1968,7 @@ impl Aerie {
             } else {
                 Vec::new()
             })
+            .children(self.search_error_banner())
             .children(self.active_filter_pills_row(cx))
             .into_any_element()
     }
@@ -2296,38 +2224,7 @@ impl Aerie {
                         .xsmall()
                         .label(tr("Clear filters"))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.shape_filter = ShapeFilter::Any;
-                            this.shape_filter_exclude = false;
-                            this.annotation_filter_exclude = false;
-                            this.font_filter = FontFilter::Any;
-                            this.advanced_filter_exclude = false;
-                            this.save_preferences();
-                            this.duration_filter.clear();
-                            this.size_filter.clear();
-                            this.bpm_filter.clear();
-                            this.camera_filter.clear();
-                            this.selected_cameras.clear();
-                            this.note_filter.clear();
-                            this.url_filter.clear();
-                            this.width_filter.clear();
-                            this.height_filter.clear();
-                            this.imported_date_filter.clear();
-                            this.modified_date_filter.clear();
-                            for input in [
-                                &this.duration_filter_input,
-                                &this.size_filter_input,
-                                &this.bpm_filter_input,
-                                &this.camera_filter_input,
-                                &this.note_filter_input,
-                                &this.url_filter_input,
-                                &this.width_filter_input,
-                                &this.height_filter_input,
-                                &this.imported_date_filter_input,
-                                &this.modified_date_filter_input,
-                            ] {
-                                input.update(cx, |input, cx| input.set_value("", window, cx));
-                            }
-                            cx.notify();
+                            this.clear_advanced_filters(window, cx);
                         })),
                 )
                 .into_any_element(),
@@ -2374,6 +2271,92 @@ impl Aerie {
                 div().into_any_element()
             },
         ]
+    }
+
+    pub(crate) fn search_error_banner(&self) -> Option<AnyElement> {
+        let error = self.search_query_error()?;
+        Some(
+            div()
+                .id("search-query-error")
+                .role(Role::Alert)
+                .aria_label(format!("{}: {error}", tr("Invalid search query")))
+                .w_full()
+                .px_4()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(th(0x9c2f2f, 0xf0aaaa)))
+                .child(format!("{}: {error}", tr("Invalid search query")))
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn refresh_localized_placeholders(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholders: [(&Entity<InputState>, &'static str); 20] = [
+            (
+                &self.search_input,
+                tr("Search references, tags, formats, ai:query…"),
+            ),
+            (&self.quick_search_input, tr("Quick search all assets…")),
+            (&self.tag_input, tr("Add tag")),
+            (&self.folder_input, tr("Add folder")),
+            (&self.notes_input, tr("Annotation or note")),
+            (&self.url_edit_input, tr("Source URL")),
+            (&self.smart_name_input, tr("Smart folder name")),
+            (
+                &self.url_input,
+                tr("Paste one or more URLs (whitespace separated)"),
+            ),
+            (&self.rename_input, tr("New name · use {n} for numbering")),
+            (
+                &self.new_folder_input,
+                tr("Folder, old -> new, or folder :: auto-tags"),
+            ),
+            (&self.new_tag_input, tr("Tag or old -> new")),
+            (&self.tag_group_input, tr("Group :: tag1, tag2 :: purple")),
+            (&self.comment_input, tr("Add a comment")),
+            (
+                &self.duration_filter_input,
+                tr("Duration sec · >10 or 10-120"),
+            ),
+            (&self.size_filter_input, tr("File size · >10MB or 1-50MB")),
+            (&self.bpm_filter_input, tr("BPM · exact, >120 or 90-140")),
+            (&self.camera_filter_input, tr("Camera make or model")),
+            (
+                &self.note_filter_input,
+                tr("Notes/comments contain · ! excludes"),
+            ),
+            (
+                &self.url_filter_input,
+                tr("Source URL contains · ! excludes"),
+            ),
+            (&self.shortcut_filter_input, tr("Search shortcut actions")),
+        ];
+        for (input, placeholder) in placeholders {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
+        self.color_filter_input
+            .update(cx, |input, cx| input.set_placeholder("#RRGGBB", window, cx));
+        self.width_filter_input.update(cx, |input, cx| {
+            input.set_placeholder(tr("Width px · >=1920, 800-2000 or !>=1920"), window, cx)
+        });
+        self.height_filter_input.update(cx, |input, cx| {
+            input.set_placeholder(tr("Height px · >=1080, 600-2000 or !>=1080"), window, cx)
+        });
+        self.imported_date_filter_input.update(cx, |input, cx| {
+            input.set_placeholder(tr("Imported · 7d or after:2024-01-01"), window, cx)
+        });
+        self.modified_date_filter_input.update(cx, |input, cx| {
+            input.set_placeholder(tr("Modified · 7d or 2024-01-01..2024-12-31"), window, cx)
+        });
+        self.shortcut_input.update(cx, |input, cx| {
+            input.set_placeholder("ctrl-shift-c, alt-1, space…", window, cx)
+        });
     }
 
     pub(crate) fn active_filter_pills_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2737,6 +2720,9 @@ impl Aerie {
                     .children(self.show_card_names.then(|| {
                         div()
                             .h(px(20.0))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(th(0x252830, 0xe8ebef)))
@@ -2747,6 +2733,9 @@ impl Aerie {
                     .children(self.show_card_metadata.then(|| {
                         div()
                             .h(px(16.0))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_xs()
                             .text_color(rgb(th(0x626873, 0xa3a9b4)))
                             .text_ellipsis()
@@ -2886,7 +2875,7 @@ impl Aerie {
         let viewport_width = window.viewport_size().width.as_f32();
         let compact_chrome = viewport_width < 1360.0;
         let sidebar_width = if self.show_sidebar {
-            if viewport_width < 960.0 { 54.0 } else { 240.0 }
+            if viewport_width < 960.0 { 60.0 } else { 240.0 }
         } else {
             0.0
         };
@@ -3330,7 +3319,7 @@ impl Aerie {
             _ => "—".into(),
         };
         let id = asset.id.clone();
-        let in_trash = self.selection == SidebarSelection::Trash;
+        let in_trash = asset.trashed;
         let selection_count = self.selected_ids().len();
         let comments = self
             .library
@@ -3603,8 +3592,13 @@ impl Aerie {
                     .child(h_flex().gap_1().flex_wrap().children(
                         folder_suggestions.into_iter().map(|folder| {
                             let value = folder.clone();
+                            let value_key = folder.clone();
                             div()
                                 .id(SharedString::from(format!("folder-suggestion-{folder}")))
+                                .role(Role::Button)
+                                .aria_label(format!("Add folder {folder}"))
+                                .tab_index(0)
+                                .focus(|chip| chip.bg(rgb(th(0xdff0e5, 0x214733))))
                                 .px_2()
                                 .h(px(22.0))
                                 .rounded_full()
@@ -3619,6 +3613,14 @@ impl Aerie {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.add_folder_value(value.clone(), cx)
                                 }))
+                                .on_key_down(cx.listener(
+                                    move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            this.add_folder_value(value_key.clone(), cx);
+                                        }
+                                    },
+                                ))
                                 .into_any_element()
                         }),
                     ))
@@ -4394,7 +4396,11 @@ impl Aerie {
                         Button::new("trash-file")
                             .danger()
                             .xsmall()
-                            .label(if in_trash { "Restore" } else { "Trash" })
+                            .label(if in_trash {
+                                tr("Restore")
+                            } else {
+                                tr("Move to trash")
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.trash_or_restore(cx))),
                     )
                     .child(
@@ -4402,7 +4408,7 @@ impl Aerie {
                             .danger()
                             .xsmall()
                             .label(tr("Delete"))
-                            .disabled(!in_trash)
+                            .disabled(!in_trash || !asset.trashed)
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.request_remove_forever(cx)),
                             ),

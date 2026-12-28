@@ -849,6 +849,58 @@ impl Drop for StagingCleanup {
     }
 }
 
+const MAX_CUSTOM_THUMBNAIL_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CUSTOM_THUMBNAIL_DIMENSION: u32 = 8192;
+const MAX_CUSTOM_THUMBNAIL_PIXELS: u64 = 33_554_432;
+
+fn validated_custom_thumbnail_image(source: &Path) -> Result<image::DynamicImage> {
+    let metadata = fs::symlink_metadata(source)
+        .with_context(|| format!("custom thumbnail source unavailable: {}", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("custom thumbnail source must not be a symlink");
+    }
+    if !metadata.is_file() {
+        bail!("custom thumbnail source must be a regular file");
+    }
+    if metadata.len() == 0 {
+        bail!("custom thumbnail source is empty");
+    }
+    if metadata.len() > MAX_CUSTOM_THUMBNAIL_BYTES {
+        bail!("custom thumbnail source is larger than 16 MiB");
+    }
+    let reader = image::ImageReader::open(source)
+        .with_context(|| format!("custom thumbnail source unavailable: {}", source.display()))?
+        .with_guessed_format()
+        .context("custom thumbnail source could not be decoded")?;
+    let format = reader
+        .format()
+        .ok_or_else(|| anyhow::anyhow!("custom thumbnail source is not a supported image"))?;
+    if !matches!(
+        format,
+        image::ImageFormat::Png
+            | image::ImageFormat::Jpeg
+            | image::ImageFormat::WebP
+            | image::ImageFormat::Gif
+            | image::ImageFormat::Bmp
+            | image::ImageFormat::Tiff
+            | image::ImageFormat::Ico
+    ) {
+        bail!("custom thumbnail source format is not supported");
+    }
+    let (width, height) = reader
+        .into_dimensions()
+        .context("custom thumbnail source has invalid image dimensions")?;
+    if width == 0
+        || height == 0
+        || width > MAX_CUSTOM_THUMBNAIL_DIMENSION
+        || height > MAX_CUSTOM_THUMBNAIL_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_CUSTOM_THUMBNAIL_PIXELS
+    {
+        bail!("custom thumbnail dimensions are too large");
+    }
+    image::open(source).context("custom thumbnail source could not be decoded")
+}
+
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path
         .parent()
@@ -2239,10 +2291,14 @@ fn migrate_portable_library_paths(conn: &Connection, root: &Path) -> Result<()> 
             .as_deref()
             .map(|path| library_storage_path(root, Path::new(path)))
             .transpose()?;
-        conn.execute(
-            "UPDATE assets SET managed_path=?2,thumbnail_path=?3 WHERE id=?1",
-            params![id, portable_managed, portable_thumbnail],
-        )?;
+        if portable_managed != managed_path
+            || portable_thumbnail.as_deref() != thumbnail_path.as_deref()
+        {
+            conn.execute(
+                "UPDATE assets SET managed_path=?2,thumbnail_path=?3 WHERE id=?1",
+                params![id, portable_managed, portable_thumbnail],
+            )?;
+        }
     }
 
     let mut stmt = conn.prepare("SELECT seq,asset_json,backup_path FROM image_edit_history")?;
@@ -2293,18 +2349,23 @@ impl Library {
         if restore_target_active(&root) {
             bail!("library restore is in progress; refusing to recreate the active library");
         }
+        if !root.exists() {
+            fs::create_dir_all(&root)?;
+        }
         reconcile_interrupted_restore(&root);
         cleanup_interrupted_staging(&root);
         reconcile_interrupted_file_replacements(&root);
-        fs::create_dir_all(root.join("objects"))?;
-        fs::create_dir_all(root.join("thumbnails"))?;
-        fs::create_dir_all(root.join("metadata"))?;
-        fs::create_dir_all(root.join("history"))?;
         let root = fs::canonicalize(&root).unwrap_or(root);
         let conn = Connection::open(root.join("library.db"))?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // Create managed directories only after the database opened cleanly so
+        // a corrupt library is left untouched rather than gaining empty dirs.
+        fs::create_dir_all(root.join("objects"))?;
+        fs::create_dir_all(root.join("thumbnails"))?;
+        fs::create_dir_all(root.join("metadata"))?;
+        fs::create_dir_all(root.join("history"))?;
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS assets (
@@ -4618,29 +4679,70 @@ impl Library {
     }
 
     pub fn set_custom_thumbnail(&mut self, id: &str, source: &Path) -> Result<Asset> {
+        if id.is_empty() || id.contains('/') || id.contains('\\') || id == "." || id == ".." {
+            bail!("invalid asset id for custom thumbnail");
+        }
+        let image = validated_custom_thumbnail_image(source)?;
         let mut asset = self
             .assets()?
             .into_iter()
             .find(|asset| asset.id == id)
             .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
-        let extension = source
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or("jpg")
-            .to_lowercase();
+        // Always store a freshly encoded PNG inside the managed thumbnail
+        // store; never copy arbitrary source files/extensions into the library.
         let target = self
             .root
             .join("thumbnails")
-            .join(format!("custom-{id}.{extension}"));
-        fs::copy(source, &target)?;
-        asset.thumbnail_path = Some(target.clone());
-        if let Ok(image) = image::open(&target) {
-            let details = palette_details_from_image(&image);
-            asset.palette = details.0;
-            asset.palette_ratios = details.1;
+            .join(format!("custom-{id}.png"));
+        let mut encoded = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut encoded),
+                image::ImageFormat::Png,
+            )
+            .context("could not encode custom thumbnail PNG")?;
+        atomic_write_file(&target, &encoded)?;
+        let prefix = format!("custom-{id}.");
+        if let Ok(entries) = fs::read_dir(self.root.join("thumbnails")) {
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let path = entry.path();
+                let matches = entry.file_name().to_str().is_some_and(|name| {
+                    name.starts_with(&prefix) && name != format!("custom-{id}.png")
+                });
+                if matches && path != target {
+                    let _ = fs::remove_file(path);
+                }
+            }
         }
+        let details = palette_details_from_image(&image);
+        asset.palette = details.0;
+        asset.palette_ratios = details.1;
+        asset.thumbnail_path = Some(target);
         self.update_asset(&asset)?;
         Ok(asset)
+    }
+
+    /// API-safe custom thumbnail update: the source must be a regular,
+    /// non-symlink image file already contained inside the library root.
+    pub fn set_custom_thumbnail_inside_library(
+        &mut self,
+        id: &str,
+        source: &Path,
+    ) -> Result<Asset> {
+        let metadata = fs::symlink_metadata(source).with_context(|| {
+            format!("custom thumbnail source unavailable: {}", source.display())
+        })?;
+        if metadata.file_type().is_symlink() {
+            bail!("custom thumbnail source must not be a symlink");
+        }
+        let canonical_root = fs::canonicalize(&self.root)?;
+        let canonical_source = fs::canonicalize(source).with_context(|| {
+            format!("custom thumbnail source unavailable: {}", source.display())
+        })?;
+        if !canonical_source.starts_with(&canonical_root) {
+            bail!("custom thumbnail source must be inside the library");
+        }
+        self.set_custom_thumbnail(id, &canonical_source)
     }
 
     pub fn reset_thumbnail(&mut self, id: &str) -> Result<Asset> {
@@ -5268,6 +5370,17 @@ impl Library {
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn comment_asset_id(&self, id: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT asset_id FROM comments WHERE id=?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn add_comment(&mut self, asset_id: &str, text: &str) -> Result<Comment> {
@@ -6748,6 +6861,39 @@ impl Library {
                     files.insert(entry.path());
                 }
             }
+        }
+        let cache = self.root.join("cache");
+        if let Ok(entries) = fs::read_dir(&cache) {
+            let grayscale_prefix = format!("grayscale-{}-", asset.id);
+            let legacy_grayscale = format!("grayscale-{}.png", asset.id);
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if name.starts_with(&grayscale_prefix) || name == legacy_grayscale {
+                    files.insert(entry.path());
+                }
+            }
+        }
+        for cache_entry in [
+            cache.join("gif-frames").join(&asset.id),
+            self.root
+                .join("thumbnails")
+                .join("video-stream-v3")
+                .join(&asset.id),
+        ] {
+            if fs::symlink_metadata(&cache_entry).is_ok() {
+                files.insert(cache_entry);
+            }
+        }
+        let office_cache = self
+            .root
+            .join("thumbnails")
+            .join("office-pdf")
+            .join(format!("{}.pdf", asset.id));
+        if fs::symlink_metadata(&office_cache).is_ok() {
+            files.insert(office_cache);
         }
         Ok(files.into_iter().collect())
     }
@@ -15359,6 +15505,27 @@ Geometry: {
         fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:01,000\nhi\n").unwrap();
         fs::create_dir_all(&history_dir).unwrap();
         fs::write(&history_file, b"backup").unwrap();
+        let grayscale_cache = root
+            .join("cache")
+            .join(format!("grayscale-{}-synthetic-sha.png", asset.id));
+        let gif_frame = root
+            .join("cache")
+            .join("gif-frames")
+            .join(&asset.id)
+            .join("frame.png");
+        let video_frame = root
+            .join("thumbnails")
+            .join("video-stream-v3")
+            .join(&asset.id)
+            .join("frame.jpg");
+        let office_pdf = root
+            .join("thumbnails")
+            .join("office-pdf")
+            .join(format!("{}.pdf", asset.id));
+        for path in [&grayscale_cache, &gif_frame, &video_frame, &office_pdf] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"cache").unwrap();
+        }
         library
             .conn
             .execute(
@@ -15386,6 +15553,17 @@ Geometry: {
         assert!(!sidecar.exists());
         assert!(!subtitle.exists());
         assert!(!history_file.exists());
+        assert!(!grayscale_cache.exists());
+        assert!(!gif_frame.exists());
+        assert!(!root.join("cache/gif-frames").join(&asset.id).exists());
+        assert!(!video_frame.exists());
+        assert!(
+            !root
+                .join("thumbnails/video-stream-v3")
+                .join(&asset.id)
+                .exists()
+        );
+        assert!(!office_pdf.exists());
         for table in [
             "assets",
             "asset_search",
@@ -15671,5 +15849,102 @@ Geometry: {
         assert_eq!(expand_rename_pattern("{name}_{n:3}", &asset, 6), "root_007");
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn corrupt_library_open_does_not_create_managed_directories() {
+        let root = std::env::temp_dir().join(format!("aerie-corrupt-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("library.db"), b"not a sqlite database").unwrap();
+        assert!(Library::open(root.clone()).is_err());
+        let db_bytes = fs::read(root.join("library.db")).unwrap();
+        assert_eq!(db_bytes, b"not a sqlite database");
+        for directory in ["objects", "thumbnails", "metadata", "history"] {
+            assert!(
+                !root.join(directory).exists(),
+                "corrupt open created {directory}"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn custom_thumbnail_validates_image_format_bounds_symlinks_and_library_root() {
+        let root = std::env::temp_dir().join(format!("aerie-custom-thumb-{}", Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("aerie-custom-outside-{}", Uuid::new_v4()));
+        fs::create_dir_all(&outside).unwrap();
+        let source = outside.join("seed.png");
+        image::RgbImage::from_pixel(16, 12, image::Rgb([40, 120, 200]))
+            .save(&source)
+            .unwrap();
+        let secret = outside.join("secret.txt");
+        fs::write(&secret, b"synthetic-local-secret").unwrap();
+        let outside_png = outside.join("outside.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([200, 20, 20]))
+            .save(&outside_png)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source.clone()]).unwrap();
+        let asset = report.assets[0].clone();
+
+        assert!(
+            library
+                .set_custom_thumbnail_inside_library(&asset.id, &secret)
+                .is_err()
+        );
+        assert!(
+            library
+                .set_custom_thumbnail_inside_library(&asset.id, &outside_png)
+                .is_err()
+        );
+        let inside_secret = root.join("inside-secret.txt");
+        fs::write(&inside_secret, b"synthetic-local-secret").unwrap();
+        assert!(
+            library
+                .set_custom_thumbnail_inside_library(&asset.id, &inside_secret)
+                .is_err()
+        );
+        let inside_image = root.join("inside.png");
+        image::RgbImage::from_pixel(10, 10, image::Rgb([10, 200, 10]))
+            .save(&inside_image)
+            .unwrap();
+        let link = root.join("inside-link.png");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_png, &link).unwrap();
+            assert!(
+                library
+                    .set_custom_thumbnail_inside_library(&asset.id, &link)
+                    .is_err()
+            );
+        }
+        let legacy = root
+            .join("thumbnails")
+            .join(format!("custom-{}.txt", asset.id));
+        fs::write(&legacy, b"synthetic-local-secret").unwrap();
+        let updated = library
+            .set_custom_thumbnail_inside_library(&asset.id, &inside_image)
+            .unwrap();
+        let thumbnail = updated.thumbnail_path.unwrap();
+        assert_eq!(
+            thumbnail.extension().and_then(|ext| ext.to_str()),
+            Some("png")
+        );
+        assert!(!legacy.exists());
+        assert!(image::open(&thumbnail).is_ok());
+        assert_ne!(fs::read(&thumbnail).unwrap(), b"synthetic-local-secret");
+
+        let huge = root.join("too-wide.png");
+        image::RgbImage::from_pixel(8193, 1, image::Rgb([1, 2, 3]))
+            .save(&huge)
+            .unwrap();
+        assert!(
+            library
+                .set_custom_thumbnail_inside_library(&asset.id, &huge)
+                .is_err()
+        );
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
     }
 }

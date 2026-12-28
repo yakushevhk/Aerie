@@ -9,6 +9,7 @@ use crate::plugins::{manifest_declares_thumbnail_hook, policy_for_directory};
 use crate::security::{
     ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
 };
+use anyhow::Context as _;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
@@ -133,6 +134,17 @@ fn ensure_asset_accessible_for_session(
     } else {
         anyhow::bail!("asset not found or locked")
     }
+}
+
+fn ensure_comment_accessible_for_session(
+    library: &Library,
+    comment_id: &str,
+    session: &str,
+) -> anyhow::Result<()> {
+    let asset_id = library
+        .comment_asset_id(comment_id)?
+        .ok_or_else(|| anyhow::anyhow!("comment not found"))?;
+    ensure_asset_accessible_for_session(library, &asset_id, session)
 }
 
 pub fn set_local_api_enabled(enabled: bool) -> bool {
@@ -649,6 +661,8 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
         "/api/v2/plugin/open-path",
         "/api/v2/item/replaceFile",
         "/api/item/replaceFile",
+        "/api/v2/item/setCustomThumbnail",
+        "/api/item/setCustomThumbnail",
         "/api/v2/library/switch",
         "/api/library/switch",
     ];
@@ -680,20 +694,26 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
     }
 }
 
+fn mcp_tool_required_scope(body: &Value) -> Option<ApiScope> {
+    if body.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let name = body
+        .get("params")
+        .and_then(|params| params.get("name"))
+        .and_then(Value::as_str)?;
+    match name {
+        // Local filesystem import/replace stays restricted to the admin/master
+        // token even when called through the MCP compatibility endpoint.
+        "aerie_import_paths" | "aerie_replace_file" => Some(ApiScope::Admin),
+        "aerie_update_asset" => Some(ApiScope::Mutate),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 fn mcp_mutation_tool(body: &Value) -> bool {
-    body.get("method")
-        .and_then(Value::as_str)
-        .is_some_and(|method| method == "tools/call")
-        && body
-            .get("params")
-            .and_then(|params| params.get("name"))
-            .and_then(Value::as_str)
-            .is_some_and(|name| {
-                matches!(
-                    name,
-                    "aerie_import_paths" | "aerie_update_asset" | "aerie_replace_file"
-                )
-            })
+    mcp_tool_required_scope(body).is_some_and(|scope| scope >= ApiScope::Mutate)
 }
 
 fn handle(
@@ -992,10 +1012,10 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 
     if method == Method::Post && path == "/mcp" {
-        if mcp_mutation_tool(&body_json)
-            && granted_scope.unwrap_or(ApiScope::Read) < ApiScope::Mutate
+        if mcp_tool_required_scope(&body_json)
+            .is_some_and(|required| granted_scope.unwrap_or(ApiScope::Read) < required)
         {
-            return security_error(403, "MCP mutation tools require a mutate-scoped token");
+            return security_error(403, "local API token does not authorize this MCP tool");
         }
         let root_path = shared_root
             .read()
@@ -1022,10 +1042,12 @@ async function send(){const out=document.getElementById('output');out.textConten
                 .map_err(|_| anyhow::anyhow!("library root lock poisoned"))? = path.clone();
             remember_library_path(&path);
             clear_folder_unlock_sessions();
+            let mut assets = library.assets()?;
+            filter_locked_assets_for_session(&library, &mut assets, &caller_session)?;
             Ok(json!({
                 "path": library.root,
                 "format": "aerielib",
-                "assetCount": library.assets()?.len(),
+                "assetCount": assets.len(),
             }))
         })();
         return match result {
@@ -1152,7 +1174,8 @@ async function send(){const out=document.getElementById('output');out.textConten
         }
         (Method::Get, "/api/v2/library/info") | (Method::Get, "/api/library/info") => {
             with_library(root, |library| {
-                let assets = library.assets()?;
+                let mut assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
                 Ok(json!({
                     "path": library.root,
                     "format": "aerielib",
@@ -1522,6 +1545,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() || operation.is_empty() {
                     anyhow::bail!("missing asset id or transform operation");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 Ok(json!(library.transform_image(&id, &operation)?))
             })
         }
@@ -1531,6 +1555,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() {
                     anyhow::bail!("missing asset id");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 if body_json.get("aspectWidth").is_some() || body_json.get("aspectHeight").is_some()
                 {
                     let aspect_width = body_json
@@ -1568,11 +1593,13 @@ async function send(){const out=document.getElementById('output');out.textConten
             if id.is_empty() {
                 anyhow::bail!("missing asset id");
             }
+            ensure_asset_accessible_for_session(library, &id, &caller_session)?;
             Ok(json!(library.refresh_thumbnail(&id)?))
         }),
         (Method::Post, "/api/v2/item/duplicate") | (Method::Post, "/api/item/duplicate") => {
             with_library_mut(root, |library| {
                 let id = string_arg(&query, &body_json, "id");
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 let duplicate = library.duplicate_asset(&id)?;
                 Ok(json!({ "duplicated": true, "id": duplicate.id, "item": duplicate }))
             })
@@ -1587,6 +1614,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() || path.is_empty() {
                     anyhow::bail!("missing id or replacement path");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 let asset = library.replace_file(&id, &std::path::PathBuf::from(path))?;
                 Ok(json!(asset))
             })
@@ -1597,6 +1625,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             if id.is_empty() {
                 anyhow::bail!("missing asset id");
             }
+            ensure_asset_accessible_for_session(library, &id, &caller_session)?;
             Ok(json!(library.refresh_thumbnail(&id)?))
         }),
         (Method::Post, "/api/v2/item/convert") | (Method::Post, "/api/item/convert") => {
@@ -1605,6 +1634,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() {
                     anyhow::bail!("missing asset id");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 let target = string_arg(&query, &body_json, "format");
                 let target = if target.is_empty() {
                     string_arg(&query, &body_json, "target")
@@ -1636,6 +1666,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() {
                     anyhow::bail!("missing asset id");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 Ok(json!(library.undo_image_edit(&id)?))
             })
         }
@@ -1645,6 +1676,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() {
                     anyhow::bail!("missing asset id");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 Ok(json!(library.redo_image_edit(&id)?))
             })
         }
@@ -1655,15 +1687,17 @@ async function send(){const out=document.getElementById('output');out.textConten
             if id.is_empty() || path.is_empty() {
                 anyhow::bail!("missing asset id or thumbnail path");
             }
-            Ok(json!(
-                library.set_custom_thumbnail(&id, &PathBuf::from(path))?
-            ))
+            ensure_asset_accessible_for_session(library, &id, &caller_session)?;
+            Ok(json!(library.set_custom_thumbnail_inside_library(
+                &id,
+                &PathBuf::from(path)
+            )?))
         }),
         (Method::Get, "/api/v2/item/countAll") | (Method::Get, "/api/item/countAll") => {
             with_library(root, |library| {
-                Ok(
-                    json!({ "count": library.assets()?.iter().filter(|asset| !asset.trashed).count() }),
-                )
+                let mut assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
+                Ok(json!({ "count": assets.iter().filter(|asset| !asset.trashed).count() }))
             })
         }
         (Method::Get, "/api/v2/item/getComments") | (Method::Get, "/api/item/getComments") => {
@@ -1691,6 +1725,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if asset_id.is_empty() || text.trim().is_empty() {
                     anyhow::bail!("missing item id or comment text");
                 }
+                ensure_asset_accessible_for_session(library, &asset_id, &caller_session)?;
                 let mut comment = library.add_comment(&asset_id, text)?;
                 comment.x = body_json.get("x").and_then(Value::as_f64);
                 comment.y = body_json.get("y").and_then(Value::as_f64);
@@ -1714,6 +1749,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             if comment_id.is_empty() {
                 anyhow::bail!("missing comment id");
             }
+            ensure_comment_accessible_for_session(library, &comment_id, &caller_session)?;
             library.update_comment(&comment_id, text)?;
             Ok(json!({ "updated": true }))
         }),
@@ -1725,6 +1761,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             if comment_id.is_empty() {
                 anyhow::bail!("missing comment id");
             }
+            ensure_comment_accessible_for_session(library, &comment_id, &caller_session)?;
             library.remove_comment(&comment_id)?;
             Ok(json!({ "removed": true }))
         }),
@@ -1732,18 +1769,18 @@ async function send(){const out=document.getElementById('output');out.textConten
         | (Method::Get, "/api/folder/get")
         | (Method::Post, "/api/v2/folder/get")
         | (Method::Get, "/api/folder/list") => with_library(root, |library| {
-            paginate(folder_values(library)?, &query, &body_json)
+            paginate(folder_values(library, &caller_session)?, &query, &body_json)
         }),
         (Method::Get, "/api/v2/tag/get")
         | (Method::Get, "/api/tag/get")
         | (Method::Post, "/api/v2/tag/get")
         | (Method::Get, "/api/tag/list")
         | (Method::Get, "/api/tag/all") => with_library(root, |library| {
-            paginate(tag_values(library)?, &query, &body_json)
+            paginate(tag_values(library, &caller_session)?, &query, &body_json)
         }),
         (Method::Get, "/api/folder/listRecent") | (Method::Get, "/api/v2/folder/listRecent") => {
             with_library(root, |library| {
-                let mut folders = folder_values(library)?;
+                let mut folders = folder_values(library, &caller_session)?;
                 folders.sort_by_key(|folder| {
                     std::cmp::Reverse(
                         folder
@@ -1772,18 +1809,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                     .find(|entry| entry.id == folder_id || entry.name == folder_id)
                     .ok_or_else(|| anyhow::anyhow!("folder does not exist"))?;
                 // Unlocking a child entry unlocks the nearest locked ancestor folder.
-                let lock_root = if entry.password.is_some() {
-                    Some(entry.name.clone())
-                } else {
-                    entries
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.password.is_some()
-                                && entry.name.starts_with(&format!("{}/", candidate.name))
-                        })
-                        .max_by_key(|candidate| candidate.name.len())
-                        .map(|candidate| candidate.name.clone())
-                };
+                let lock_root = crate::folder_security::resolve_lock_root(&entries, &entry.name);
                 let Some(lock_root) = lock_root else {
                     return Ok(json!({ "unlocked": true, "passwordRequired": false }));
                 };
@@ -1932,7 +1958,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Get, "/api/v2/tag/getRecentTags")
         | (Method::Get, "/api/tag/getRecentTags")
         | (Method::Get, "/api/tag/listRecent") => with_library(root, |library| {
-            let mut tags = tag_values(library)?;
+            let mut tags = tag_values(library, &caller_session)?;
             tags.sort_by_key(|tag| {
                 std::cmp::Reverse(
                     tag.get("lastUsed")
@@ -1946,7 +1972,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         }),
         (Method::Get, "/api/v2/tag/getStarredTags") | (Method::Get, "/api/tag/getStarredTags") => {
             with_library(root, |library| {
-                let tags = tag_values(library)?
+                let tags = tag_values(library, &caller_session)?
                     .into_iter()
                     .filter(|tag| tag.get("starred").and_then(Value::as_bool).unwrap_or(false))
                     .collect::<Vec<_>>();
@@ -2455,7 +2481,8 @@ async function send(){const out=document.getElementById('output');out.textConten
             })
         }
         (Method::Post, "/api/sync/full") => with_library_mut(root, |library| {
-            let assets = library.assets()?;
+            let mut assets = library.assets()?;
+            filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
             let embedded = library.ensure_visual_embeddings(&assets);
             let neural_embedded = library.ensure_neural_embeddings(&assets);
             let asset_count = assets.len();
@@ -2703,10 +2730,12 @@ fn call_mcp_tool(
             Ok(serde_json::to_value(asset)?)
         }),
         "aerie_library_info" => with_library(root, |library| {
+            let mut assets = library.assets()?;
+            filter_locked_assets_for_session(library, &mut assets, session)?;
             Ok(json!({
                 "path": library.root,
                 "format": "aerielib",
-                "assetCount": library.assets()?.len(),
+                "assetCount": assets.len(),
             }))
         }),
         _ => Err(anyhow::anyhow!("unknown MCP tool")),
@@ -3054,8 +3083,10 @@ fn hex_distance(a: &str, b: &str) -> f32 {
     }
 }
 
-fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
-    let assets = library.assets()?;
+fn folder_values(library: &Library, session: &str) -> anyhow::Result<Vec<Value>> {
+    let mut assets = library.assets()?;
+    filter_locked_assets_for_session(library, &mut assets, session)?;
+    let locked_roots = locked_folder_roots(library)?;
     let mut counts = BTreeMap::new();
     let mut latest = BTreeMap::<String, chrono::DateTime<chrono::Utc>>::new();
     for asset in assets.into_iter().filter(|asset| !asset.trashed) {
@@ -3097,7 +3128,9 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "coverId": entry.cover_id,
                 "orderBy": entry.order_by,
                 "sortIncrease": entry.sort_increase,
-                "isLocked": entry.password.is_some(),
+                "isLocked": locked_roots
+                    .iter()
+                    .any(|root| folder_is_within(&entry.name, root)),
                 "count": count,
                 "lastUsed": latest.get(&entry.name).map(|time| time.to_rfc3339()),
             })
@@ -3105,11 +3138,24 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
         .collect())
 }
 
-fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
-    let assets = library.assets()?;
+fn tag_values(library: &Library, session: &str) -> anyhow::Result<Vec<Value>> {
+    let all_assets = library.assets()?;
+    let locked_roots = locked_folder_roots(library)?;
+    let mut hidden_tags = std::collections::BTreeSet::new();
+    for asset in all_assets.iter().filter(|asset| {
+        !asset.trashed && asset_is_locked_for_session(asset, &locked_roots, session)
+    }) {
+        hidden_tags.extend(asset.tags.iter().cloned());
+    }
+    let visible_assets = all_assets
+        .into_iter()
+        .filter(|asset| {
+            !asset.trashed && !asset_is_locked_for_session(asset, &locked_roots, session)
+        })
+        .collect::<Vec<_>>();
     let mut counts = BTreeMap::new();
     let mut latest = BTreeMap::<String, chrono::DateTime<chrono::Utc>>::new();
-    for asset in assets.into_iter().filter(|asset| !asset.trashed) {
+    for asset in visible_assets {
         for tag in asset.tags {
             *counts.entry(tag.clone()).or_insert(0usize) += 1;
             let imported = asset.imported_at;
@@ -3126,6 +3172,7 @@ fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
     Ok(library
         .tag_entries()?
         .into_iter()
+        .filter(|entry| !(hidden_tags.contains(&entry.name) && !counts.contains_key(&entry.name)))
         .map(|entry| {
             json!({
                 "name": entry.name,
@@ -3148,12 +3195,27 @@ fn read_thumbnail(root: &PathBuf, id: &str, session: &str) -> anyhow::Result<(Ve
     if asset_is_locked_for_session(&asset, &locked_roots, session) {
         anyhow::bail!("asset not found or locked");
     }
+    let custom_thumbnail = asset.thumbnail_path.is_some();
     let path = asset.thumbnail_path.clone().unwrap_or(asset.managed_path);
-    let bytes = std::fs::read(&path)?;
-    let content_type = mime_guess::from_path(path)
-        .first_or_octet_stream()
-        .essence_str()
-        .to_string();
+    let canonical_root = std::fs::canonicalize(&library.root)?;
+    let canonical_path = std::fs::canonicalize(&path)
+        .with_context(|| format!("thumbnail unavailable: {}", path.display()))?;
+    if !canonical_path.starts_with(&canonical_root) {
+        anyhow::bail!("thumbnail path escapes the library root");
+    }
+    let bytes = std::fs::read(&canonical_path)?;
+    let content_type = if custom_thumbnail {
+        // Managed thumbnails must be real images and are served with the
+        // detected image MIME type rather than an arbitrary file extension.
+        image::guess_format(&bytes)
+            .map(|format| format.to_mime_type().to_string())
+            .map_err(|_| anyhow::anyhow!("thumbnail is not a supported image"))?
+    } else {
+        mime_guess::from_path(&canonical_path)
+            .first_or_octet_stream()
+            .essence_str()
+            .to_string()
+    };
     Ok((bytes, content_type))
 }
 
@@ -4173,6 +4235,38 @@ mod tests {
         assert_eq!(
             required_scope(&Method::Post, "/api/v2/library/switch"),
             ApiScope::Admin
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/item/setCustomThumbnail"),
+            ApiScope::Admin
+        );
+        assert_eq!(
+            mcp_tool_required_scope(&json!({
+                "method": "tools/call",
+                "params": { "name": "aerie_import_paths", "arguments": { "paths": ["/tmp/a.png"] } }
+            })),
+            Some(ApiScope::Admin)
+        );
+        assert_eq!(
+            mcp_tool_required_scope(&json!({
+                "method": "tools/call",
+                "params": { "name": "aerie_replace_file", "arguments": { "id": "asset", "path": "/tmp/a.png" } }
+            })),
+            Some(ApiScope::Admin)
+        );
+        assert_eq!(
+            mcp_tool_required_scope(&json!({
+                "method": "tools/call",
+                "params": { "name": "aerie_update_asset", "arguments": { "id": "asset" } }
+            })),
+            Some(ApiScope::Mutate)
+        );
+        assert_eq!(
+            mcp_tool_required_scope(&json!({
+                "method": "tools/call",
+                "params": { "name": "aerie_search_assets", "arguments": { "query": "red" } }
+            })),
+            None
         );
     }
 

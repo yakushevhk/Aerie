@@ -50,4 +50,5 @@ pub struct Preferences {
     pub auto_import_enabled: Option<bool>,
     pub cache_budget_mb: Option<u64>,
     pub language: Option<String>,
+    pub collapsed_folders: Option<Vec<String>>,
 }
