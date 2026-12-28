@@ -164,7 +164,9 @@ pub fn normalize_password_field(stored: &str) -> Result<String> {
     if stored.is_empty() {
         return Ok(String::new());
     }
-    Ok(hash_password(&String::from_utf8_lossy(&legacy_password_bytes(stored)))?)
+    Ok(hash_password(&String::from_utf8_lossy(
+        &legacy_password_bytes(stored),
+    ))?)
 }
 
 #[cfg(test)]
@@ -179,7 +181,9 @@ mod tests {
         assert!(is_password_hash(&second));
         assert_ne!(first, second);
         assert!(!first.contains("synthetic-secret"));
-        assert!(!first.contains(&base64::engine::general_purpose::STANDARD.encode("synthetic-secret")));
+        assert!(
+            !first.contains(&base64::engine::general_purpose::STANDARD.encode("synthetic-secret"))
+        );
         assert!(verify_password(&first, "synthetic-secret"));
         assert!(!verify_password(&first, "wrong"));
     }

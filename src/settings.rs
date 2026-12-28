@@ -47,6 +47,7 @@ pub struct Preferences {
     pub interface_theme: Option<String>,
     pub preview_grayscale: Option<bool>,
     pub local_api_enabled: Option<bool>,
+    pub auto_import_enabled: Option<bool>,
     pub cache_budget_mb: Option<u64>,
     pub language: Option<String>,
 }

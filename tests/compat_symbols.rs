@@ -15,10 +15,9 @@ const GLOBAL_LOCALE: *mut std::ffi::c_void = -1isize as *mut std::ffi::c_void;
 unsafe extern "C" {
     fn __isoc23_strtol(nptr: *const c_char, endptr: *mut *mut c_char, base: c_int) -> c_long;
     fn __isoc23_strtoul(nptr: *const c_char, endptr: *mut *mut c_char, base: c_int) -> c_ulong;
-    fn __isoc23_strtoll(nptr: *const c_char, endptr: *mut *mut c_char, base: c_int)
-        -> c_longlong;
+    fn __isoc23_strtoll(nptr: *const c_char, endptr: *mut *mut c_char, base: c_int) -> c_longlong;
     fn __isoc23_strtoull(nptr: *const c_char, endptr: *mut *mut c_char, base: c_int)
-        -> c_ulonglong;
+    -> c_ulonglong;
     fn __isoc23_strtoll_l(
         nptr: *const c_char,
         endptr: *mut *mut c_char,

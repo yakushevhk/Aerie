@@ -10,8 +10,8 @@ use crate::security::{
     ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
@@ -1190,22 +1190,35 @@ async function send(){const out=document.getElementById('output');out.textConten
         }),
         (Method::Post, "/api/v2/item/query") | (Method::Post, "/api/item/query") => {
             with_library(root, |library| {
-                let needle = string_arg(&query, &body_json, "query").to_lowercase();
+                let needle = string_arg(&query, &body_json, "query");
                 let mut assets = library.assets()?;
                 filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
-                if !needle.is_empty() {
+                if !needle.trim().is_empty() {
+                    let expr = crate::search_query::parse_query(&needle);
+                    let candidates = library.search_candidates(&expr)?;
+                    let comments = library.comment_text_map()?;
+                    let all_assets = assets.clone();
                     assets.retain(|asset| {
-                        asset.name.to_lowercase().contains(&needle)
-                            || asset.notes.to_lowercase().contains(&needle)
-                            || asset.extension.to_lowercase().contains(&needle)
-                            || asset
-                                .tags
-                                .iter()
-                                .any(|tag| tag.to_lowercase().contains(&needle))
-                            || asset
-                                .folders
-                                .iter()
-                                .any(|folder| folder.to_lowercase().contains(&needle))
+                        if candidates
+                            .as_ref()
+                            .is_some_and(|candidates| !candidates.contains(&asset.id))
+                        {
+                            return false;
+                        }
+                        crate::search_query::evaluate_query(
+                            &expr,
+                            asset,
+                            &comments,
+                            &|_, _| false,
+                            &|asset, reference_id| {
+                                all_assets
+                                    .iter()
+                                    .find(|candidate| candidate.id == reference_id)
+                                    .is_some_and(|reference| {
+                                        library.assets_are_similar(reference, asset)
+                                    })
+                            },
+                        )
                     });
                 }
                 sort_assets_by_request(&mut assets, &query, &body_json, None, true);
@@ -1884,7 +1897,8 @@ async function send(){const out=document.getElementById('output');out.textConten
                         sort_increase: None,
                     });
                 if let Some(password) = body_json.get("password") {
-                    entry.password = match password.as_str().filter(|password| !password.is_empty()) {
+                    entry.password = match password.as_str().filter(|password| !password.is_empty())
+                    {
                         Some(password) => Some(crate::folder_security::hash_password(password)?),
                         None => None,
                     };
@@ -3123,11 +3137,7 @@ fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
         .collect())
 }
 
-fn read_thumbnail(
-    root: &PathBuf,
-    id: &str,
-    session: &str,
-) -> anyhow::Result<(Vec<u8>, String)> {
+fn read_thumbnail(root: &PathBuf, id: &str, session: &str) -> anyhow::Result<(Vec<u8>, String)> {
     let library = Library::open(root.clone())?;
     let locked_roots = locked_folder_roots(&library)?;
     let asset = library

@@ -358,8 +358,8 @@ pub fn unique_export_path_with_reserved(
             name.clone()
         } else {
             match extension {
-                Some(extension) => format!("{stem}-{index}.{extension}"),
-                None => format!("{stem}-{index}"),
+                Some(extension) => format!("{stem}-{index:02}.{extension}"),
+                None => format!("{stem}-{index:02}"),
             }
         };
         let candidate = directory.join(filename);
@@ -371,6 +371,58 @@ pub fn unique_export_path_with_reserved(
     let candidate = directory.join(format!("{}-{}", Uuid::new_v4(), name));
     reserved.insert(candidate.clone());
     candidate
+}
+
+pub fn expand_rename_pattern(pattern: &str, asset: &Asset, index: usize) -> String {
+    let original_stem = asset
+        .name
+        .strip_suffix(&format!(".{}", asset.extension))
+        .unwrap_or(&asset.name);
+    // Optional regex replace form: s/pattern/replacement/
+    if let Some(rest) = pattern.strip_prefix("s/")
+        && let Some((needle, replace)) = rest.split_once('/')
+    {
+        let replace = replace.strip_suffix('/').unwrap_or(replace);
+        if let Ok(regex) = regex::Regex::new(needle) {
+            return regex.replace_all(original_stem, replace).into_owned();
+        }
+    }
+    let date = asset
+        .modified_at
+        .unwrap_or(asset.imported_at)
+        .format("%Y-%m-%d")
+        .to_string();
+    let compact_date = asset
+        .modified_at
+        .unwrap_or(asset.imported_at)
+        .format("%Y%m%d")
+        .to_string();
+    let tags = if asset.tags.is_empty() {
+        "untagged".to_string()
+    } else {
+        asset.tags.join("-")
+    };
+    let mut name = pattern
+        .replace("{name}", original_stem)
+        .replace("{ext}", &asset.extension)
+        .replace("{index}", &(index + 1).to_string())
+        .replace("%N", &(index + 1).to_string())
+        .replace("%DD", &compact_date)
+        .replace("%D", &date)
+        .replace("%T", &tags)
+        .replace('*', original_stem);
+    if let Ok(regex) = regex::Regex::new(r"\{n(?::(\d+))?\}") {
+        name = regex
+            .replace_all(&name, |captures: &regex::Captures<'_>| {
+                let width = captures
+                    .get(1)
+                    .and_then(|capture| capture.as_str().parse::<usize>().ok())
+                    .unwrap_or(0);
+                format!("{:0width$}", index + 1, width = width)
+            })
+            .into_owned();
+    }
+    name
 }
 
 pub fn parse_export_dimension_spec(input: &str) -> Result<(Option<u32>, Option<u32>)> {
@@ -710,21 +762,21 @@ impl ImportControl {
         )
     }
 
-    fn add_total(&self, additional: usize) {
+    pub fn add_total(&self, additional: usize) {
         self.total.fetch_add(additional, AtomicOrdering::Relaxed);
     }
 
-    fn complete_one(&self) {
+    pub fn complete_one(&self) {
         self.completed.fetch_add(1, AtomicOrdering::Relaxed);
     }
 
-    fn begin_file(&self, path: &Path) {
+    pub fn begin_file(&self, path: &Path) {
         if let Ok(mut active) = self.active.lock() {
             active.push(path.display().to_string());
         }
     }
 
-    fn finish_file(&self, path: &Path) {
+    pub fn finish_file(&self, path: &Path) {
         if let Ok(mut active) = self.active.lock() {
             let display = path.display().to_string();
             if let Some(index) = active.iter().position(|current| *current == display) {
@@ -1995,6 +2047,157 @@ impl Drop for RestoreTargetGuard {
     }
 }
 
+fn recover_interrupted_deletions(conn: &Connection, root: &Path) -> Result<()> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Ok(());
+    };
+    for staging in entries
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".aerie-delete-staging-"))
+                && path.is_dir()
+        })
+    {
+        let manifest_path = staging.join("manifest.json");
+        let Ok(text) = fs::read_to_string(&manifest_path) else {
+            let _ = fs::remove_dir_all(&staging);
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
+            let _ = fs::remove_dir_all(&staging);
+            continue;
+        };
+        let asset_id = manifest
+            .get("assetId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let asset_still_exists = conn
+            .query_row(
+                "SELECT 1 FROM assets WHERE id=?1",
+                params![asset_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let mut restored_all = true;
+        if asset_still_exists {
+            if let Some(items) = manifest.get("entries").and_then(Value::as_array) {
+                for item in items {
+                    let Some(source_rel) = item.get("source").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Some(staged_name) = item.get("staged").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Ok(relative) = portable_component_path(Path::new(source_rel)) else {
+                        restored_all = false;
+                        continue;
+                    };
+                    let source = root.join(&relative);
+                    let staged = staging.join(staged_name);
+                    if staged.exists() && !source.exists() {
+                        if let Some(parent) = source.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        if fs::rename(&staged, &source).is_err() {
+                            restored_all = false;
+                        }
+                    }
+                }
+            }
+        }
+        if restored_all {
+            let _ = fs::remove_dir_all(&staging);
+        }
+    }
+    Ok(())
+}
+
+fn migrate_asset_search_index(conn: &Connection) -> Result<()> {
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='asset_search'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let current = existing.as_deref().is_some_and(|sql| {
+        let lower = sql.to_ascii_lowercase();
+        lower.contains("trigram") && lower.contains("comments") && lower.contains("url")
+    });
+    if current {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS asset_search;
+         CREATE VIRTUAL TABLE asset_search USING fts5(
+             id UNINDEXED,
+             name,
+             notes,
+             tags,
+             folders,
+             extension,
+             url,
+             comments,
+             tokenize='trigram'
+         );",
+    )?;
+    let mut comments = std::collections::HashMap::<String, Vec<String>>::new();
+    let mut comment_stmt =
+        conn.prepare("SELECT asset_id,text FROM comments ORDER BY created_at")?;
+    let comment_rows = comment_stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in comment_rows {
+        let (asset_id, text) = row?;
+        comments.entry(asset_id).or_default().push(text);
+    }
+    drop(comment_stmt);
+    let mut asset_stmt =
+        conn.prepare("SELECT id,name,notes,tags_json,folders_json,extension,url FROM assets")?;
+    let asset_rows = asset_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(asset_stmt);
+    let tx = conn.unchecked_transaction()?;
+    for (id, name, notes, tags_json, folders_json, extension, url) in asset_rows {
+        let tags = serde_json::from_str::<Vec<String>>(&tags_json).unwrap_or_default();
+        let folders = serde_json::from_str::<Vec<String>>(&folders_json).unwrap_or_default();
+        let comment_text = comments
+            .get(&id)
+            .map(|items| items.join(" "))
+            .unwrap_or_default();
+        tx.execute(
+            "INSERT INTO asset_search (id,name,notes,tags,folders,extension,url,comments) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                id,
+                name,
+                notes,
+                tags.join(" "),
+                folders.join(" "),
+                extension,
+                url,
+                comment_text,
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn migrate_legacy_folder_passwords(conn: &Connection) -> Result<()> {
     let mut stmt = conn.prepare(
         "SELECT name,password FROM folder_entries WHERE password IS NOT NULL AND password != ''",
@@ -2006,9 +2209,10 @@ fn migrate_legacy_folder_passwords(conn: &Connection) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (name, stored) in rows {
         if !crate::folder_security::is_password_hash(&stored) {
-            let migrated = crate::folder_security::migrate_legacy_password(&stored)?.ok_or_else(
-                || anyhow::anyhow!("legacy folder password migration produced no hash"),
-            )?;
+            let migrated =
+                crate::folder_security::migrate_legacy_password(&stored)?.ok_or_else(|| {
+                    anyhow::anyhow!("legacy folder password migration produced no hash")
+                })?;
             conn.execute(
                 "UPDATE folder_entries SET password=?2 WHERE name=?1",
                 params![name, migrated],
@@ -2215,7 +2419,10 @@ impl Library {
                 notes,
                 tags,
                 folders,
-                extension
+                extension,
+                url,
+                comments,
+                tokenize='trigram'
             );
             "#,
         )?;
@@ -2305,7 +2512,9 @@ impl Library {
         if !column_exists(&conn, "tag_groups", "position")? {
             conn.execute("ALTER TABLE tag_groups ADD COLUMN position INTEGER", [])?;
         }
+        migrate_asset_search_index(&conn)?;
         reconcile_interrupted_imports(&conn, &root)?;
+        recover_interrupted_deletions(&conn, &root)?;
         migrate_portable_library_paths(&conn, &root)?;
         migrate_legacy_folder_passwords(&conn)?;
         Ok(Self { root, conn })
@@ -3614,6 +3823,137 @@ impl Library {
             .into_iter()
             .map(|row| row.into_asset(&self.root))
             .collect()
+    }
+
+    pub fn assets_are_similar(&self, left: &Asset, right: &Asset) -> bool {
+        if left.id == right.id {
+            return false;
+        }
+        if let (Some(left_embedding), Some(right_embedding)) = (
+            self.visual_embedding_for_asset(left),
+            self.visual_embedding_for_asset(right),
+        ) {
+            let magnitude_left = left_embedding
+                .iter()
+                .map(|value| value * value)
+                .sum::<f32>()
+                .sqrt();
+            let magnitude_right = right_embedding
+                .iter()
+                .map(|value| value * value)
+                .sum::<f32>()
+                .sqrt();
+            if magnitude_left > 0.0
+                && magnitude_right > 0.0
+                && left_embedding
+                    .iter()
+                    .zip(right_embedding.iter())
+                    .map(|(left, right)| left * right)
+                    .sum::<f32>()
+                    / (magnitude_left * magnitude_right)
+                    >= 0.72
+            {
+                return true;
+            }
+        }
+        match (
+            self.perceptual_hash_for_asset(left),
+            self.perceptual_hash_for_asset(right),
+        ) {
+            (Some(left_hash), Some(right_hash)) => {
+                perceptual_hamming_distance(&left_hash, &right_hash)
+                    .is_some_and(|distance| 1.0 - distance as f64 / left_hash.len() as f64 >= 0.68)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn search_candidates(
+        &self,
+        expr: &crate::search_query::SearchExpr,
+    ) -> Result<Option<std::collections::HashSet<String>>> {
+        if !crate::search_query::requires_content_candidates(expr) {
+            return Ok(None);
+        }
+        let mut terms = Vec::new();
+        crate::search_query::collect_positive_content_terms(expr, &mut terms);
+        if terms.is_empty() {
+            return Ok(None);
+        }
+        let mut ids = std::collections::HashSet::new();
+        for term in terms {
+            let Some(match_expression) = crate::search_query::fts_match_expression(&term) else {
+                // If any positive term cannot be narrowed safely, evaluate over
+                // the whole set rather than risk dropping valid matches.
+                return Ok(None);
+            };
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM asset_search WHERE asset_search MATCH ?1")?;
+            let rows = stmt.query_map(params![match_expression], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                ids.insert(row?);
+            }
+        }
+        Ok(Some(ids))
+    }
+
+    pub fn comment_text_map(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut map = std::collections::HashMap::<String, String>::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT asset_id,text FROM comments ORDER BY created_at")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (asset_id, text) = row?;
+            let entry = map.entry(asset_id).or_default();
+            if !entry.is_empty() {
+                entry.push(' ');
+            }
+            entry.push_str(&text);
+        }
+        Ok(map)
+    }
+
+    fn comment_text_for_asset(&self, asset_id: &str) -> Result<String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT text FROM comments WHERE asset_id=?1 ORDER BY created_at")?;
+        let rows = stmt.query_map(params![asset_id], |row| row.get::<_, String>(0))?;
+        let mut texts = Vec::new();
+        for row in rows {
+            texts.push(row?);
+        }
+        Ok(texts.join(" "))
+    }
+
+    fn refresh_asset_search_entry(&self, asset: &Asset) -> Result<()> {
+        let comment_text = self.comment_text_for_asset(&asset.id)?;
+        self.conn
+            .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
+        self.conn.execute(
+            "INSERT INTO asset_search (id,name,notes,tags,folders,extension,url,comments) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                asset.id,
+                asset.name,
+                asset.notes,
+                asset.tags.join(" "),
+                asset.folders.join(" "),
+                asset.extension,
+                asset.url,
+                comment_text,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn refresh_asset_search_by_id(&self, asset_id: &str) -> Result<()> {
+        if let Some(asset) = self.existing_asset(asset_id)? {
+            self.refresh_asset_search_entry(&asset)?;
+        }
+        Ok(())
     }
 
     pub fn snapshot_catalog_table(&self, table: &str) -> Result<CatalogTableSnapshot> {
@@ -4963,20 +5303,43 @@ impl Library {
                 comment.duration,
             ],
         )?;
+        self.refresh_asset_search_by_id(&comment.asset_id)?;
         Ok(())
     }
 
     pub fn update_comment(&mut self, id: &str, text: &str) -> Result<()> {
+        let asset_id = self
+            .conn
+            .query_row(
+                "SELECT asset_id FROM comments WHERE id=?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
         self.conn.execute(
             "UPDATE comments SET text=?2,updated_at=?3 WHERE id=?1",
             params![id, text, Utc::now().to_rfc3339()],
         )?;
+        if let Some(asset_id) = asset_id {
+            self.refresh_asset_search_by_id(&asset_id)?;
+        }
         Ok(())
     }
 
     pub fn remove_comment(&mut self, id: &str) -> Result<()> {
+        let asset_id = self
+            .conn
+            .query_row(
+                "SELECT asset_id FROM comments WHERE id=?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
         self.conn
             .execute("DELETE FROM comments WHERE id=?1", params![id])?;
+        if let Some(asset_id) = asset_id {
+            self.refresh_asset_search_by_id(&asset_id)?;
+        }
         Ok(())
     }
 
@@ -4993,8 +5356,39 @@ impl Library {
         paths: &[PathBuf],
         control: Option<Arc<ImportControl>>,
     ) -> Result<ImportReport> {
+        self.import_paths_with_options(paths, control, ImportOptions::default())
+    }
+
+    pub fn find_import_duplicates(
+        &self,
+        paths: &[PathBuf],
+    ) -> Result<Vec<DuplicateImportCandidate>> {
+        let specs = collect_regular_import_specs(paths);
+        let mut duplicates = Vec::new();
+        for spec in specs {
+            let Ok((_size, sha256)) = sha256_file(&spec.path) else {
+                continue;
+            };
+            if let Some(existing) = self.existing_asset_by_sha256(&sha256)? {
+                duplicates.push(DuplicateImportCandidate {
+                    path: spec.path,
+                    existing_id: existing.id,
+                    existing_name: existing.name,
+                });
+            }
+        }
+        Ok(duplicates)
+    }
+
+    pub fn import_paths_with_options(
+        &mut self,
+        paths: &[PathBuf],
+        control: Option<Arc<ImportControl>>,
+        options: ImportOptions,
+    ) -> Result<ImportReport> {
         fn merge_report(target: &mut ImportReport, source: ImportReport) {
             target.imported += source.imported;
+            target.reused += source.reused;
             target.failed += source.failed;
             target.skipped += source.skipped;
             target.cancelled |= source.cancelled;
@@ -5003,8 +5397,8 @@ impl Library {
             target.assets.extend(source.assets);
         }
 
-        let mut files = Vec::new();
         let mut report = ImportReport::default();
+        let mut regular_paths = Vec::new();
         for path in paths {
             if control
                 .as_ref()
@@ -5057,58 +5451,61 @@ impl Library {
                 }
                 continue;
             }
-            if path.is_dir() {
-                for entry in WalkDir::new(path)
-                    .follow_links(false)
-                    .into_iter()
-                    .filter_entry(|entry| {
-                        let name = entry.file_name().to_string_lossy();
-                        !name.starts_with('.')
-                            && !(entry.file_type().is_dir()
-                                && (name.ends_with(".library") || name.ends_with(".aerielib")))
-                    })
-                    .filter_map(Result::ok)
-                {
-                    if entry.file_type().is_file() {
-                        files.push(entry.path().to_path_buf());
-                    }
+            regular_paths.push(path.clone());
+        }
+        let mut specs = collect_regular_import_specs(&regular_paths);
+        specs.sort_by(|left, right| left.path.cmp(&right.path));
+        specs.dedup_by(|left, right| left.path == right.path);
+        if let Some(control) = &control {
+            control.add_total(specs.len());
+        }
+        if options.preserve_folders {
+            let folders = specs
+                .iter()
+                .filter_map(|spec| spec.folder.clone())
+                .filter(|folder| !folder.is_empty())
+                .collect::<std::collections::BTreeSet<_>>();
+            for folder in folders {
+                if let Err(error) = self.ensure_folder_path(&folder) {
+                    report.errors.push(format!(
+                        "could not create imported folder {folder}: {error:#}"
+                    ));
                 }
-            } else if path.is_file() {
-                files.push(path.clone());
             }
         }
-        files.sort();
-        files.dedup();
-        if let Some(control) = &control {
-            control.add_total(files.len());
-        }
 
-        let worker_count = if files.len() >= 8 {
+        let worker_count = if options.duplicate_policy == DuplicateImportPolicy::ReuseExisting
+            || specs.len() < 8
+        {
+            1
+        } else {
             std::thread::available_parallelism()
                 .map(|count| count.get())
                 .unwrap_or(4)
                 .min(6)
-                .min(files.len())
-        } else {
-            1
+                .min(specs.len())
         };
         if worker_count <= 1 {
-            for file in files {
+            for spec in specs {
                 if control
                     .as_ref()
                     .is_some_and(|control| control.is_cancelled())
                 {
                     report.cancelled = true;
                     report.skipped += 1;
-                    report.skipped_paths.push(file.clone());
+                    report.skipped_paths.push(spec.path);
                     continue;
                 }
                 if let Some(control) = &control {
-                    control.begin_file(&file);
+                    control.begin_file(&spec.path);
                 }
-                match self.import_file_with_control(&file, control.clone()) {
-                    Ok(asset) => {
-                        report.imported += 1;
+                match self.import_spec_with_options(&spec, &options, control.clone()) {
+                    Ok((asset, reused)) => {
+                        if reused {
+                            report.reused += 1;
+                        } else {
+                            report.imported += 1;
+                        }
                         report.assets.push(asset);
                     }
                     Err(_)
@@ -5118,17 +5515,17 @@ impl Library {
                     {
                         report.cancelled = true;
                         report.skipped += 1;
-                        report.skipped_paths.push(file.clone());
+                        report.skipped_paths.push(spec.path.clone());
                     }
                     Err(error) => {
                         report.failed += 1;
-                        report.errors.push(format!("{}: {error:#}", file.display()));
+                        report
+                            .errors
+                            .push(format!("{}: {error:#}", spec.path.display()));
                     }
                 }
                 if let Some(control) = &control {
-                    control.finish_file(&file);
-                }
-                if let Some(control) = &control {
+                    control.finish_file(&spec.path);
                     control.complete_one();
                 }
             }
@@ -5136,8 +5533,8 @@ impl Library {
         }
 
         let mut chunks = vec![Vec::new(); worker_count];
-        for (index, file) in files.into_iter().enumerate() {
-            chunks[index % worker_count].push(file);
+        for (index, spec) in specs.into_iter().enumerate() {
+            chunks[index % worker_count].push(spec);
         }
         let root = self.root.clone();
         let worker_reports = std::thread::scope(|scope| {
@@ -5147,25 +5544,34 @@ impl Library {
                 .map(|chunk| {
                     let root = root.clone();
                     let control = control.clone();
+                    let options = options.clone();
                     scope.spawn(move || -> Result<ImportReport> {
                         let mut worker_library = Library::open(root)?;
                         let mut report = ImportReport::default();
-                        for file in chunk {
+                        for spec in chunk {
                             if control
                                 .as_ref()
                                 .is_some_and(|control| control.is_cancelled())
                             {
                                 report.cancelled = true;
                                 report.skipped += 1;
-                                report.skipped_paths.push(file.clone());
+                                report.skipped_paths.push(spec.path.clone());
                                 continue;
                             }
                             if let Some(control) = &control {
-                                control.begin_file(file);
+                                control.begin_file(&spec.path);
                             }
-                            match worker_library.import_file_with_control(file, control.clone()) {
-                                Ok(asset) => {
-                                    report.imported += 1;
+                            match worker_library.import_spec_with_options(
+                                spec,
+                                &options,
+                                control.clone(),
+                            ) {
+                                Ok((asset, reused)) => {
+                                    if reused {
+                                        report.reused += 1;
+                                    } else {
+                                        report.imported += 1;
+                                    }
                                     report.assets.push(asset);
                                 }
                                 Err(_)
@@ -5175,15 +5581,17 @@ impl Library {
                                 {
                                     report.cancelled = true;
                                     report.skipped += 1;
-                                    report.skipped_paths.push(file.clone());
+                                    report.skipped_paths.push(spec.path.clone());
                                 }
                                 Err(error) => {
                                     report.failed += 1;
-                                    report.errors.push(format!("{}: {error:#}", file.display()));
+                                    report
+                                        .errors
+                                        .push(format!("{}: {error:#}", spec.path.display()));
                                 }
                             }
                             if let Some(control) = &control {
-                                control.finish_file(file);
+                                control.finish_file(&spec.path);
                                 control.complete_one();
                             }
                         }
@@ -5212,6 +5620,84 @@ impl Library {
             }
         }
         Ok(report)
+    }
+
+    fn existing_asset_by_sha256(&self, sha256: &str) -> Result<Option<Asset>> {
+        let id = self
+            .conn
+            .query_row(
+                "SELECT id FROM assets WHERE sha256=?1 AND trashed=0 ORDER BY imported_at DESC LIMIT 1",
+                params![sha256],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        match id {
+            Some(id) => self.existing_asset(&id),
+            None => Ok(None),
+        }
+    }
+
+    fn apply_import_folder(
+        &mut self,
+        asset: &mut Asset,
+        folder: Option<&str>,
+        preserve_folders: bool,
+    ) -> Result<()> {
+        if !preserve_folders {
+            return Ok(());
+        }
+        let Some(folder) = folder.map(str::trim).filter(|folder| !folder.is_empty()) else {
+            return Ok(());
+        };
+        if !asset.folders.iter().any(|existing| existing == folder) {
+            asset.folders.push(folder.to_string());
+            asset.folders.sort();
+            asset.folders.dedup();
+            self.update_asset(asset)?;
+        }
+        let _ = self.apply_folder_auto_tags(folder);
+        Ok(())
+    }
+
+    fn import_spec_with_options(
+        &mut self,
+        spec: &ImportFileSpec,
+        options: &ImportOptions,
+        control: Option<Arc<ImportControl>>,
+    ) -> Result<(Asset, bool)> {
+        if options.duplicate_policy == DuplicateImportPolicy::ReuseExisting {
+            let (_size, sha256) = sha256_file(&spec.path)?;
+            if let Some(mut existing) = self.existing_asset_by_sha256(&sha256)? {
+                self.apply_import_folder(
+                    &mut existing,
+                    spec.folder.as_deref(),
+                    options.preserve_folders,
+                )?;
+                return Ok((existing, true));
+            }
+        }
+        let mut asset = self.import_file_with_control(&spec.path, control)?;
+        self.apply_import_folder(&mut asset, spec.folder.as_deref(), options.preserve_folders)?;
+        Ok((asset, false))
+    }
+
+    pub fn ensure_folder_path(&mut self, folder: &str) -> Result<()> {
+        let clean = folder.trim().trim_matches('/');
+        if clean.is_empty() {
+            return Ok(());
+        }
+        let parts = clean.split('/').collect::<Vec<_>>();
+        let mut parent: Option<String> = None;
+        for depth in 1..=parts.len() {
+            let name = parts[..depth].join("/");
+            let entry_id = stable_catalog_id("folder", &name);
+            self.conn.execute(
+                "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
+                params![entry_id, name, parent, "[]"],
+            )?;
+            parent = Some(parts[..depth].join("/"));
+        }
+        Ok(())
     }
 
     pub fn import_url(&mut self, url: &str) -> Result<ImportReport> {
@@ -5244,12 +5730,13 @@ impl Library {
         }
         let mut response =
             response.ok_or_else(|| anyhow::anyhow!("import URL did not produce a response"))?;
+        const MAX_URL_BYTES: u64 = 128 * 1024 * 1024;
         if response
             .headers()
             .get("content-length")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok())
-            .is_some_and(|length| length > 128 * 1024 * 1024)
+            .is_some_and(|length| length > MAX_URL_BYTES)
         {
             bail!("URL download is larger than 128 MiB");
         }
@@ -5263,18 +5750,11 @@ impl Library {
             .unwrap_or("application/octet-stream")
             .trim()
             .to_string();
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(128 * 1024 * 1024 + 1)
-            .read_to_vec()?;
-        if bytes.len() > 128 * 1024 * 1024 {
-            bail!("URL download is larger than 128 MiB");
-        }
         if content_type.starts_with("text/html") {
-            if let Ok(report) = self.import_webpage_capture(current.as_str()) {
-                return Ok(report);
-            }
+            drop(response);
+            return self
+                .import_webpage_capture(current.as_str())
+                .with_context(|| format!("capture webpage {current}"));
         }
         let extension = mime_guess::get_mime_extensions_str(&content_type)
             .and_then(|values| values.first().map(|value| value.to_string()))
@@ -5288,7 +5768,33 @@ impl Library {
             })
             .unwrap_or_else(|| "bin".into());
         let temp = std::env::temp_dir().join(format!("aerie-url-{}.{}", Uuid::new_v4(), extension));
-        fs::write(&temp, bytes)?;
+        let write_result = (|| -> Result<()> {
+            let mut reader = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_URL_BYTES + 1)
+                .reader();
+            let mut file = fs::File::create(&temp)?;
+            let mut copied = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = reader.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                copied = copied.saturating_add(read as u64);
+                if copied > MAX_URL_BYTES {
+                    bail!("URL download is larger than 128 MiB");
+                }
+                file.write_all(&buffer[..read])?;
+            }
+            file.sync_data()?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
         let mut report = self.import_paths(&[temp.clone()])?;
         let _ = fs::remove_file(temp);
         for asset in &mut report.assets {
@@ -5322,7 +5828,8 @@ impl Library {
             .args([
                 "--headless=new",
                 "--disable-gpu",
-                "--no-sandbox",
+                "--disable-plugins",
+                "--blink-settings=scriptEnabled=false",
                 "--hide-scrollbars",
                 "--window-size=1440,1000",
                 "--virtual-time-budget=6000",
@@ -5332,9 +5839,12 @@ impl Library {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()?;
+            .status()
+            .context("headless browser capture requires google-chrome/chromium on PATH; see Library tools -> Dependencies")?;
         if !status.success() || !screenshot.exists() {
-            bail!("headless browser capture failed");
+            bail!(
+                "headless browser capture failed (install/configure google-chrome/chromium with sandbox support)"
+            );
         }
         let host = url
             .trim_start_matches("https://")
@@ -5359,6 +5869,7 @@ impl Library {
         self.update_asset(&asset)?;
         Ok(ImportReport {
             imported: 1,
+            reused: 0,
             failed: 0,
             skipped: 0,
             cancelled: false,
@@ -5503,7 +6014,9 @@ impl Library {
                     height = Some(h);
                 }
             }
-            if let Ok(image) = open_image_oriented(&managed_path) {
+            if raster_within_decode_limit(&managed_path)
+                && let Ok(image) = open_image_oriented(&managed_path)
+            {
                 let thumb_path = raster_thumbnail_path(&self.root, &id, &image);
                 if let Ok((colors, ratios)) = write_thumbnail_and_palette(&image, &thumb_path) {
                     thumbnail_path = Some(thumb_path);
@@ -6117,17 +6630,7 @@ impl Library {
                 asset.bpm,
             ],
         )?;
-        self.conn.execute(
-            "INSERT INTO asset_search (id,name,notes,tags,folders,extension) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![
-                asset.id,
-                asset.name,
-                asset.notes,
-                asset.tags.join(" "),
-                asset.folders.join(" "),
-                asset.extension,
-            ],
-        )?;
+        self.refresh_asset_search_entry(asset)?;
         self.refresh_visual_embedding(asset);
         self.refresh_perceptual_hash(asset);
         Ok(())
@@ -6177,55 +6680,170 @@ impl Library {
                 asset.license,
             ],
         )?;
-        self.conn
-            .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
-        self.conn.execute(
-            "INSERT INTO asset_search (id,name,notes,tags,folders,extension) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![
-                asset.id,
-                asset.name,
-                asset.notes,
-                asset.tags.join(" "),
-                asset.folders.join(" "),
-                asset.extension,
-            ],
-        )?;
+        self.refresh_asset_search_entry(asset)?;
         self.refresh_visual_embedding(asset);
         self.refresh_perceptual_hash(asset);
         self.write_sidecar(asset)?;
         Ok(())
     }
 
-    pub fn remove_forever(&mut self, asset: &Asset) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM assets WHERE id=?1", params![asset.id])?;
-        self.conn
-            .execute("DELETE FROM asset_search WHERE id=?1", params![asset.id])?;
-        self.conn
-            .execute("DELETE FROM comments WHERE asset_id=?1", params![asset.id])?;
-        self.conn.execute(
-            "DELETE FROM visual_embeddings WHERE asset_id=?1",
-            params![asset.id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM perceptual_hashes WHERE asset_id=?1",
-            params![asset.id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM asset_source_metadata WHERE asset_id=?1",
-            params![asset.id],
-        )?;
-        let _ = fs::remove_file(&asset.managed_path);
-        if let Some(path) = &asset.thumbnail_path {
-            let _ = fs::remove_file(path);
+    fn asset_managed_files(&self, asset: &Asset) -> Result<Vec<PathBuf>> {
+        if asset.id.is_empty()
+            || asset.id.contains('/')
+            || asset.id.contains('\\')
+            || asset.id == "."
+            || asset.id == ".."
+        {
+            bail!("invalid asset id for deletion");
         }
-        let _ = fs::remove_file(
+        let mut files = std::collections::BTreeSet::new();
+        if let Ok(portable) = library_storage_path(&self.root, &asset.managed_path) {
+            files.insert(self.root.join(portable));
+        }
+        if let Some(thumbnail) = &asset.thumbnail_path
+            && let Ok(portable) = library_storage_path(&self.root, thumbnail)
+        {
+            files.insert(self.root.join(portable));
+        }
+        files.insert(
             self.root
                 .join("metadata")
                 .join(format!("{}.json", asset.id)),
         );
-        if let Some(objects_directory) = asset.managed_path.parent() {
-            crate::subtitles::remove_subtitle_sidecars(objects_directory, &asset.id);
+        let mut stmt = self
+            .conn
+            .prepare("SELECT backup_path FROM image_edit_history WHERE asset_id=?1")?;
+        let history_paths = stmt
+            .query_map(params![asset.id], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for backup in history_paths {
+            if let Ok(portable) = library_storage_path(&self.root, Path::new(&backup)) {
+                files.insert(self.root.join(portable));
+            }
+        }
+        let id_prefix = format!("{}-", asset.id);
+        let id_dot_prefix = format!("{}.", asset.id);
+        let subtitle_prefix = format!("{}.subtitles.", asset.id);
+        let custom_thumb_prefix = format!("custom-{}", asset.id);
+        for (directory, is_thumbnail) in [("objects", false), ("thumbnails", true)] {
+            let dir = self.root.join(directory);
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                let matches = if is_thumbnail {
+                    name.starts_with(&custom_thumb_prefix)
+                        || name.starts_with(&id_dot_prefix)
+                        || name.starts_with(&id_prefix)
+                } else {
+                    name.starts_with(&id_prefix)
+                        || name.starts_with(&id_dot_prefix)
+                        || name.starts_with(&subtitle_prefix)
+                };
+                if matches {
+                    files.insert(entry.path());
+                }
+            }
+        }
+        Ok(files.into_iter().collect())
+    }
+
+    fn restore_staged_deletion(staged: &[(PathBuf, PathBuf)]) {
+        for (source, staged_path) in staged.iter().rev() {
+            if staged_path.exists() && !source.exists() {
+                if let Some(parent) = source.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::rename(staged_path, source);
+            }
+        }
+    }
+
+    pub fn remove_forever(&mut self, asset: &Asset) -> Result<()> {
+        let files = self.asset_managed_files(asset)?;
+        let staging = self
+            .root
+            .join(format!(".aerie-delete-staging-{}", Uuid::new_v4().simple()));
+        let mut plan = Vec::new();
+        for (index, source) in files.into_iter().enumerate() {
+            match fs::symlink_metadata(&source) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("could not inspect asset file {}", source.display())
+                    });
+                }
+            }
+            let relative_string = {
+                let relative = source.strip_prefix(&self.root).with_context(|| {
+                    format!(
+                        "asset file is outside the library root: {}",
+                        source.display()
+                    )
+                })?;
+                portable_component_path(relative)?
+            };
+            plan.push((source, relative_string, format!("{index:04}")));
+        }
+        let mut staged = Vec::new();
+        if !plan.is_empty() {
+            fs::create_dir_all(&staging)?;
+            let manifest = json!({
+                "assetId": asset.id,
+                "entries": plan.iter().map(|(source, relative, staged_name)| json!({
+                    "source": relative,
+                    "staged": staged_name,
+                    "original": source,
+                })).collect::<Vec<_>>(),
+            });
+            if let Err(error) = fs::write(
+                staging.join("manifest.json"),
+                serde_json::to_vec_pretty(&manifest)?,
+            ) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error).context("could not write delete staging manifest");
+            }
+            for (source, _, staged_name) in &plan {
+                let target = staging.join(staged_name);
+                if let Err(error) = fs::rename(source, &target) {
+                    Self::restore_staged_deletion(&staged);
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(error).with_context(|| {
+                        format!("could not stage asset file {}", source.display())
+                    });
+                }
+                staged.push((source.clone(), target));
+            }
+        }
+        let delete_result = (|| -> Result<()> {
+            let tx = self.conn.transaction()?;
+            for statement in [
+                "DELETE FROM assets WHERE id=?1",
+                "DELETE FROM asset_search WHERE id=?1",
+                "DELETE FROM comments WHERE asset_id=?1",
+                "DELETE FROM visual_embeddings WHERE asset_id=?1",
+                "DELETE FROM neural_embeddings WHERE asset_id=?1",
+                "DELETE FROM perceptual_hashes WHERE asset_id=?1",
+                "DELETE FROM asset_source_metadata WHERE asset_id=?1",
+                "DELETE FROM image_edit_history WHERE asset_id=?1",
+            ] {
+                tx.execute(statement, params![asset.id])?;
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = delete_result {
+            Self::restore_staged_deletion(&staged);
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+        if !staged.is_empty() {
+            let _ = fs::remove_dir_all(&staging);
         }
         Ok(())
     }
@@ -9362,7 +9980,7 @@ fn office_package_text(source: &Path, archive: &mut zip::ZipArchive<fs::File>) -
             result.extend(sheets.into_iter().take(3));
             result
         }
-        "pptx" => {
+        "pptx" | "potx" => {
             let mut slides = names
                 .iter()
                 .filter(|name| name.starts_with("ppt/slides/slide") && name.ends_with(".xml"))
@@ -9866,16 +10484,26 @@ pub(crate) fn palette_from_image(image: &image::DynamicImage) -> Vec<String> {
 pub(crate) fn palette_details_from_image(image: &image::DynamicImage) -> (Vec<String>, Vec<f64>) {
     let small = image.thumbnail(64, 64);
     let rgb = small.to_rgb8();
-    let mut buckets: Vec<(u32, u64, u64, u64)> = vec![(0, 0, 0, 0); 12];
+    // Twelve hue buckets plus dark/mid/light neutral buckets. Every pixel is
+    // counted so grayscale, near-white and very dark images still yield useful
+    // palette entries for color search and swatches.
+    let mut buckets: Vec<(u64, u64, u64, u64)> = vec![(0, 0, 0, 0); 15];
     for pixel in rgb.pixels() {
         let [r, g, b] = pixel.0;
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
-        if max.saturating_sub(min) < 10 || max < 24 || min > 232 {
-            continue;
-        }
-        let (h, _, _) = rgb_to_hsl(r, g, b);
-        let index = ((h / 30.0).floor() as usize).min(11);
+        let index = if max.saturating_sub(min) < 16 || max < 32 || min > 223 {
+            if max < 64 {
+                12
+            } else if max < 176 {
+                13
+            } else {
+                14
+            }
+        } else {
+            let (h, _, _) = rgb_to_hsl(r, g, b);
+            ((h / 30.0).floor() as usize).min(11)
+        };
         let bucket = &mut buckets[index];
         bucket.0 += 1;
         bucket.1 += r as u64;
@@ -10063,6 +10691,14 @@ fn apply_exif_orientation(image: image::DynamicImage, orientation: u32) -> image
         output.put_pixel(out_x, out_y, *pixel);
     }
     image::DynamicImage::ImageRgba8(output)
+}
+
+pub const MAX_IMAGE_PIXELS: u64 = 120_000_000;
+
+pub fn raster_within_decode_limit(path: &Path) -> bool {
+    image::image_dimensions(path)
+        .map(|(width, height)| u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS)
+        .unwrap_or(true)
 }
 
 fn open_image_oriented(path: &Path) -> image::ImageResult<image::DynamicImage> {
@@ -10484,15 +11120,110 @@ fn collect_eagle_folder_entries(folders: &[Value], prefix: &str) -> Vec<FolderEn
     output
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DuplicateImportPolicy {
+    #[default]
+    KeepBoth,
+    ReuseExisting,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportOptions {
+    pub preserve_folders: bool,
+    pub duplicate_policy: DuplicateImportPolicy,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            preserve_folders: true,
+            duplicate_policy: DuplicateImportPolicy::KeepBoth,
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DuplicateImportCandidate {
+    pub path: PathBuf,
+    pub existing_id: String,
+    pub existing_name: String,
+}
+
 #[derive(Debug, Default, serde::Serialize)]
 pub struct ImportReport {
     pub imported: usize,
+    pub reused: usize,
     pub failed: usize,
     pub skipped: usize,
     pub cancelled: bool,
     pub skipped_paths: Vec<PathBuf>,
     pub assets: Vec<Asset>,
     pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ImportFileSpec {
+    path: PathBuf,
+    folder: Option<String>,
+}
+
+fn collect_regular_import_specs(paths: &[PathBuf]) -> Vec<ImportFileSpec> {
+    let mut specs = Vec::new();
+    for path in paths {
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "eaglepack")
+        {
+            continue;
+        }
+        if path.is_dir()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "library" || extension == "aerielib")
+        {
+            continue;
+        }
+        if path.is_dir() {
+            for entry in WalkDir::new(path)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|entry| {
+                    let name = entry.file_name().to_string_lossy();
+                    !name.starts_with('.')
+                        && !(entry.file_type().is_dir()
+                            && (name.ends_with(".library") || name.ends_with(".aerielib")))
+                })
+                .filter_map(Result::ok)
+            {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let relative = entry.path().strip_prefix(path).unwrap_or(entry.path());
+                let folder = relative
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .map(|parent| {
+                        parent
+                            .components()
+                            .filter_map(|component| component.as_os_str().to_str())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                    .filter(|folder| !folder.is_empty());
+                specs.push(ImportFileSpec {
+                    path: entry.path().to_path_buf(),
+                    folder,
+                });
+            }
+        } else if path.is_file() {
+            specs.push(ImportFileSpec {
+                path: path.clone(),
+                folder: None,
+            });
+        }
+    }
+    specs
 }
 
 fn numeric_text(value: Option<&Value>) -> Option<f64> {
@@ -12084,7 +12815,7 @@ mod tests {
             collision_recovery
                 .file_name()
                 .and_then(|name| name.to_str()),
-            Some("selection-2.eaglepack")
+            Some("selection-02.eaglepack")
         );
         library
             .export_eaglepack(&[asset.clone()], &collision_recovery)
@@ -13572,10 +14303,12 @@ mod tests {
             }
         }));
         let (colors, ratios) = palette_details_from_image(&image);
-        assert_eq!(colors.len(), 1);
+        assert_eq!(colors.len(), 2);
+        assert_eq!(ratios.len(), colors.len());
+        assert!((ratios.iter().sum::<f64>() - 100.0).abs() < 2.0);
         assert!(
-            (ratios[0] - 50.0).abs() < 2.0,
-            "expected about 50%, got {:?}",
+            ratios.iter().all(|ratio| (*ratio - 50.0).abs() < 2.5),
+            "expected ~50% per bucket, got {:?}",
             ratios
         );
     }
@@ -13938,6 +14671,14 @@ startxref
 
     #[test]
     fn extracts_legacy_doc_text_preview() {
+        if std::process::Command::new("catdoc")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            // Optional dependency unavailable on this validation host.
+            return;
+        }
         let root = std::env::temp_dir().join(format!("aerie-doc-test-{}", Uuid::new_v4()));
         let seed_dir = std::env::temp_dir().join(format!("aerie-doc-seed-{}", Uuid::new_v4()));
         fs::create_dir_all(&seed_dir).unwrap();
@@ -14590,5 +15331,345 @@ Geometry: {
         assert_eq!(tree[0].get("password"), Some(&Value::Null));
         drop(library);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn remove_forever_is_atomic_and_cleans_related_data_and_sidecars() {
+        let root = std::env::temp_dir().join(format!("aerie-delete-{}", Uuid::new_v4()));
+        let source_dir = std::env::temp_dir().join(format!("aerie-delete-src-{}", Uuid::new_v4()));
+        fs::create_dir_all(&source_dir).unwrap();
+        let source = source_dir.join("delete-me.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([12, 34, 56]))
+            .save(&source)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        let asset = report.assets[0].clone();
+        let managed = asset.managed_path.clone();
+        let thumbnail = asset.thumbnail_path.clone().unwrap();
+        let sidecar = root
+            .join("objects")
+            .join(format!("{}-material0.mtl", asset.id));
+        let subtitle = root
+            .join("objects")
+            .join(format!("{}.subtitles.srt", asset.id));
+        let history_dir = root.join("history");
+        let history_file = history_dir.join(format!("{}-edit.png", asset.id));
+        fs::write(&sidecar, "newmtl synthetic").unwrap();
+        fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:01,000\nhi\n").unwrap();
+        fs::create_dir_all(&history_dir).unwrap();
+        fs::write(&history_file, b"backup").unwrap();
+        library
+            .conn
+            .execute(
+                "INSERT INTO image_edit_history (asset_id,direction,operation,asset_json,backup_path,created_at) VALUES (?1,'undo','synthetic','{}',?2,'2026-01-01T00:00:00Z')",
+                params![asset.id, format!("history/{}-edit.png", asset.id)],
+            )
+            .unwrap();
+        for sql in [
+            "INSERT INTO comments (id,asset_id,text,created_at) VALUES ('c1',?1,'note','2026-01-01T00:00:00Z')",
+            "INSERT OR REPLACE INTO visual_embeddings (asset_id,vector_json) VALUES (?1,'[]')",
+            "INSERT OR REPLACE INTO neural_embeddings (asset_id,vector_json,model) VALUES (?1,'[]','mock')",
+            "INSERT OR REPLACE INTO perceptual_hashes (asset_id,fingerprint) VALUES (?1,'fp')",
+            "INSERT OR REPLACE INTO asset_source_metadata (asset_id,metadata_json) VALUES (?1,'{}')",
+        ] {
+            library.conn.execute(sql, params![asset.id]).unwrap();
+        }
+        let metadata = root.join("metadata").join(format!("{}.json", asset.id));
+        assert!(managed.exists());
+        assert!(thumbnail.exists());
+        assert!(metadata.exists());
+        library.remove_forever(&asset).unwrap();
+        assert!(!managed.exists());
+        assert!(!thumbnail.exists());
+        assert!(!metadata.exists());
+        assert!(!sidecar.exists());
+        assert!(!subtitle.exists());
+        assert!(!history_file.exists());
+        for table in [
+            "assets",
+            "asset_search",
+            "comments",
+            "visual_embeddings",
+            "neural_embeddings",
+            "perceptual_hashes",
+            "asset_source_metadata",
+            "image_edit_history",
+        ] {
+            let column = if table == "comments" {
+                "asset_id"
+            } else if table == "asset_search" {
+                "id"
+            } else if table == "assets" {
+                "id"
+            } else {
+                "asset_id"
+            };
+            let count: i64 = library
+                .conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE {column}=?1"),
+                    params![asset.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "{table} still references deleted asset");
+        }
+        let staging_count = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(".aerie-delete-staging-"))
+            })
+            .count();
+        assert_eq!(staging_count, 0);
+
+        // A crash after staging files but before DB deletion must restore them on reopen.
+        let source2 = source_dir.join("recover-me.png");
+        image::RgbImage::from_pixel(6, 6, image::Rgb([80, 90, 100]))
+            .save(&source2)
+            .unwrap();
+        let report2 = library.import_paths(&[source2]).unwrap();
+        let asset2 = report2.assets[0].clone();
+        let managed2 = asset2.managed_path.clone();
+        let relative2 = managed2
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let staging2 = root.join(".aerie-delete-staging-synthetic");
+        fs::create_dir_all(&staging2).unwrap();
+        fs::write(
+            staging2.join("manifest.json"),
+            serde_json::to_vec(&json!({
+                "assetId": asset2.id,
+                "entries": [{"source": relative2, "staged": "0000"}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::rename(&managed2, staging2.join("0000")).unwrap();
+        assert!(!managed2.exists());
+        drop(library);
+        let library = Library::open(root.clone()).unwrap();
+        assert!(managed2.exists(), "recovery must restore staged asset file");
+        assert!(!staging2.exists());
+        assert!(
+            library
+                .assets()
+                .unwrap()
+                .iter()
+                .any(|item| item.id == asset2.id)
+        );
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(source_dir);
+    }
+
+    #[test]
+    fn indexed_search_supports_query_language_comments_and_schema_migration() {
+        let root = std::env::temp_dir().join(format!("aerie-search-{}", Uuid::new_v4()));
+        let seed_dir = std::env::temp_dir().join(format!("aerie-search-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let blue = seed_dir.join("blue-tower.png");
+        let red = seed_dir.join("red-chair.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([20, 60, 200]))
+            .save(&blue)
+            .unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40]))
+            .save(&red)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[blue, red]).unwrap();
+        assert_eq!(report.failed, 0);
+        let mut assets = library.assets().unwrap();
+        for asset in assets.iter_mut() {
+            if asset.name.contains("blue") {
+                asset.notes = "Night architecture reference".into();
+                asset.tags = vec!["blue".into(), "featured".into()];
+                asset.folders = vec!["References/Architecture".into()];
+                asset.url = "https://example.com/blue-tower".into();
+                asset.rating = 4;
+            } else {
+                asset.notes = "Red chair studio shot".into();
+                asset.tags = vec!["red".into()];
+                asset.folders = vec!["References/Portraits".into()];
+                asset.rating = 2;
+            }
+            library.update_asset(asset).unwrap();
+        }
+        let blue_id = assets
+            .iter()
+            .find(|asset| asset.name.contains("blue"))
+            .unwrap()
+            .id
+            .clone();
+        let red_id = assets
+            .iter()
+            .find(|asset| asset.name.contains("red"))
+            .unwrap()
+            .id
+            .clone();
+        let comment = library
+            .add_comment(&blue_id, "client note about facade")
+            .unwrap();
+        let search = |library: &Library, query: &str| -> Vec<String> {
+            let expr = crate::search_query::parse_query(query);
+            let candidates = library.search_candidates(&expr).unwrap();
+            let comments = library.comment_text_map().unwrap();
+            let all = library.assets().unwrap();
+            all.into_iter()
+                .filter(|asset| {
+                    candidates
+                        .as_ref()
+                        .is_none_or(|candidates| candidates.contains(&asset.id))
+                })
+                .filter(|asset| {
+                    crate::search_query::evaluate_query(
+                        &expr,
+                        asset,
+                        &comments,
+                        &|_, _| false,
+                        &|_, _| false,
+                    )
+                })
+                .map(|asset| asset.id)
+                .collect()
+        };
+        assert_eq!(search(&library, "tower"), vec![blue_id.clone()]);
+        // Trigram index preserves substring semantics ("owe" inside "tower").
+        assert_eq!(search(&library, "owe"), vec![blue_id.clone()]);
+        assert_eq!(search(&library, "blue -studio"), vec![blue_id.clone()]);
+        assert_eq!(search(&library, "studio -blue"), vec![red_id.clone()]);
+        assert_eq!(search(&library, "blue OR red").len(), 2);
+        assert_eq!(search(&library, "tag:featured"), vec![blue_id.clone()]);
+        assert_eq!(search(&library, "folder:portraits"), vec![red_id.clone()]);
+        assert_eq!(
+            search(&library, "url:example.com/blue"),
+            vec![blue_id.clone()]
+        );
+        assert_eq!(
+            search(&library, "\"architecture reference\""),
+            vec![blue_id.clone()]
+        );
+        assert_eq!(search(&library, "comment:facade"), vec![blue_id.clone()]);
+        assert_eq!(search(&library, "rating:4"), vec![blue_id.clone()]);
+        assert_eq!(search(&library, "ext:png").len(), 2);
+        assert_eq!(search(&library, "NOT tower"), vec![red_id.clone()]);
+        assert_eq!(search(&library, "a").len(), 2);
+
+        let expr = crate::search_query::parse_query("tower");
+        assert!(library.search_candidates(&expr).unwrap().is_some());
+        let expr = crate::search_query::parse_query("tower OR rating:5");
+        assert!(library.search_candidates(&expr).unwrap().is_none());
+
+        library
+            .update_comment(&comment.id, "updated balcony annotation")
+            .unwrap();
+        assert!(search(&library, "comment:facade").is_empty());
+        assert_eq!(search(&library, "comment:balcony"), vec![blue_id.clone()]);
+        library.remove_comment(&comment.id).unwrap();
+        assert!(search(&library, "comment:balcony").is_empty());
+
+        // Simulate an old unicode61 FTS table without url/comments columns; opening must migrate/rebuild.
+        library
+            .conn
+            .execute_batch(
+                "DROP TABLE asset_search;
+                 CREATE VIRTUAL TABLE asset_search USING fts5(id UNINDEXED,name,notes,tags,folders,extension);",
+            )
+            .unwrap();
+        drop(library);
+        let library = Library::open(root.clone()).unwrap();
+        let schema: String = library
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='asset_search'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(schema.to_ascii_lowercase().contains("trigram"));
+        assert!(schema.contains("comments"));
+        let expr = crate::search_query::parse_query("tower");
+        let candidates = library.search_candidates(&expr).unwrap().unwrap();
+        assert!(candidates.contains(&blue_id));
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn directory_import_preserves_folders_and_duplicate_import_policies_work() {
+        let root = std::env::temp_dir().join(format!("aerie-import-folders-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-import-folders-seed-{}", Uuid::new_v4()));
+        let nested = seed_dir.join("Nested").join("Sub");
+        fs::create_dir_all(&nested).unwrap();
+        let root_image = seed_dir.join("root.png");
+        let nested_image = nested.join("child.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([20, 90, 180]))
+            .save(&root_image)
+            .unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([180, 90, 20]))
+            .save(&nested_image)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        let report = library.import_paths(&[seed_dir.clone()]).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(report.imported, 2);
+        let assets = library.assets().unwrap();
+        let child = assets
+            .iter()
+            .find(|asset| asset.name == "child.png")
+            .unwrap();
+        assert!(child.folders.contains(&"Nested/Sub".to_string()));
+        let folder_names = library
+            .folder_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>();
+        assert!(folder_names.contains(&"Nested".to_string()));
+        assert!(folder_names.contains(&"Nested/Sub".to_string()));
+        let duplicates = library.find_import_duplicates(&[seed_dir.clone()]).unwrap();
+        assert_eq!(duplicates.len(), 2);
+        let reused = library
+            .import_paths_with_options(
+                &[seed_dir.clone()],
+                None,
+                ImportOptions {
+                    preserve_folders: true,
+                    duplicate_policy: DuplicateImportPolicy::ReuseExisting,
+                },
+            )
+            .unwrap();
+        assert_eq!(reused.imported, 0);
+        assert_eq!(reused.reused, 2);
+        assert_eq!(library.assets().unwrap().len(), 2);
+        let kept = library.import_paths(&[seed_dir.clone()]).unwrap();
+        assert_eq!(kept.imported, 2);
+        assert_eq!(library.assets().unwrap().len(), 4);
+
+        let mut asset = library.assets().unwrap().into_iter().next().unwrap();
+        asset.tags = vec!["blue".into(), "ref".into()];
+        asset.imported_at = DateTime::parse_from_rfc3339("2026-03-04T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        asset.modified_at = None;
+        assert_eq!(
+            expand_rename_pattern("%N-%D-%T-*", &asset, 2),
+            "3-2026-03-04-blue-ref-root"
+        );
+        assert_eq!(
+            expand_rename_pattern("s/root/renamed/", &asset, 0),
+            "renamed"
+        );
+        assert_eq!(expand_rename_pattern("{name}_{n:3}", &asset, 6), "root_007");
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 }
