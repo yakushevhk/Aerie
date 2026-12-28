@@ -1748,8 +1748,15 @@ fn semantic_click_through_inventory_body(cx: &mut TestAppContext) {
     let mut results = Vec::new();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        for control in &controls {
+        for (index, control) in controls.iter().enumerate() {
             let scene = scene_for(control);
+            eprintln!(
+                "semantic-control-start {}/{} {} scene={}",
+                index + 1,
+                controls.len(),
+                control.id,
+                scene_name(scene)
+            );
             results.push(click_control(control, scene, &fixture, window, cx, &view));
         }
     })
