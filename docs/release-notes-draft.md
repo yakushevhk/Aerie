@@ -9,6 +9,7 @@ Status: **draft / not approved for release**. This file documents the audited ca
 - Backup/restore integrity: online SQLite backup, manifest verification, nested-destination rejection, cross-root portable rebasing and explicit destructive-restore confirmation.
 - Responsive compact/wide UI: compact navigation drawer, overlay inspector, scrollable advanced-filter dialog, removable filter pills, localized primary Russian controls and corrected light-theme muted-text contrast.
 - Scale responsiveness fix for a 10,000-asset synthetic library: folder/tag sidebar derivation no longer materializes every full asset row per render, and derived views/sidebar statistics are conservatively cached.
+- Headless Linux audio-output hardening: playback treats systems without ALSA/PulseAudio/PipeWire endpoints as no-device instead of entering a cpal/ALSA path observed to terminate the process, and no longer recursively probes broad fallback audio devices.
 - Dependency security remediation for the direct zip/SQLite advisories identified in this audit.
 - Zero-warning Clippy gate in CI.
 
@@ -23,7 +24,7 @@ Status: **draft / not approved for release**. This file documents the audited ca
 
 ## Verification summary for the audit candidate
 
-- Production runtime implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact code validation including the test-only semantic inventory stack/serialization harness correction: `613159631de0d03c99538c2616eb529190a9c948`.
+- Production runtime implementation commit: `a35ed7fbef18c63d6d72f885b8de30749253f384`; exact implementation-head hosted CI succeeded in run `52220011283`. Exact implementation-validation commit `c04061b51b4424ddd0a93aa8d0b71114018e4928` differs only by removal of test-harness diagnostic tracing; its local gates are recorded in `docs/evidence/release/local-gates/`.
 - Local regression suite: 111 unit/integration tests plus 8 binary/GPUI semantic tests passed, 0 failed.
 - `cargo fmt --all -- --check` and `cargo clippy --locked --all-targets -- -D warnings` passed on the audited source.
 - Evidence, exact acceptance matrix, screenshots and hashes: `docs/release-audit-1228.md` and `docs/evidence/release/`.

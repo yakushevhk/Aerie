@@ -1,48 +1,16 @@
-# 10k native input-to-captured-pixel latency matrix
+# Native 10k input-to-captured-pixel matrix
 
-Implementation commit recorded by the harness: `dc27431098a571a59af49446ad38b74a2322b498`; git dirty at launch: `False`.
-Release binary SHA-256: `d532708c1896b42e17e632f44c3a27e0c5cf16c050c778efc997f8c61af3fe48`.
-
-Method: real release GPUI binary in nested Weston/X11, synthetic 10,000-asset library, progressive query `bench-000000` (12 keys per run), three cold and three warm repetitions per viewport. Persistent xdotool injects `key --delay 0`; the midpoint of write/acknowledgement brackets input time. ffmpeg x11grab records the search-input crop and the first glyph-like frame-to-frame RGB diff after input is the paint observation.
-
-This is **input-to-captured-screen-pixel-change** in an instrumented nested compositor. It is not a compositor presentation timestamp, hardware scanout timestamp, or literal display dropped-frame measurement. The scale-2 row is nested Weston logical 1280×800 scaled to 2560×1600 physical pixels, not physical HiDPI hardware.
+Exact implementation commit `a35ed7fbef18c63d6d72f885b8de30749253f384` (clean at measurement start); release binary SHA-256 `821e72bc2894312e4f2e80c0ff166f11661d3a7e707b8d85968e955076af5340`. Command: `python3 tools/input_latency_matrix.py --output target/input-latency-matrix-a35`; exit code 0. 24 runs, 288/288 samples measured, 0 missed.
 
 | viewport | scale | state | samples | missed | p50 ms | p95 ms | p99 ms | min ms | max ms | mean ms | input bracket p50/max ms |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 800×600 | 1 | cold | 36/36 | 0 | 52.427 | 74.074 | 92.774 | 33.206 | 98.535 | 54.978 | 2.563/14.255 |
-| 800×600 | 1 | warm | 36/36 | 0 | 48.310 | 58.655 | 73.873 | 33.516 | 81.920 | 49.421 | 1.692/18.311 |
-| 1280×800 | 1 | cold | 36/36 | 0 | 67.260 | 106.122 | 111.558 | 42.620 | 114.024 | 70.785 | 2.222/4.701 |
-| 1280×800 | 1 | warm | 36/36 | 0 | 64.648 | 84.684 | 96.468 | 43.458 | 96.807 | 66.807 | 2.135/4.499 |
-| 1920×1080 | 1 | cold | 36/36 | 0 | 78.930 | 118.732 | 126.923 | 49.307 | 131.219 | 83.052 | 1.664/5.241 |
-| 1920×1080 | 1 | warm | 36/36 | 0 | 84.391 | 111.130 | 128.993 | 55.598 | 135.002 | 84.335 | 2.056/4.547 |
-| 1280×800 | 2 | cold | 36/36 | 0 | 89.171 | 142.974 | 191.010 | 55.192 | 200.433 | 94.627 | 2.028/12.485 |
-| 1280×800 | 2 | warm | 36/36 | 0 | 89.937 | 137.676 | 145.779 | 54.695 | 146.914 | 94.214 | 1.999/3.768 |
+| 800×600 | 1 | cold | 36/36 | 0 | 52.661 | 84.742 | 85.890 | 36.402 | 86.316 | 56.969 | 1.740/12.945 |
+| 800×600 | 1 | warm | 36/36 | 0 | 51.040 | 69.679 | 82.604 | 34.009 | 88.173 | 53.588 | 2.388/7.724 |
+| 1280×800 | 1 | cold | 36/36 | 0 | 77.567 | 125.356 | 142.382 | 44.360 | 151.392 | 80.635 | 1.855/8.722 |
+| 1280×800 | 1 | warm | 36/36 | 0 | 66.992 | 84.821 | 95.911 | 45.580 | 96.872 | 69.480 | 2.415/10.629 |
+| 1920×1080 | 1 | cold | 36/36 | 0 | 84.166 | 129.537 | 143.878 | 48.017 | 150.270 | 85.540 | 2.587/6.842 |
+| 1920×1080 | 1 | warm | 36/36 | 0 | 77.926 | 112.726 | 148.358 | 51.627 | 155.564 | 81.784 | 2.455/4.505 |
+| 1280×800 | 2 | cold | 36/36 | 0 | 95.489 | 126.616 | 135.702 | 55.234 | 139.611 | 96.904 | 1.754/4.266 |
+| 1280×800 | 2 | warm | 36/36 | 0 | 89.880 | 126.146 | 136.494 | 64.316 | 141.141 | 94.721 | 1.954/9.750 |
 
-| viewport | scale | state | repetition | measured | p50 ms | p95 ms | p99 ms | max ms | effective capture fps |
-|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 800×600 | 1 | cold | 1 | 12/12 | 50.705 | 76.208 | 80.902 | 82.075 | 124.161 |
-| 800×600 | 1 | cold | 2 | 12/12 | 57.840 | 60.037 | 60.800 | 60.991 | 124.154 |
-| 800×600 | 1 | cold | 3 | 12/12 | 54.053 | 79.435 | 94.715 | 98.535 | 124.222 |
-| 800×600 | 1 | warm | 1 | 12/12 | 46.456 | 69.275 | 79.391 | 81.920 | 124.193 |
-| 800×600 | 1 | warm | 2 | 12/12 | 50.575 | 58.513 | 58.554 | 58.564 | 124.171 |
-| 800×600 | 1 | warm | 3 | 12/12 | 47.624 | 50.722 | 50.864 | 50.899 | 124.196 |
-| 1280×800 | 1 | cold | 1 | 12/12 | 70.654 | 109.521 | 113.123 | 114.024 | 124.184 |
-| 1280×800 | 1 | cold | 2 | 12/12 | 64.941 | 90.771 | 103.737 | 106.978 | 124.166 |
-| 1280×800 | 1 | cold | 3 | 12/12 | 67.025 | 90.195 | 102.446 | 105.509 | 124.214 |
-| 1280×800 | 1 | warm | 1 | 12/12 | 67.211 | 96.274 | 96.700 | 96.807 | 124.185 |
-| 1280×800 | 1 | warm | 2 | 12/12 | 64.823 | 80.548 | 80.882 | 80.966 | 124.005 |
-| 1280×800 | 1 | warm | 3 | 12/12 | 64.183 | 74.213 | 75.103 | 75.325 | 124.200 |
-| 1920×1080 | 1 | cold | 1 | 12/12 | 73.665 | 100.985 | 111.839 | 114.553 | 124.152 |
-| 1920×1080 | 1 | cold | 2 | 12/12 | 79.816 | 111.102 | 117.376 | 118.945 | 124.201 |
-| 1920×1080 | 1 | cold | 3 | 12/12 | 85.271 | 124.312 | 129.838 | 131.219 | 124.216 |
-| 1920×1080 | 1 | warm | 1 | 12/12 | 75.828 | 104.699 | 115.207 | 117.834 | 124.171 |
-| 1920×1080 | 1 | warm | 2 | 12/12 | 69.410 | 97.553 | 98.374 | 98.579 | 124.249 |
-| 1920×1080 | 1 | warm | 3 | 12/12 | 95.531 | 120.644 | 132.130 | 135.002 | 124.252 |
-| 1280×800 | 2 | cold | 1 | 12/12 | 85.114 | 163.233 | 192.993 | 200.433 | 123.286 |
-| 1280×800 | 2 | cold | 2 | 12/12 | 93.186 | 110.947 | 121.949 | 124.699 | 123.306 |
-| 1280×800 | 2 | cold | 3 | 12/12 | 88.499 | 134.213 | 165.650 | 173.509 | 123.432 |
-| 1280×800 | 2 | warm | 1 | 12/12 | 92.644 | 123.594 | 133.261 | 135.678 | 123.376 |
-| 1280×800 | 2 | warm | 2 | 12/12 | 98.309 | 145.130 | 146.557 | 146.914 | 123.340 |
-| 1280×800 | 2 | warm | 3 | 12/12 | 84.104 | 99.932 | 100.428 | 100.552 | 123.325 |
-
-Interpretation boundaries: cold runs include a newly launched app but still wait for API readiness and a short settle period before measurement. Warm runs type and clear `bench` before measurement. Larger viewport/scale rows cost more raster/compositor work; they are not directly comparable as pure application logic cost. The capture itself consumes CPU and the nominal capture quantum is about 8.3 ms at 120 fps, so small differences below that quantum are not meaningful.
+This is input-to-captured-screen-pixel-change in nested Weston/X11, not compositor presentation time or hardware scanout. Scale 2 is nested Weston logical scale factor 2, not physical HiDPI hardware.

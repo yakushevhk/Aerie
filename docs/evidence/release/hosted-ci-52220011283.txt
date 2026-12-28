@@ -1,0 +1,14 @@
+run: 52220011283
+url: https://github.com/yakushevhk/Aerie/actions/runs/52220011283
+head_sha: a35ed7fbef18c63d6d72f885b8de30749253f384
+status: completed
+conclusion: success
+evidence-lines:
+rust	Test	2026-12-28T03:57:40.1153291Z test result: ok. 111 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.90s
+rust	Test	2026-12-28T03:57:51.2912795Z test semantic_tests::semantic_click_through_inventory ... ok
+rust	Test	2026-12-28T03:57:52.1584700Z test semantic_tests::semantic_compact_navigation_keyboard_and_unicode ... ok
+rust	Test	2026-12-28T03:57:52.1585265Z test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.03s
+rust	Test	2026-12-28T03:57:52.1640888Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rust	Test	2026-12-28T03:57:52.1652969Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rust	Test	2026-12-28T03:57:52.1664151Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rust	Test	2026-12-28T03:57:52.3745580Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

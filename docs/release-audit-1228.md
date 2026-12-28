@@ -6,10 +6,10 @@
 
 No critical/data-loss failure was found in the manually exercised supported scope. This audit does **not** claim full Eagle parity, compositor presentation timestamps, touch support, external drag-and-drop export, macOS/Windows support, or production readiness.
 
-Audited correction-round production implementation commit: `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact code validation including the test-harness corrections was rerun at `613159631de0d03c99538c2616eb529190a9c948`. The original implementation audit began at `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862`.
+Audited correction-round production implementation commit: `a35ed7fbef18c63d6d72f885b8de30749253f384`; exact local validation and hosted CI for that commit are reported below. The original implementation audit began at `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862`.
 Base `origin/main`: `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`.
 Audit branch: `devin/1798410092-final-release-audit`.
-The final branch also contains this report/evidence as documentation-only commits; production runtime source is exactly the audited implementation commit unless a later section says otherwise. The only later source difference is the test-only semantic inventory stack harness correction.
+The final branch also contains this report/evidence as documentation-only commits; production runtime source is exactly the audited implementation commit unless a later section says otherwise.
 
 ## Scope and evidence rules
 
@@ -26,7 +26,7 @@ No protected Eagle code or assets were copied into the repository. Eagle public 
 
 ## Correction round: semantic controls and native latency
 
-This section supersedes the earlier correction-stage gaps for control coverage, 1920/scale-2 evidence and input latency. Production implementation is commit `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; exact validation after the test-only inventory stack/serialization correction is commit `613159631de0d03c99538c2616eb529190a9c948`, with commands and raw logs referenced below.
+This section supersedes the earlier correction-stage gaps for control coverage, 1920/scale-2 evidence and input latency. Production implementation is commit `a35ed7fbef18c63d6d72f885b8de30749253f384`, with commands and raw logs referenced below.
 
 ### Semantic click-through matrix
 
@@ -38,16 +38,16 @@ Evidence: `semantic-control-matrix.json`, `semantic-control-matrix.md`, `visible
 
 | viewport | scale | state | samples | missed | p50 ms | p95 ms | p99 ms | min ms | max ms | mean ms | input bracket p50/max ms |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 800×600 | 1 | cold | 36/36 | 0 | 54.022 | 80.273 | 83.705 | 36.384 | 85.040 | 56.811 | 1.794/13.475 |
-| 800×600 | 1 | warm | 36/36 | 0 | 52.242 | 70.581 | 80.082 | 34.373 | 81.805 | 53.046 | 1.762/6.788 |
-| 1280×800 | 1 | cold | 36/36 | 0 | 79.596 | 130.347 | 173.405 | 49.675 | 195.357 | 91.165 | 1.865/15.453 |
-| 1280×800 | 1 | warm | 36/36 | 0 | 66.139 | 95.664 | 116.222 | 43.494 | 126.999 | 70.443 | 2.215/4.529 |
-| 1920×1080 | 1 | cold | 36/36 | 0 | 77.526 | 115.397 | 122.497 | 46.238 | 125.388 | 79.683 | 2.415/15.536 |
-| 1920×1080 | 1 | warm | 36/36 | 0 | 72.466 | 113.121 | 114.761 | 52.442 | 114.852 | 77.615 | 2.466/4.967 |
-| 1280×800 | 2 | cold | 36/36 | 0 | 94.121 | 151.715 | 163.871 | 59.995 | 165.746 | 95.186 | 1.979/6.018 |
-| 1280×800 | 2 | warm | 36/36 | 0 | 84.002 | 105.966 | 111.780 | 62.034 | 112.576 | 84.801 | 2.904/13.985 |
+| 800×600 | 1 | cold | 36/36 | 0 | 52.661 | 84.742 | 85.890 | 36.402 | 86.316 | 56.969 | 1.740/12.945 |
+| 800×600 | 1 | warm | 36/36 | 0 | 51.040 | 69.679 | 82.604 | 34.009 | 88.173 | 53.588 | 2.388/7.724 |
+| 1280×800 | 1 | cold | 36/36 | 0 | 77.567 | 125.356 | 142.382 | 44.360 | 151.392 | 80.635 | 1.855/8.722 |
+| 1280×800 | 1 | warm | 36/36 | 0 | 66.992 | 84.821 | 95.911 | 45.580 | 96.872 | 69.480 | 2.415/10.629 |
+| 1920×1080 | 1 | cold | 36/36 | 0 | 84.166 | 129.537 | 143.878 | 48.017 | 150.270 | 85.540 | 2.587/6.842 |
+| 1920×1080 | 1 | warm | 36/36 | 0 | 77.926 | 112.726 | 148.358 | 51.627 | 155.564 | 81.784 | 2.455/4.505 |
+| 1280×800 | 2 | cold | 36/36 | 0 | 95.489 | 126.616 | 135.702 | 55.234 | 139.611 | 96.904 | 1.754/4.266 |
+| 1280×800 | 2 | warm | 36/36 | 0 | 89.880 | 126.146 | 136.494 | 64.316 | 141.141 | 94.721 | 1.954/9.750 |
 
-Full per-repetition data, per-key samples, exact binary hash, input-bracket uncertainty and capture diagnostics are in `input-latency-matrix.json`; human-readable tables are in `input-latency-summary.md`; stdout is `input-latency-run-log.txt`; all 24 final full-window PNGs are committed as `input-latency-*-screen.png` and hashed in `artifact-sha256.txt`.
+Full per-repetition data, per-key samples, exact binary hash, input-bracket uncertainty and capture diagnostics are in `input-latency-matrix.json`; human-readable tables are in `input-latency-summary.md`; stdout is `input-latency-run-log.txt`; command/exit metadata is `input-latency-exit.txt`; all 24 final full-window PNGs are committed as `input-latency-*-screen.png` and hashed in `artifact-sha256.txt`. The measured exact implementation commit was clean `a35ed7fbef18c63d6d72f885b8de30749253f384`; the only later source commit removes test-harness diagnostic output and does not change production runtime code.
 
 Method and boundaries: real release GPUI binary in nested Weston/X11; synthetic 10,000-asset library; progressive query `bench-000000`; 12 keys/run; 300 ms spacing; three repetitions for each cold/warm state. Input time is bracketed by persistent xdotool write/`getactivewindow` acknowledgement. Paint time is the first glyph-like RGB frame diff inside the search-input crop. This is input-to-captured-screen-pixel-change under an instrumented nested compositor, not compositor presentation time or hardware scanout. The scale-2 row is nested Weston scale factor 2 at 2560×1600 physical pixels, not physical HiDPI hardware. No latency target was supplied, so the matrix is reported as measurement evidence rather than pass/fail performance acceptance.
 
@@ -61,7 +61,7 @@ Method and boundaries: real release GPUI binary in nested Weston/X11; synthetic 
 
 ## Git state, ancestry and diff hygiene
 
-Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`; HEAD is ahead and zero behind. The original implementation audit used five normal source commits, and the correction round added five scoped normal commits. The final audit branch additionally contains documentation/evidence and CI-trigger commits:
+Status at audit: base and implementation share merge-base `1313e0bdb3152744fce3b2a3df61633d47f9cf3c`; the audit head is ahead and zero behind. Key scoped normal commits are:
 
 1. `bdcb40f52e062e297cc2af9480555810dda02794` — zero-warning Clippy refactor/gate.
 2. `6f5410c35a549531496de46bbd75723a47ce3158` — archive/SQLite dependency security upgrades.
@@ -69,20 +69,23 @@ Status at audit: base and HEAD share merge-base `1313e0bdb3152744fce3b2a3df61633
 4. `18ca4e2e0ea96d016873ed20cac0f3b4fe9b201b` — AA contrast fix.
 5. `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862` — 10k library render responsiveness fix.
 6. `365551f8cf50c31fb5c16f13e0d0e25eb0feba00` — semantic control audit, accessibility semantics, compact folder/tag/keyboard regression coverage and native latency harness.
-7. `4e01924c6991335d234ff015d2849084b33984f3` — realistic progressive `bench-000000` latency input.
-8. `1dfdae6cdf88b51b1cc5754ce7a4339187709bfa` — stabilized input-latency capture/backlog handling.
-9. `f3144db451111d70448378ba18f630fb6941d21a` — search-input-only crop and non-overlapping key spacing.
-10. `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75` — precise semantic/latency evidence metadata.
-11. `d8236d73c6b19186429ee32143fc59650761cdfb` — test-only large-stack semantic inventory harness correction after exact hosted failures.
-12. `613159631de0d03c99538c2616eb529190a9c948` — serialization of semantic tests sharing one process-global fixture root.
+7. `4e01924c6991335d234ff015d2849084b33984f3` through `f3144db451111d70448378ba18f630fb6941d21a` — realistic progressive input and stabilized search-input-only latency capture.
+8. `eeb46bcdc53368b211794a0cd2aac248aa203a1d` and `d8236d73c6b19186429ee32143fc59650761cdfb` — hosted stack environment and explicit large-stack inventory harness corrections.
+9. `613159631de0d03c99538c2616eb529190a9c948` and `dc27431098a571a59af49446ad38b74a2322b498` — serialized semantic tests and structural per-test fixture-root isolation.
+10. `f6ccb71fe689ec5b890de0e6473321088e98525b` and `aa7caced1d972cfb9f68891de40b196dd24d0e52` — full-lifecycle semantic serialization and portable MPEG-4 fixture generation.
+11. `dee087387082c43b7ad4352a515ed20e2f45b5cb` — removal of recursive broad audio-device fallback.
+12. `a35ed7fbef18c63d6d72f885b8de30749253f384` — Linux audio-endpoint preflight before opening playback streams; final production implementation head.
+13. `c04061b51b4424ddd0a93aa8d0b71114018e4928` — removal of temporary semantic-crash tracing; test harness only, no production runtime change.
 
-The implementation diff touches only intended project files: CI, Cargo manifest/lock, README, parity documentation, Rust source files, semantic test/evidence files and the latency harness. The original final source commit intentionally changed only `src/library.rs`, `src/main.rs`, `src/app_library_state.rs` and `src/app_layout.rs` for the measured 10k responsiveness defect; correction-round production-source changes are limited to accessibility semantics/layout/test-support metadata and media-preview/thumbnail robustness. No credentials, real account data, generated target output, protected Eagle assets, or unrelated files were found in the tracked diff. Token-like diff hits are validation logic in `src/security.rs`, not embedded secrets. Evidence files are synthetic screenshots/audit outputs under `docs/evidence/release/`.
+Additional evidence-only commits record exact validation matrices and audit documents. Diagnostic commits `49ffb37bff7e8ef02f24939eee873823c12d7724`/`e0e2371a88afd5c91874c7e9137f597721b0b6e0` temporarily traced the hosted playback crash and the tracing was subsequently removed; no diagnostic-only behavior remains in the final tree.
+
+The implementation diff touches only intended project files: CI, Cargo manifest/lock, README, parity documentation, Rust source files, semantic test/evidence files and the latency harness. Correction-round production-source changes are limited to accessibility semantics/layout/test-support metadata, media-preview/thumbnail robustness, constructor fixture isolation and audio playback endpoint handling. No credentials, real account data, generated target output, protected Eagle assets, or unrelated files were found in the tracked diff. Token-like diff hits are validation logic in `src/security.rs`, not embedded secrets. Evidence files are synthetic screenshots/audit outputs under `docs/evidence/release/`.
 
 The branch workflow trigger was expanded to `devin/**` because the available GitHub token could not create a pull request (`Resource not accessible by personal access token`) and branch pushes previously had no hosted CI trigger. This expands CI coverage; it does not weaken or bypass any check.
 
 ## Reproducible clean verification
 
-A separate clean clone of exact implementation commit `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862` was built with the locked dependency graph. Results:
+A separate clean clone of the original implementation-audit commit `8c0df5ffda28b99eda0e84c3ddb539bffdbb9862` was built with the locked dependency graph as a baseline reproducibility check. Exact final-commit validation is in the next section. Baseline results:
 
 | Gate | Result | Measurement |
 |---|---:|---|
@@ -100,21 +103,21 @@ These timings are compile-inclusive clean-clone measurements on this VM, not use
 
 ### Correction-round exact-SHA local validation
 
-Per the owner correction, the exact code commit `613159631de0d03c99538c2616eb529190a9c948` was validated locally on this Devin machine. Production runtime source remains `eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75`; the delta is limited to the semantic inventory test harness and this report. These are incremental exact-worktree runs, not a second clean-clone compile benchmark; raw logs include SHA, cwd, command, start/finish UTC, exit code and `/usr/bin/time -v` data under `docs/evidence/release/local-gates/`.
+Per the owner correction, exact implementation-validation commit `c04061b51b4424ddd0a93aa8d0b71114018e4928` was validated locally on this Devin machine. Production runtime code is unchanged from `a35ed7fbef18c63d6d72f885b8de30749253f384`; `c04061b` only removes temporary test-harness diagnostic output. These are incremental exact-worktree runs, not a second clean-clone compile benchmark; raw logs include SHA, cwd, command, start/finish UTC, exit code and `/usr/bin/time -v` data under `docs/evidence/release/local-gates/`.
 
 | Gate | Result | Exact local measurement |
 |---|---:|---|
-| `cargo fmt --all -- --check` | PASS | exit 0; wall 0.82 s; max RSS 62,840 KiB |
-| `cargo clippy --locked --all-targets -- -D warnings` | PASS | exit 0; wall 0.63 s incremental; max RSS 153,180 KiB; zero warnings because warnings deny the build |
-| `env RUST_MIN_STACK=33554432 cargo test --locked` | PASS | exit 0; 111+8 passed, 0 failed; wall 18.23 s incremental; max RSS 217,940 KiB |
-| `cargo build --release --locked` | PASS | exit 0; wall 0.51 s incremental; max RSS 153,336 KiB |
-| `cargo package --locked --list` | PASS for source-package inventory | exit 0; wall 0.17 s; max RSS 98,116 KiB |
-| `cargo package --locked --no-verify` | PASS for source-package creation smoke | exit 0; 236 files, 38.1 MiB / 35.4 MiB compressed; wall 1.71 s; not a packaged-copy rebuild |
+| `cargo fmt --all -- --check` | PASS | exit 0; wall 1.02 s; max RSS 62,588 KiB |
+| `cargo clippy --locked --all-targets -- -D warnings` | PASS | exit 0; wall 2.88 s incremental; max RSS 479,464 KiB; zero warnings because warnings deny the build |
+| `env RUST_MIN_STACK=33554432 cargo test --locked` | PASS | exit 0; 111+8 passed, 0 failed; wall 36.09 s incremental; max RSS 1,545,932 KiB |
+| `cargo build --release --locked` | PASS | exit 0; wall 0.46 s incremental; max RSS 153,468 KiB; binary SHA-256 `821e72bc2894312e4f2e80c0ff166f11661d3a7e707b8d85968e955076af5340` |
+| `cargo package --locked --list` | PASS for source-package inventory | exit 0; wall 0.18 s; max RSS 97,736 KiB |
+| `cargo package --locked --no-verify` | PASS for source-package creation smoke | exit 0; 236 files, 38.1 MiB / 35.4 MiB compressed; crate SHA-256 `3067722eeed1036de64dbf2de214c052c81920144db09ff9e0e4f58c0fda847f`; wall 1.62 s; not a packaged-copy rebuild |
 | normal dependency scope | PASS | exit 0; no `gpui_bench_metrics` in `cargo tree --locked -e normal`; test/bench support remains dev-only |
 
 Hosted CI is not counted in this local validation table. If a hosted run exists it must be evaluated separately by exact SHA; absence, queueing, zero-step runner or billing failure is infra-blocked/not-run rather than PASS.
 
-The first exact evidence-head hosted run `52206816178` completed all 111 library tests but failed in the binary test process because semantic GPUI tests overflowed the default hosted test-thread stack; the workflow previously omitted the known local `RUST_MIN_STACK=33554432` requirement. After adding that environment variable, run `52207643289` passed the smaller semantic tests but the 270-control inventory still overflowed the hosted 32 MiB test-thread stack. The inventory test now runs its GPUI context on an explicit 64 MiB large-stack worker thread while preserving the same `run_test` scheduler lifecycle and assertions; the workflow retains 32 MiB for the remaining semantic tests. Exact run `52209060396` still overflowed, exposing the additional confirmed race that all semantic tests mutate one process-global TEST_LIBRARY_ROOT while Rust runs tests concurrently. The semantic tests now hold a shared mutex for their full bodies, preventing fixture replacement/deletion during another semantic test. These are required harness correctness/runtime corrections, not weakened checks; the corrected exact-SHA run must be evaluated separately.
+Hosted correction-round failures were real test/application failures and are not relabeled as infrastructure. Run `52206816178` overflowed the default hosted test-thread stack; after adding `RUST_MIN_STACK=33554432`, run `52207643289` still overflowed the 32 MiB inventory path. An explicit 64 MiB worker (`52209060396`), body-only serialization (`52210311143`) and initial direct progress tracing (`52211286894`) were insufficient. Direct uncaptured progress in run `52212077507` isolated the abort to control 174/270 `preview-video-toggle`; run `52214867157` placed it inside `window.click`, and run `52216006538` placed it inside `rodio::OutputStreamBuilder::open_default_stream()`. Constructor fixture isolation (`dc27431`), full-lifecycle serialization (`f6ccb71`) and portable MPEG-4 fixture generation (`aa7cace`) were retained as correctness fixes but did not resolve the audio abort. Removing recursive broad fallback alone (`dee0873`, run `52217115822`) was also insufficient. The final Linux endpoint preflight in `a35ed7f` returned `NoDevice` on the hosted audio-less runner instead of entering the crashing cpal/ALSA path: exact implementation-head run `52220011283` completed SUCCESS, with 111 library tests and 8 binary/GPUI semantic tests passed, 0 failed. No assertion was weakened to obtain that result.
 
 ## Fixed defects found during this audit
 
@@ -126,7 +129,8 @@ The first exact evidence-head hosted run `52206816178` completed all 111 library
 | Mixed English quick-preview edit controls in Russian UI | `B&W`, `Annotate`, crop state labels untranslated | RU strings added and exact native preview screenshot shows localized controls | `3694be1`; `final-wide-preview-open-1280-light.png` |
 | Muted light-theme explanatory text contrast | about 4.14:1 or lower on light surfaces | light token `0x68707c`, about 5.0:1 on white; dark token unchanged | `18ca4e2`; A/S |
 | Stale parity/README statements | overlay drawer/filter dialog incorrectly listed as missing; Clippy caveat stale | README/parity corrected | `3694be1`; S |
-| Hosted semantic test stack/race failure | exact hosted runs 52206816178/52207643289 overflowed default/32 MiB test-thread stacks; 52209060396 overflowed even on the 64 MiB worker while semantic tests raced over one global fixture root | workflow retains 32 MiB, full inventory runs on an explicit 64 MiB worker and semantic tests are serialized around the shared root | `6131596`; exact local 111+8 PASS |
+| Hosted semantic test stack/race failure | exact hosted runs 52206816178/52207643289 overflowed default/32 MiB test-thread stacks; later runs exposed shared-root lifecycle races | workflow retains 32 MiB, full inventory runs on an explicit 64 MiB worker, semantic lifecycles are serialized, and fixture roots are constructor-isolated | `6131596`, `dc27431`; exact local/hosted 111+8 PASS |
+| Hosted audio-less video playback abort | control 174/270 terminated synchronously inside `rodio::OutputStreamBuilder::open_default_stream()` on a runner without an audio endpoint | playback preflights Linux ALSA/PulseAudio/PipeWire endpoints and returns `NoDevice` instead of entering the crashing cpal/ALSA path; broad recursive fallback removed | `dee0873`, `a35ed7f`; hosted run 52220011283 SUCCESS |
 | 10k native search/render starvation | `folder_entries()`/`tag_entries()` repeatedly materialized every full asset row; warm sidebar render measured 1.21–1.80s and input did not land after 70s | narrow JSON-column derivation plus conservative derived-view/sidebar/palette caching and visible-row asset cloning; search `009999` filters 10k→1 and warm sidebar setup measures about 15–46ms | `8c0df5f`; B/M |
 
 ## Dependency, license and security audit
@@ -214,7 +218,7 @@ Subtitle parsing is strict and bounded at `src/subtitles.rs:13` and `src/subtitl
 
 ## Visible capability and control inventory
 
-The complete static extraction is `docs/evidence/release/visible-controls.txt`: 270 button/input/context-menu entries with exact source lines in the scoped branch. The separate semantic matrix now attempts every one of those entries and records individual pass/disabled/unsupported outcomes; static inventory plus bounded semantic activation is still not a complete functional correctness proof. Line references in sections written before the correction round are exact for original implementation commit `8c0df5f`; correction-round line references are exact for `eaa2c25`. End-to-end entrypoints:
+The complete static extraction is `docs/evidence/release/visible-controls.txt`: 270 button/input/context-menu entries with exact source lines in the scoped branch. The separate semantic matrix now attempts every one of those entries and records individual pass/disabled/unsupported outcomes; static inventory plus bounded semantic activation is still not a complete functional correctness proof. Line references in sections written before the correction round are exact for original implementation commit `8c0df5f`; correction-round line references are exact for the final implementation/validation commits because no later commit changed those UI source files. End-to-end entrypoints:
 
 | Surface | Actual controls/capabilities | Source entrypoints | Evidence |
 |---|---|---|---|
@@ -278,6 +282,7 @@ Raw benchmark output: `docs/evidence/release/scale-benchmarks.txt` and `docs/evi
 - UNSUPPORTED for release: macOS/Windows builds.
 - MEASURED: 10k input-to-captured-screen-pixel p50/p95/p99 exists for cold/warm 800×600, 1280×800, 1920×1080 and nested scale-2 1280×800. BLOCKED separately: compositor presentation timestamps/hardware scanout; no literal presentation-timestamp claim is made.
 - BLOCKED/PARTIAL: xdg portal picker/external drag paths exist where the platform provides them, but synthetic portal interaction and dragging files out of the app were not proven in this harness. No external-drag claim is made.
+- PARTIAL: Linux audio playback now avoids the observed audio-less hosted crash by preflighting ALSA/PulseAudio/PipeWire endpoints. Exotic remote/JACK-only configurations and stale endpoint sockets are not exhaustively probed; playback still reports no-device/error rather than claiming unsupported audio success.
 
 ## Failure, recovery and clean restart evidence
 
@@ -295,10 +300,10 @@ README now accurately states the zero-warning Clippy gate, removes stale claims 
 
 | Area | Status | Exact evidence/location |
 |---|---|---|
-| Git ancestry/diff hygiene | PASS | merge-base `1313e0b`; five scoped normal source commits; no secrets/generated target output/protected assets |
+| Git ancestry/diff hygiene | PASS | merge-base `1313e0b`; scoped normal source/harness/evidence commits; no secrets/generated target output/protected assets |
 | Capability/control inventory | PASS as inventory plus bounded click-through | `visible-controls.txt` (270 entries), `semantic-control-matrix.json/md` |
-| Clean format/clippy/test/build/package inventory+creation smoke | PASS | clean-clone table above |
-| Automated regression suite | PASS | 111+8 passed, 0 failed exact correction-round implementation commit |
+| Clean format/clippy/test/build/package inventory+creation smoke | PASS | original clean-clone table plus exact `c04061b` local-gate table above |
+| Automated regression suite | PASS | 111+8 passed, 0 failed at exact local validation commit `c04061b` and exact implementation-head hosted run `52220011283` |
 | Library portable storage/path containment | PASS | `src/library.rs:89`, `115`, `120`, `177`; tests `11826`, `11916` |
 | Backup/restore integrity | PASS | `src/library.rs:2346`, `2290`; tests `11826`, `11969`, `12593`, `12623`, `12652`, `12682` |
 | Interrupted import/replacement recovery | PASS | tests `11337`, `11222`, `11270`, `11801`, `12693`, `12762` |
@@ -333,8 +338,8 @@ README now accurately states the zero-warning Clippy gate, removes stale claims 
 
 ## Artifact integrity
 
-`docs/evidence/release/artifact-sha256.txt` contains SHA-256 hashes for the committed evidence artifacts. The report file's own hash is reported in the final session response because embedding it inside itself would be self-referential.
+`docs/evidence/release/artifact-sha256.txt` contains SHA-256 hashes for 86 committed evidence artifacts; final validation passed 86/86 with `sha256sum -c`, exit 0. The report file's own hash is reported in the final session response because embedding it inside itself would be self-referential.
 
 ## Bottom line
 
-The scoped product is substantially safer and more complete than the base main commit: zero-warning lint, current zip/SQLite dependencies, verified export lifecycles, portable backups, localized preview controls, AA contrast correction, a measured 10k responsiveness fix, semantic 270-control evidence, native 10k input-to-captured-pixel measurements, and real compact/wide visual evidence are in place. Nevertheless, the finite release gate correctly stops at the unresolved zbus fixed-version advisory. The safe branch should be retained and integration deferred until the GPUI/accessibility/portal dependency chain provides a zbus-6-compatible path or a reviewed minimal backport is deliberately accepted.
+The scoped product is substantially safer and more complete than the base main commit: zero-warning lint, current zip/SQLite dependencies, verified export lifecycles, portable backups, localized preview controls, AA contrast correction, a measured 10k responsiveness fix, semantic 270-control evidence, native 10k input-to-captured-pixel measurements, audio-less playback crash hardening, and real compact/wide visual evidence are in place. Nevertheless, the finite release gate correctly stops at the unresolved zbus fixed-version advisory. The safe branch should be retained and integration deferred until the GPUI/accessibility/portal dependency chain provides a zbus-6-compatible path or a reviewed minimal backport is deliberately accepted.

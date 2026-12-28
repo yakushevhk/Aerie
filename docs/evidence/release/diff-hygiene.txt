@@ -1,0 +1,6 @@
+base: 1313e0bdb3152744fce3b2a3df61633d47f9cf3c
+command: git diff --name-only/base-diff plus targeted credential and generated-output scan
+diff_file_count: 112
+unexpected_generated_or_database_files: 0
+sensitive_hits: 0
+assessment: no credential/private-key/generated-target/protected-Eagle-asset hits in tracked diff

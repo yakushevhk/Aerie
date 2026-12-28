@@ -1,0 +1,2 @@
+command: python3 tools/input_latency_matrix.py --output target/input-latency-matrix-a35
+exit_code: 0
