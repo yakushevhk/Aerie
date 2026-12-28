@@ -231,6 +231,7 @@ class XdotoolSender:
 def cleanup_processes():
     subprocess.run("pkill -x aerie 2>/dev/null || true", shell=True)
     subprocess.run("pkill -x weston 2>/dev/null || true", shell=True)
+    subprocess.run("pkill -f '^xdotool -$' 2>/dev/null || true", shell=True)
     time.sleep(0.4)
 
 
@@ -386,7 +387,7 @@ def measure_run(args, width, height, scale, state, repetition, run_dir):
         narrow_sidebar = width < 1100
         logical_crop_x = 0 if narrow_sidebar else 220
         logical_crop_width = 420
-        logical_crop_height = 70
+        logical_crop_height = 45
 
         time.sleep(1.5 if state == "cold" else 0.8)
         sender.key("ctrl+f")
@@ -484,7 +485,7 @@ def measure_run(args, width, height, scale, state, repetition, run_dir):
             and capture.last_frame_time > capture.first_frame_time
             else None,
             "detection": {
-                "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling; glyph-like bounding box excludes caret-only blinks",
+                "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling inside the search-input crop; glyph-like bounding box excludes caret-only blinks",
                 "channel_threshold": 18,
                 "min_diff_pixels": min_pixels,
                 "min_bbox_width": min_width,
@@ -519,7 +520,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--fps", type=int, default=120)
     parser.add_argument("--keys-per-run", type=int, default=12)
-    parser.add_argument("--key-interval-ms", type=int, default=150)
+    parser.add_argument("--key-interval-ms", type=int, default=300)
     parser.add_argument("--settle-ms", type=int, default=800)
     parser.add_argument("--sizes", default=None, help="comma-separated WIDTHxHEIGHT[@SCALE], for example 1280x800@2")
     parser.add_argument("--states", default="cold,warm")
