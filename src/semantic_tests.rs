@@ -1,6 +1,6 @@
 use super::{
     Aerie, ExportControl, PendingArchiveExport, PendingBundleExport, PendingCustomExport,
-    TEST_LIBRARY_ROOT, register_key_bindings,
+    register_key_bindings,
 };
 use aerie::library::{BundleExportJob, BundleExportJobKind, ImportControl, RasterExportJob};
 use aerie::model::{Asset, FolderEntry, SmartFolder, TagGroup};
@@ -108,10 +108,11 @@ struct ControlResult {
 fn open_test_window(
     cx: &mut TestAppContext,
     window_size: Size<Pixels>,
+    library_root: PathBuf,
 ) -> (WindowHandle<Root>, Entity<Aerie>) {
     let mut content = None;
     let build = |window: &mut Window, cx: &mut Context<Root>| {
-        let view = cx.new(|cx| Aerie::new(window, cx));
+        let view = cx.new(|cx| Aerie::new_with_root(window, cx, library_root.clone()));
         content = Some(view.clone());
         Root::new(view, window, cx)
     };
@@ -1566,12 +1567,15 @@ fn click_control(
 fn semantic_filter_button_smoke(cx: &mut TestAppContext) {
     let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
-    *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_key_bindings(cx);
     });
-    let (handle, view) = open_test_window(cx, size(px(1280.0), px(800.0)));
+    let (handle, view) = open_test_window(
+        cx,
+        size(px(1280.0), px(800.0)),
+        fixture.library_root.clone(),
+    );
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("search_input").is_some());
@@ -1586,12 +1590,12 @@ fn semantic_filter_button_smoke(cx: &mut TestAppContext) {
 fn semantic_compact_navigation_keyboard_and_unicode(cx: &mut TestAppContext) {
     let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
-    *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_key_bindings(cx);
     });
-    let (handle, view) = open_test_window(cx, size(px(800.0), px(600.0)));
+    let (handle, view) =
+        open_test_window(cx, size(px(800.0), px(600.0)), fixture.library_root.clone());
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
 
@@ -1730,14 +1734,17 @@ fn semantic_click_through_inventory() {
 fn semantic_click_through_inventory_body(cx: &mut TestAppContext) {
     let _semantic_test_guard = semantic_test_guard();
     let fixture = create_fixture();
-    *TEST_LIBRARY_ROOT.lock().unwrap() = Some(fixture.library_root.clone());
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_key_bindings(cx);
     });
     let controls = inventory_controls();
     assert_eq!(controls.len(), 270, "inventory drifted");
-    let (handle, view) = open_test_window(cx, size(px(1280.0), px(800.0)));
+    let (handle, view) = open_test_window(
+        cx,
+        size(px(1280.0), px(800.0)),
+        fixture.library_root.clone(),
+    );
     let mut results = Vec::new();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);

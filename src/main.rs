@@ -401,14 +401,7 @@ fn smart_rule_builder_row(
 type TextPreviewCache = Rc<RefCell<Option<(String, Rc<String>)>>>;
 type CountRows = Vec<(String, usize)>;
 
-#[cfg(test)]
-static TEST_LIBRARY_ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-
 fn app_library_root() -> PathBuf {
-    #[cfg(test)]
-    if let Some(root) = TEST_LIBRARY_ROOT.lock().unwrap().clone() {
-        return root;
-    }
     Library::default_root()
 }
 
@@ -795,8 +788,13 @@ fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
 
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let library_root = app_library_root();
+        Self::new_with_root(window, cx, library_root)
+    }
+
+    fn new_with_root(window: &mut Window, cx: &mut Context<Self>, initial_root: PathBuf) -> Self {
         set_system_dark(window_dark(window.appearance()));
-        let startup_preferences = load_preferences(&app_library_root());
+        let startup_preferences = load_preferences(&initial_root);
         set_interface_language(
             startup_preferences
                 .language
@@ -1016,7 +1014,6 @@ impl Aerie {
             }
         });
 
-        let initial_root = app_library_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
         let (library, assets, status, api_port) = match Library::open(initial_root) {
             Ok(library) => {
