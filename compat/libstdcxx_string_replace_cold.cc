@@ -1,3 +1,13 @@
+// glibc >= 2.38 headers redirect strtol/strtoul/... to __isoc23_* when the
+// GNU/C23 feature macros are active.  This file implements those __isoc23_*
+// compatibility symbols for older runtimes, so the calls below must resolve to
+// the traditional libc entry points instead of recursively calling themselves.
+// Keep this undef before any system header is included (g++ predefines
+// _GNU_SOURCE on glibc Linux).
+#ifdef _GNU_SOURCE
+#undef _GNU_SOURCE
+#endif
+
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
