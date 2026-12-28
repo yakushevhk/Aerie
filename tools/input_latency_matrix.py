@@ -81,6 +81,8 @@ class FrameCapture:
             str(self.fps),
             "-i",
             f":0.0+{self.x},{self.y}",
+            "-vf",
+            f"fps={self.fps}",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -109,11 +111,17 @@ class FrameCapture:
             self.frames.append((timestamp, data))
 
     def analyze(self):
+        raw_frames = self.frames
+        self.raw_frame_count = len(raw_frames)
+        self.first_frame_time = raw_frames[0][0] if raw_frames else None
+        self.last_frame_time = raw_frames[-1][0] if raw_frames else None
         analyzed = []
         previous = None
-        for timestamp, data in self.frames:
+        for timestamp, data in raw_frames:
             frame = np.frombuffer(data, dtype=np.uint8).reshape((self.height, self.width, 3))
-            if previous is not None:
+            if previous is None:
+                analyzed.append({"time": timestamp, "diff_pixels": 0, "bbox_width": 0, "bbox_height": 0})
+            else:
                 diff = np.any(np.abs(frame.astype(np.int16) - previous.astype(np.int16)) > 18, axis=2)
                 count = int(diff.sum())
                 if count:
@@ -456,9 +464,27 @@ def measure_run(args, width, height, scale, state, repetition, run_dir):
             "y": window["y"],
             "width": round(logical_crop_width * scale),
             "height": round(logical_crop_height * scale),
+            "frame_count_total": capture.raw_frame_count,
             "frames_after_measurement_start": len(frames),
+            "first_frame_offset_ms": round((capture.first_frame_time - measurement_start_time) * 1000.0, 3)
+            if capture.first_frame_time is not None
+            else None,
+            "last_frame_offset_ms": round((capture.last_frame_time - measurement_start_time) * 1000.0, 3)
+            if capture.last_frame_time is not None
+            else None,
+            "capture_span_ms": round((capture.last_frame_time - capture.first_frame_time) * 1000.0, 3)
+            if capture.first_frame_time is not None and capture.last_frame_time is not None
+            else 0.0,
+            "effective_fps": round(
+                (capture.raw_frame_count - 1) / (capture.last_frame_time - capture.first_frame_time),
+                3,
+            )
+            if capture.first_frame_time is not None
+            and capture.last_frame_time is not None
+            and capture.last_frame_time > capture.first_frame_time
+            else None,
             "detection": {
-                "method": "frame-to-frame RGB diff in search toolbar crop; glyph-like bounding box excludes caret-only blinks",
+                "method": "frame-to-frame RGB diff in search toolbar crop after ffmpeg fps downsampling; glyph-like bounding box excludes caret-only blinks",
                 "channel_threshold": 18,
                 "min_diff_pixels": min_pixels,
                 "min_bbox_width": min_width,
@@ -562,7 +588,7 @@ def main():
         "library": {"data_home": args.data_home, "expected_assets": 10000},
         "methodology": {
             "input": "X11 key injection into nested Weston/X11 window through persistent xdotool stdin; key --delay 0 followed by getactivewindow acknowledgement brackets the injected key command",
-            "paint": "ffmpeg x11grab raw RGB capture of the toolbar search-input crop; first glyph-like frame-to-frame diff after input midpoint",
+            "paint": "ffmpeg x11grab raw RGB capture of the toolbar search-input crop, bounded through an fps filter; first glyph-like frame-to-frame diff after input midpoint",
             "clock": "one Python process/perf_counter for input acknowledgements and capture-frame receipt",
             "not_measured": "No compositor presentation timestamp or hardware scanout timestamp; results are input-to-captured-screen-pixel-change, not literal display presentation latency",
         },
