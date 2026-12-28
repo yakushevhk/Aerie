@@ -1,5 +1,5 @@
-# Visible control inventory generated from exact source 8c0df5ffda28b99eda0e84c3ddb539bffdbb9862
-# Extraction is static source inventory, not a claim that every item was manually clicked.
+# Visible control inventory generated from the scoped branch source accompanying this file
+# Extraction is a static source inventory. Semantic click-through evidence is separately recorded in semantic-control-matrix.json/md; neither artifact alone is a complete functional correctness proof.
 
 ## src/app_layout.rs
 598: button `toggle-library-actions` — `if self.library_actions_open { format!("{} ▾", tr("Library tools")) } else { format!("{} ▸", tr("Library tools")) }`

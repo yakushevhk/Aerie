@@ -1232,10 +1232,39 @@ fn scene_name(scene: Scene) -> &'static str {
 }
 
 fn write_matrix(path: &Path, results: &[ControlResult]) {
-    let json = serde_json::to_string_pretty(results).unwrap();
+    let pass = results
+        .iter()
+        .filter(|result| result.status == "pass")
+        .count();
+    let disabled = results
+        .iter()
+        .filter(|result| result.status == "disabled")
+        .count();
+    let unsupported = results
+        .iter()
+        .filter(|result| result.status == "unsupported")
+        .count();
+    let artifact = serde_json::json!({
+        "inventory_count": results.len(),
+        "summary": {
+            "pass": pass,
+            "disabled": disabled,
+            "unsupported": unsupported,
+        },
+        "pass_definition": "semantic click dispatched through gpui-kit test support and observable application state changed; inputs pass when the click focuses them and typed text enters input state",
+        "disabled_definition": "control is semantically visible but marked disabled in the tested state, so activation is not expected",
+        "unsupported_definition": "control requires an external picker/browser/model/network capability or otherwise cannot be honestly exercised in the deterministic headless GPUI harness",
+        "matrix_viewport": "1280x800 scale factor 1 headless GPUI; close-compact-navigation is covered by the dedicated 800x600 compact regression",
+        "results": results,
+    });
+    let json = serde_json::to_string_pretty(&artifact).unwrap();
     std::fs::write(path, json).unwrap();
-    let mut markdown = String::from(
-        "| control | kind | source | scene | status | visible | role | disabled | bounds | changed | detail |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    let mut markdown = format!(
+        "# Semantic control click-through matrix\n\nInventory: {} controls. Results: {} pass, {} disabled, {} unsupported. Pass means only the bounded semantic activation definition encoded in the JSON artifact; it is not a complete functional correctness proof. Disabled and unsupported rows are explicit non-passes.\n\n| control | kind | source | scene | status | visible | role | disabled | bounds | changed | detail |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+        results.len(),
+        pass,
+        disabled,
+        unsupported
     );
     for result in results {
         markdown.push_str(&format!(

@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 
 
-def run(cmd, env=None, timeout=10):
-    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=timeout)
+def run(cmd, env=None, timeout=10, cwd=None):
+    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=timeout, cwd=cwd)
 
 
 def sha256_file(path):
@@ -532,8 +532,8 @@ def main():
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
 
-    git_head = run(["git", "rev-parse", "HEAD"], timeout=5).stdout.strip() if (repo / ".git").exists() else None
-    git_dirty = bool(run(["git", "status", "--porcelain"], timeout=5).stdout.strip()) if (repo / ".git").exists() else None
+    git_head = run(["git", "rev-parse", "HEAD"], timeout=5, cwd=repo).stdout.strip() if (repo / ".git").exists() else None
+    git_dirty = bool(run(["git", "status", "--porcelain"], timeout=5, cwd=repo).stdout.strip()) if (repo / ".git").exists() else None
     if args.sizes:
         configs = []
         for item in args.sizes.split(","):
