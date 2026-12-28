@@ -1,0 +1,24 @@
+zbus 5.19.1 upstream verification — 2026-12-28
+
+Commands/evidence:
+- `cargo info zbus@5.19.1`: published non-yanked crates.io crate, version 5.19.1, repository https://github.com/z-galaxy/zbus/, license MIT.
+- `cargo info zbus_macros@5.19.1`: published non-yanked crates.io crate, version 5.19.1.
+- `git ls-remote https://github.com/z-galaxy/zbus.git refs/tags/zbus-5.19.1 refs/tags/zbus-5.19.1^{}`:
+  - annotated tag object: 74e24d5e6f78c72a364576e5d980e89b0d7fbfee
+  - tagged commit: b3af732dcebcdb42deac9574013059d6bfe3adff
+- Downloaded crates.io `.cargo_vcs_info.json` for zbus 5.19.1 has sha1 b3af732dcebcdb42deac9574013059d6bfe3adff.
+- Lockfile crate checksums after scoped patch:
+  - zbus 5.19.1: 2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b
+  - zbus_macros 5.19.1: 6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb
+
+Upstream zbus CHANGELOG.md at tag zbus-5.19.1, security section:
+- Ignore header fields with unknown codes, as the D-Bus specification requires, rather than reject the message and stop reading from the connection (RUSTSEC-2026-0724). Code 0 remains an error.
+- Ignore unknown message flags; previously one unknown flag could make zbus stop reading from the connection.
+
+Downloaded crate source diff verification:
+- zbus 5.19.1 `src/message/header.rs` deserializes flags through `known_flags` and uses `BitFlags::from_bits_truncate`, with an `unknown_flags` regression test.
+- zbus 5.19.1 `src/message/mod.rs` adds regression tests for unknown header fields, handles inside unknown fields, and nesting bounds.
+
+Advisory metadata status:
+- rustsec/advisory-db PR #3841 (`zbus: Add 5.19.1 to the patched versions of RUSTSEC-2026-0724`) was open when checked on 2026-12-28.
+- Existing OSV/RustSec metadata still lists only 6.9.0 as fixed; scanner output must be evaluated exactly, not suppressed or manually overridden.
