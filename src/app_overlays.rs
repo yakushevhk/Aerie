@@ -734,7 +734,7 @@ impl Aerie {
                                         self.password_status.clone()
                                     }
                                 } else if self.password_status.is_empty() {
-                                    "Uses Eagle-compatible folder lock metadata; this is access control, not encryption.".into()
+                                    "Uses a salted one-way password hash; this is UI/API access control, not file encryption.".into()
                                 } else {
                                     self.password_status.clone()
                                 }),

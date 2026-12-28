@@ -10,7 +10,7 @@ use crate::security::{
     ApiRateLimiter, ApiScope, ApiSecurityConfig, load_or_create, save as save_security,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read, Write};
@@ -25,6 +25,115 @@ use std::time::{Duration, Instant};
 use tiny_http::{HTTPVersion, Header, Method, Response, StatusCode};
 
 static API_SECURITY_STATE: OnceLock<Arc<RwLock<ApiSecurityConfig>>> = OnceLock::new();
+static FOLDER_UNLOCK_SESSIONS: OnceLock<Mutex<HashMap<String, HashMap<String, Instant>>>> =
+    OnceLock::new();
+const FOLDER_UNLOCK_TTL: Duration = Duration::from_secs(30 * 60);
+
+fn folder_unlock_store() -> &'static Mutex<HashMap<String, HashMap<String, Instant>>> {
+    FOLDER_UNLOCK_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn prune_folder_unlock_sessions(store: &mut HashMap<String, HashMap<String, Instant>>) {
+    store.retain(|_, folders| {
+        folders.retain(|_, unlocked_at| unlocked_at.elapsed() <= FOLDER_UNLOCK_TTL);
+        !folders.is_empty()
+    });
+}
+
+fn mark_folder_unlocked(session: &str, folder: &str) {
+    if session.is_empty() {
+        return;
+    }
+    if let Ok(mut store) = folder_unlock_store().lock() {
+        prune_folder_unlock_sessions(&mut store);
+        store
+            .entry(session.to_string())
+            .or_default()
+            .insert(folder.to_string(), Instant::now());
+    }
+}
+
+fn session_has_unlocked(session: &str, folder: &str) -> bool {
+    if session.is_empty() {
+        return false;
+    }
+    let Ok(mut store) = folder_unlock_store().lock() else {
+        return false;
+    };
+    prune_folder_unlock_sessions(&mut store);
+    store
+        .get(session)
+        .is_some_and(|folders| folders.contains_key(folder))
+}
+
+fn clear_folder_unlock_sessions() {
+    if let Ok(mut store) = folder_unlock_store().lock() {
+        store.clear();
+    }
+}
+
+fn locked_folder_roots(library: &Library) -> anyhow::Result<Vec<String>> {
+    let mut roots = library
+        .folder_entries()?
+        .into_iter()
+        .filter(|entry| entry.password.is_some())
+        .map(|entry| entry.name)
+        .collect::<Vec<_>>();
+    roots.sort();
+    roots.dedup();
+    Ok(roots)
+}
+
+fn folder_is_within(folder: &str, root: &str) -> bool {
+    folder == root || folder.starts_with(&format!("{root}/"))
+}
+
+fn asset_is_locked_for_session(asset: &Asset, locked_roots: &[String], session: &str) -> bool {
+    locked_roots.iter().any(|root| {
+        !session_has_unlocked(session, root)
+            && asset
+                .folders
+                .iter()
+                .any(|folder| folder_is_within(folder, root))
+    })
+}
+
+fn filter_locked_assets_for_session(
+    library: &Library,
+    assets: &mut Vec<Asset>,
+    session: &str,
+) -> anyhow::Result<()> {
+    let roots = locked_folder_roots(library)?;
+    if roots.is_empty() {
+        return Ok(());
+    }
+    assets.retain(|asset| !asset_is_locked_for_session(asset, &roots, session));
+    Ok(())
+}
+
+fn asset_accessible_for_session(
+    library: &Library,
+    id: &str,
+    session: &str,
+) -> anyhow::Result<bool> {
+    let Some(asset) = library.assets()?.into_iter().find(|asset| asset.id == id) else {
+        return Ok(false);
+    };
+    let roots = locked_folder_roots(library)?;
+    Ok(!asset_is_locked_for_session(&asset, &roots, session))
+}
+
+fn ensure_asset_accessible_for_session(
+    library: &Library,
+    id: &str,
+    session: &str,
+) -> anyhow::Result<()> {
+    if asset_accessible_for_session(library, id, session)? {
+        Ok(())
+    } else {
+        anyhow::bail!("asset not found or locked")
+    }
+}
 
 pub fn set_local_api_enabled(enabled: bool) -> bool {
     let Some(state) = API_SECURITY_STATE.get() else {
@@ -789,6 +898,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             || path == "/plugins/"
             || path.starts_with("/plugins/"));
     let mut granted_scope = None;
+    let mut caller_session = String::new();
     if !public_static {
         let required = required_scope(&method, &path);
         let authorization = headers
@@ -866,6 +976,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         };
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(supplied.as_bytes());
+        caller_session = hex::encode(digest);
         let key = format!(
             "{}:{:x}",
             origin.as_deref().unwrap_or("local"),
@@ -890,7 +1001,10 @@ async function send(){const out=document.getElementById('output');out.textConten
             .read()
             .map(|root| root.clone())
             .unwrap_or_else(|_| Library::default_root());
-        return json_response(StatusCode(200), handle_mcp(&root_path, &body_json));
+        return json_response(
+            StatusCode(200),
+            handle_mcp(&root_path, &body_json, &caller_session),
+        );
     }
 
     if method == Method::Post && (path == "/api/v2/library/switch" || path == "/api/library/switch")
@@ -907,6 +1021,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 .write()
                 .map_err(|_| anyhow::anyhow!("library root lock poisoned"))? = path.clone();
             remember_library_path(&path);
+            clear_folder_unlock_sessions();
             Ok(json!({
                 "path": library.root,
                 "format": "aerielib",
@@ -984,11 +1099,15 @@ async function send(){const out=document.getElementById('output');out.textConten
     {
         let result = with_library(root, |library| {
             let id = string_arg(&query, &body_json, "id");
+            let locked_roots = locked_folder_roots(library)?;
             let asset = library
                 .assets()?
                 .into_iter()
                 .find(|asset| asset.id == id)
                 .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+            if asset_is_locked_for_session(&asset, &locked_roots, &caller_session) {
+                anyhow::bail!("asset not found or locked");
+            }
             let objects_root = library.root.join("objects").canonicalize()?;
             let file = asset.managed_path.canonicalize()?;
             if !file.starts_with(&objects_root) {
@@ -1065,6 +1184,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         | (Method::Get, "/api/item/list")
         | (Method::Get, "/api/item/info") => with_library(root, |library| {
             let mut assets = library.assets()?;
+            filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
             sort_assets_by_request(&mut assets, &query, &body_json, None, true);
             paginate(assets, &query, &body_json)
         }),
@@ -1072,6 +1192,7 @@ async function send(){const out=document.getElementById('output');out.textConten
             with_library(root, |library| {
                 let needle = string_arg(&query, &body_json, "query").to_lowercase();
                 let mut assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
                 if !needle.is_empty() {
                     assets.retain(|asset| {
                         asset.name.to_lowercase().contains(&needle)
@@ -1198,6 +1319,9 @@ async function send(){const out=document.getElementById('output');out.textConten
             let mut assets = library.assets()?;
             let mut moved = 0;
             for id in ids.iter().filter(|id| !id.is_empty()) {
+                if !asset_accessible_for_session(library, id, &caller_session)? {
+                    continue;
+                }
                 let Some(asset) = assets.iter_mut().find(|asset| asset.id == *id) else {
                     continue;
                 };
@@ -1220,6 +1344,9 @@ async function send(){const out=document.getElementById('output');out.textConten
                 let Some(id) = item.get("id").and_then(Value::as_str) else {
                     continue;
                 };
+                if !asset_accessible_for_session(library, id, &caller_session)? {
+                    continue;
+                }
                 let Some(asset) = assets.iter_mut().find(|asset| asset.id == id) else {
                     continue;
                 };
@@ -1301,6 +1428,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Post, "/api/v2/item/update") | (Method::Post, "/api/item/update") => {
             with_library_mut(root, |library| {
                 let id = string_arg(&query, &body_json, "id");
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 let mut assets = library.assets()?;
                 let Some(asset) = assets.iter_mut().find(|asset| asset.id == id) else {
                     anyhow::bail!("asset not found");
@@ -1484,6 +1612,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if id.is_empty() {
                     anyhow::bail!("missing asset id");
                 }
+                ensure_asset_accessible_for_session(library, &id, &caller_session)?;
                 let (undo, redo) = library.image_edit_history_state(&id)?;
                 Ok(json!({ "undo": undo, "redo": redo }))
             })
@@ -1532,6 +1661,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if asset_id.is_empty() {
                     anyhow::bail!("missing id or itemId");
                 }
+                ensure_asset_accessible_for_session(library, &asset_id, &caller_session)?;
                 Ok(json!(library.comments(&asset_id)?))
             })
         }
@@ -1616,7 +1746,6 @@ async function send(){const out=document.getElementById('output');out.textConten
         }
         (Method::Post, "/api/folder/unlock") | (Method::Post, "/api/v2/folder/unlock") => {
             with_library(root, |library| {
-                use base64::Engine as _;
                 let folder_id = string_arg(&query, &body_json, "folderId");
                 let folder_id = if folder_id.is_empty() {
                     string_arg(&query, &body_json, "id")
@@ -1629,12 +1758,35 @@ async function send(){const out=document.getElementById('output');out.textConten
                     .iter()
                     .find(|entry| entry.id == folder_id || entry.name == folder_id)
                     .ok_or_else(|| anyhow::anyhow!("folder does not exist"))?;
-                let Some(expected) = &entry.password else {
+                // Unlocking a child entry unlocks the nearest locked ancestor folder.
+                let lock_root = if entry.password.is_some() {
+                    Some(entry.name.clone())
+                } else {
+                    entries
+                        .iter()
+                        .filter(|candidate| {
+                            candidate.password.is_some()
+                                && entry.name.starts_with(&format!("{}/", candidate.name))
+                        })
+                        .max_by_key(|candidate| candidate.name.len())
+                        .map(|candidate| candidate.name.clone())
+                };
+                let Some(lock_root) = lock_root else {
                     return Ok(json!({ "unlocked": true, "passwordRequired": false }));
                 };
-                let encoded = base64::engine::general_purpose::STANDARD.encode(password);
-                if encoded == *expected {
-                    Ok(json!({ "unlocked": true, "passwordRequired": true }))
+                let expected = entries
+                    .iter()
+                    .find(|candidate| candidate.name == lock_root)
+                    .and_then(|candidate| candidate.password.as_deref())
+                    .ok_or_else(|| anyhow::anyhow!("folder lock is unavailable"))?;
+                if crate::folder_security::verify_password(expected, &password) {
+                    mark_folder_unlocked(&caller_session, &lock_root);
+                    Ok(json!({
+                        "unlocked": true,
+                        "passwordRequired": true,
+                        "folder": lock_root,
+                        "expiresInSeconds": FOLDER_UNLOCK_TTL.as_secs(),
+                    }))
                 } else {
                     anyhow::bail!("password is incorrect")
                 }
@@ -1732,10 +1884,10 @@ async function send(){const out=document.getElementById('output');out.textConten
                         sort_increase: None,
                     });
                 if let Some(password) = body_json.get("password") {
-                    entry.password = password
-                        .as_str()
-                        .filter(|password| !password.is_empty())
-                        .map(str::to_string);
+                    entry.password = match password.as_str().filter(|password| !password.is_empty()) {
+                        Some(password) => Some(crate::folder_security::hash_password(password)?),
+                        None => None,
+                    };
                 }
                 if let Some(tips) = body_json.get("passwordTips") {
                     entry.password_tips = tips
@@ -1760,6 +1912,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 }
                 library.save_folder_entry(&entry)?;
             }
+            clear_folder_unlock_sessions();
             Ok(json!({ "updated": true }))
         }),
         (Method::Get, "/api/v2/tag/getRecentTags")
@@ -2050,7 +2203,8 @@ async function send(){const out=document.getElementById('output');out.textConten
                 .iter()
                 .find(|folder| folder.id == id)
                 .ok_or_else(|| anyhow::anyhow!("smart folder not found"))?;
-            let assets = library.assets()?;
+            let mut assets = library.assets()?;
+            filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
             let duplicates = duplicate_hashes(&assets);
             let mut matching = assets
                 .into_iter()
@@ -2109,8 +2263,9 @@ async function send(){const out=document.getElementById('output');out.textConten
                 };
                 let query_embedding = text_embedding(&needle);
                 let neural_query = neural_text_embedding(&needle);
-                let assets = library
-                    .assets()?
+                let mut all_assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut all_assets, &caller_session)?;
+                let assets = all_assets
                     .into_iter()
                     .filter(|asset| !asset.trashed)
                     .collect::<Vec<_>>();
@@ -2172,9 +2327,10 @@ async function send(){const out=document.getElementById('output');out.textConten
                 } else {
                     id
                 };
-                let assets = library.assets()?;
+                let mut assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
                 let Some(reference) = assets.iter().find(|asset| asset.id == id) else {
-                    anyhow::bail!("reference asset not found");
+                    anyhow::bail!("reference asset not found or locked");
                 };
                 let reference = reference.clone();
                 library.ensure_neural_embeddings(&assets);
@@ -2248,7 +2404,8 @@ async function send(){const out=document.getElementById('output');out.textConten
                 let query_embedding = visual_embedding(&image);
                 let neural_query = neural_image_embedding_bytes(&bytes);
                 let palette = crate::library::palette_from_image(&image);
-                let assets = library.assets()?;
+                let mut assets = library.assets()?;
+                filter_locked_assets_for_session(library, &mut assets, &caller_session)?;
                 library.ensure_neural_embeddings(&assets);
                 let neural_embeddings = library.neural_embedding_map();
                 let mut ranked = assets
@@ -2304,7 +2461,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         })),
         (Method::Get, "/api/v2/item/thumbnail") | (Method::Get, "/api/item/thumbnail") => {
             let id = string_arg(&query, &body_json, "id");
-            match read_thumbnail(root, &id) {
+            match read_thumbnail(root, &id, &caller_session) {
                 Ok((bytes, content_type)) => {
                     return Response::from_data(bytes).with_header(
                         tiny_http::Header::from_bytes(
@@ -2332,7 +2489,7 @@ async function send(){const out=document.getElementById('output');out.textConten
     }
 }
 
-fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
+fn handle_mcp(root: &PathBuf, request: &Value, session: &str) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     if method.starts_with("notifications/") {
@@ -2418,7 +2575,7 @@ fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            call_mcp_tool(root, name, &arguments).map(|structured| {
+            call_mcp_tool(root, name, &arguments, session).map(|structured| {
                 json!({
                     "content": [{
                         "type": "text",
@@ -2440,7 +2597,12 @@ fn handle_mcp(root: &PathBuf, request: &Value) -> Value {
     }
 }
 
-fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Result<Value> {
+fn call_mcp_tool(
+    root: &PathBuf,
+    name: &str,
+    arguments: &Value,
+    session: &str,
+) -> anyhow::Result<Value> {
     match name {
         "aerie_search_assets" => with_library(root, |library| {
             let query = arguments
@@ -2452,8 +2614,9 @@ fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Resul
                 .and_then(Value::as_u64)
                 .unwrap_or(20)
                 .clamp(1, 100) as usize;
-            let assets = library
-                .assets()?
+            let mut all_assets = library.assets()?;
+            filter_locked_assets_for_session(library, &mut all_assets, session)?;
+            let assets = all_assets
                 .into_iter()
                 .filter(|asset| !asset.trashed && asset_matches_text(asset, query))
                 .take(limit)
@@ -2477,6 +2640,7 @@ fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Resul
                 .get("id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow::anyhow!("id is required"))?;
+            ensure_asset_accessible_for_session(library, id, session)?;
             let mut asset = library
                 .assets()?
                 .into_iter()
@@ -2520,6 +2684,7 @@ fn call_mcp_tool(root: &PathBuf, name: &str, arguments: &Value) -> anyhow::Resul
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow::anyhow!("path is required"))?;
+            ensure_asset_accessible_for_session(library, id, session)?;
             let asset = library.replace_file(id, &PathBuf::from(path))?;
             Ok(serde_json::to_value(asset)?)
         }),
@@ -2913,7 +3078,7 @@ fn folder_values(library: &Library) -> anyhow::Result<Vec<Value>> {
                 "name": entry.name,
                 "parent": entry.parent,
                 "tags": entry.tags,
-                "password": entry.password,
+                // Never expose plaintext passwords or verifier hashes over the API.
                 "passwordTips": entry.password_tips,
                 "coverId": entry.cover_id,
                 "orderBy": entry.order_by,
@@ -2958,13 +3123,21 @@ fn tag_values(library: &Library) -> anyhow::Result<Vec<Value>> {
         .collect())
 }
 
-fn read_thumbnail(root: &PathBuf, id: &str) -> anyhow::Result<(Vec<u8>, String)> {
+fn read_thumbnail(
+    root: &PathBuf,
+    id: &str,
+    session: &str,
+) -> anyhow::Result<(Vec<u8>, String)> {
     let library = Library::open(root.clone())?;
+    let locked_roots = locked_folder_roots(&library)?;
     let asset = library
         .assets()?
         .into_iter()
         .find(|asset| asset.id == id)
         .ok_or_else(|| anyhow::anyhow!("asset not found"))?;
+    if asset_is_locked_for_session(&asset, &locked_roots, session) {
+        anyhow::bail!("asset not found or locked");
+    }
     let path = asset.thumbnail_path.clone().unwrap_or(asset.managed_path);
     let bytes = std::fs::read(&path)?;
     let content_type = mime_guess::from_path(path)
@@ -4111,5 +4284,20 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn folder_lock_sessions_are_scoped_and_folder_scope_handles_children() {
+        let session = format!("unit-session-{}", uuid::Uuid::new_v4());
+        mark_folder_unlocked(&session, "Protected/Inner");
+        assert!(session_has_unlocked(&session, "Protected/Inner"));
+        assert!(!session_has_unlocked("other-session", "Protected/Inner"));
+        assert!(folder_is_within("Protected/Inner", "Protected/Inner"));
+        assert!(folder_is_within("Protected/Inner/Deep", "Protected/Inner"));
+        assert!(!folder_is_within("Protected", "Protected/Inner"));
+        assert!(!folder_is_within("ProtectedOther", "Protected"));
+        if let Ok(mut store) = folder_unlock_store().lock() {
+            store.remove(&session);
+        }
     }
 }

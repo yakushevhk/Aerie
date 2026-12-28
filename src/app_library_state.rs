@@ -1085,10 +1085,15 @@ impl Aerie {
             if password.trim().is_empty() {
                 self.password_status = "Enter a password to protect this folder".into();
             } else {
-                use base64::Engine as _;
-                let encoded = base64::engine::general_purpose::STANDARD.encode(password.as_bytes());
                 let mut entry = entry;
-                entry.password = Some(encoded);
+                match aerie::folder_security::hash_password(&password) {
+                    Ok(hashed) => entry.password = Some(hashed),
+                    Err(error) => {
+                        self.password_status = format!("Protect failed: {error:#}");
+                        cx.notify();
+                        return;
+                    }
+                }
                 self.push_catalog_history(&["folder_entries", "quick_access"]);
                 if let Some(library) = self.library.as_mut() {
                     match library.save_folder_entry(&entry) {
@@ -1104,13 +1109,7 @@ impl Aerie {
                 }
             }
         } else if entry.password.as_deref().is_some_and(|stored| {
-            use base64::Engine as _;
-            base64::engine::general_purpose::STANDARD
-                .decode(stored)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .as_deref()
-                == Some(current_password.as_str())
+            aerie::folder_security::verify_password(stored, &current_password)
         }) {
             self.unlocked_folders.insert(folder.clone());
             self.password_folder = None;
@@ -1145,24 +1144,24 @@ impl Aerie {
         }) else {
             return;
         };
-        let valid = entry.password.as_deref().is_some_and(|stored| {
-            use base64::Engine as _;
-            base64::engine::general_purpose::STANDARD
-                .decode(stored)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .as_deref()
-                == Some(current.as_str())
-        });
+        let valid = entry
+            .password
+            .as_deref()
+            .is_some_and(|stored| aerie::folder_security::verify_password(stored, &current));
         if !valid {
             self.password_status = "Current password is wrong".into();
             cx.notify();
             return;
         }
-        use base64::Engine as _;
         let mut entry = entry;
-        entry.password =
-            Some(base64::engine::general_purpose::STANDARD.encode(new_password.as_bytes()));
+        match aerie::folder_security::hash_password(&new_password) {
+            Ok(hashed) => entry.password = Some(hashed),
+            Err(error) => {
+                self.password_status = format!("Change failed: {error:#}");
+                cx.notify();
+                return;
+            }
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.save_folder_entry(&entry) {
@@ -1193,15 +1192,10 @@ impl Aerie {
         }) else {
             return;
         };
-        let valid = entry.password.as_deref().is_some_and(|stored| {
-            use base64::Engine as _;
-            base64::engine::general_purpose::STANDARD
-                .decode(stored)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .as_deref()
-                == Some(password.as_str())
-        });
+        let valid = entry
+            .password
+            .as_deref()
+            .is_some_and(|stored| aerie::folder_security::verify_password(stored, &password));
         if !valid {
             self.password_status = "Enter current password to reset protection".into();
             cx.notify();

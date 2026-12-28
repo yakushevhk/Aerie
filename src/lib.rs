@@ -1,5 +1,6 @@
 pub mod api;
 pub mod api_schemas;
+pub mod folder_security;
 pub mod library;
 pub mod model;
 pub mod neural;

@@ -1995,6 +1995,29 @@ impl Drop for RestoreTargetGuard {
     }
 }
 
+fn migrate_legacy_folder_passwords(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT name,password FROM folder_entries WHERE password IS NOT NULL AND password != ''",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (name, stored) in rows {
+        if !crate::folder_security::is_password_hash(&stored) {
+            let migrated = crate::folder_security::migrate_legacy_password(&stored)?.ok_or_else(
+                || anyhow::anyhow!("legacy folder password migration produced no hash"),
+            )?;
+            conn.execute(
+                "UPDATE folder_entries SET password=?2 WHERE name=?1",
+                params![name, migrated],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn migrate_portable_library_paths(conn: &Connection, root: &Path) -> Result<()> {
     let mut stmt = conn.prepare("SELECT id,managed_path,thumbnail_path FROM assets")?;
     let rows = stmt
@@ -2284,6 +2307,7 @@ impl Library {
         }
         reconcile_interrupted_imports(&conn, &root)?;
         migrate_portable_library_paths(&conn, &root)?;
+        migrate_legacy_folder_passwords(&conn)?;
         Ok(Self { root, conn })
     }
 
@@ -3734,6 +3758,12 @@ impl Library {
                 |row| row.get::<_, i64>(0),
             )
             .unwrap_or(0);
+        let normalized_password = entry
+            .password
+            .as_deref()
+            .filter(|password| !password.is_empty())
+            .map(crate::folder_security::normalize_password_field)
+            .transpose()?;
         self.conn.execute(
             "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips,cover_id,order_by,sort_increase,position) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(name) DO UPDATE SET parent=excluded.parent,tags_json=excluded.tags_json,password=excluded.password,password_tips=excluded.password_tips,cover_id=excluded.cover_id,order_by=excluded.order_by,sort_increase=excluded.sort_increase",
@@ -3742,7 +3772,7 @@ impl Library {
                 entry.name,
                 entry.parent,
                 serde_json::to_string(&entry.tags)?,
-                entry.password,
+                normalized_password,
                 entry.password_tips,
                 entry.cover_id,
                 entry.order_by,
@@ -10732,7 +10762,8 @@ fn eagle_folder_tree(
                     "children": children_at(folder_ids, entries, Some(&name)),
                     "isExpand": true,
                     "tags": entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
-                    "password": entry.and_then(|entry| entry.password.clone()),
+                    // Password hashes are not reversible; never export verifier material as a password.
+                    "password": Value::Null,
                     "passwordTips": entry.and_then(|entry| entry.password_tips.clone()),
                     "coverId": entry.and_then(|entry| entry.cover_id.clone()),
                     "orderBy": entry.and_then(|entry| entry.order_by.clone()),
@@ -11562,7 +11593,13 @@ mod tests {
             .into_iter()
             .find(|entry| entry.name == "Inspiration")
             .unwrap();
-        assert_eq!(folder_entry.password.as_deref(), Some("c2VjcmV0"));
+        let stored_password = folder_entry.password.as_deref().expect("hashed password");
+        assert!(crate::folder_security::is_password_hash(stored_password));
+        assert_ne!(stored_password, "c2VjcmV0");
+        assert!(crate::folder_security::verify_password(
+            stored_password,
+            "secret"
+        ));
         assert_eq!(folder_entry.password_tips.as_deref(), Some("hint"));
         assert_eq!(folder_entry.cover_id.as_deref(), Some("ITEM001"));
         assert_eq!(folder_entry.order_by.as_deref(), Some("MANUAL"));
@@ -14515,5 +14552,43 @@ Geometry: {
             normalize_camera_value("\"Sony\" \"ILCE-7M4\""),
             "Sony ILCE-7M4"
         );
+    }
+
+    #[test]
+    fn migrates_legacy_base64_folder_passwords_on_open() {
+        use base64::Engine as _;
+        let root = std::env::temp_dir().join(format!("aerie-pw-migrate-{}", Uuid::new_v4()));
+        let library = Library::open(root.clone()).unwrap();
+        drop(library);
+        let legacy = base64::engine::general_purpose::STANDARD.encode("synthetic-secret");
+        let conn = Connection::open(root.join("library.db")).unwrap();
+        conn.execute(
+            "INSERT INTO folder_entries (id,name,parent,tags_json,password,password_tips) VALUES (?1,?2,?3,?4,?5,?6)",
+            params!["legacy-folder", "Legacy", Option::<String>::None, "[]", legacy, "hint"],
+        )
+        .unwrap();
+        drop(conn);
+        let library = Library::open(root.clone()).unwrap();
+        let entry = library
+            .folder_entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == "Legacy")
+            .unwrap();
+        let stored = entry.password.as_deref().expect("migrated password");
+        assert!(crate::folder_security::is_password_hash(stored));
+        assert_ne!(stored, legacy);
+        assert!(!stored.contains("synthetic-secret"));
+        assert!(crate::folder_security::verify_password(
+            stored,
+            "synthetic-secret"
+        ));
+        assert!(!crate::folder_security::verify_password(stored, "wrong"));
+        let mut ids = std::collections::HashMap::new();
+        ids.insert("Legacy".to_string(), "legacy-folder".to_string());
+        let tree = eagle_folder_tree(&ids, &library.folder_entries().unwrap());
+        assert_eq!(tree[0].get("password"), Some(&Value::Null));
+        drop(library);
+        let _ = fs::remove_dir_all(root);
     }
 }
