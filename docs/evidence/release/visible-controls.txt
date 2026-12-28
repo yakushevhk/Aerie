@@ -1,0 +1,280 @@
+# Visible control inventory generated from exact source 8c0df5ffda28b99eda0e84c3ddb539bffdbb9862
+# Extraction is static source inventory, not a claim that every item was manually clicked.
+
+## src/app_layout.rs
+586: button `toggle-library-actions` — `if self.library_actions_open { format!("{} ▾", tr("Library tools")) } else { format!("{} ▸", tr("Library tools")) }`
+602: button `switch-library` — `tr("Open library…")`
+611: button `backup-library` — `tr("Backup library…")`
+620: button `restore-library` — `if self.pending_restore.is_some() { tr("Confirm destructive restore") } else { tr("Restore backup…") }`
+633: button `scan-duplicates-all` — `tr("Find duplicates: all")`
+642: button `scan-duplicates-current` — `tr("Find duplicates: current list")`
+654: button `scan-duplicates-selected` — `tr("Find duplicates: selected")`
+663: button `set-library-icon` — `tr("Set library icon…")`
+672: button `open-auto-import` — `tr("Auto-import folder…")`
+690: button `edit-shortcuts` — `tr("Keyboard shortcuts…")`
+699: button `toggle-local-api` — `if self.local_api_enabled { tr("Local API: On") } else { tr("Local API: Off") }`
+712: button `cycle-cache-budget` — `format!( "{}: {} MiB", tr("Cache budget"), self.cache_budget_mb )`
+725: button `cycle-interface-language` — `format!( "{}: {}", tr("Language"), interface_language(`
+740: button `enable-ai-model-download` — `if aerie::neural::neural_cache_ready() { tr("AI model: Cached") } else if aerie::neural::neural_download_consent() { tr("AI model: Download enabled") } else { tr("Enable AI model d`
+755: button `copy-api-pairing-code` — `tr("Copy API pairing code")`
+766: button `open-dependencies` — `tr("Dependencies…")`
+777: button `open-plugins` — `tr("Plugins…")`
+800: button `toggle-quick-access` — `tr("Toggle quick access")`
+857: button `new-smart-folder` — `if self.smart_builder_open { tr("Close builder") } else { tr("New smart folder") }`
+873: button `edit-smart-folder` — `tr("Edit selected smart folder")`
+881: button `delete-smart-folder` — `tr("Delete smart folder")`
+903: input `smart_name_input` — `text input`
+909: button `smart-parent` — `if self.smart_parent_index == 0 { "Parent: none".to_string() } else { format!( "Parent: {}", self.smart_folders .get(self.smart_parent_index - 1`
+930: button `add-smart-condition` — `tr("Add condition group")`
+939: button `save-smart-folder` — `if self.editing_smart_folder.is_some() { "Update smart folder" } else { "Save smart folder" }`
+968: button `toggle-folder-creator` — `"+"`
+982: input `new_folder_input` — `text input`
+984: button `create-folder-entry` — `tr("Add")`
+999: button `protect-folder` — `tr("Protect / unlock selected folder")`
+1012: button `move-folder-up` — `tr("Move up")`
+1020: button `move-folder-down` — `tr("Move down")`
+1028: button `rename-selected-folder` — `tr("Rename from input")`
+1036: button `merge-selected-folder` — `tr("Merge into input")`
+1044: button `delete-selected-folder` — `tr("Delete folder")`
+1092: button `toggle-tag-creator` — `"+"`
+1106: input `new_tag_input` — `text input`
+1108: button `create-tag-entry` — `tr("Add")`
+1125: button `toggle-tag-groups` — `if self.tag_groups_open { tr("Hide groups") } else { tr("Tag groups") }`
+1140: button `move-tag-group-up` — `tr("Up")`
+1148: button `move-tag-group-down` — `tr("Down")`
+1156: button `remove-tag-group` — `tr("Remove group")`
+1170: button `move-tag-up` — `tr("Up")`
+1178: button `move-tag-down` — `tr("Down")`
+1186: button `rename-selected-tag` — `tr("Rename")`
+1194: button `merge-selected-tag` — `tr("Merge into input")`
+1202: button `toggle-tag-star` — `tr("Star / unstar")`
+1210: button `delete-selected-tag` — `tr("Delete tag")`
+1227: input `tag_group_input` — `text input`
+1229: button `create-tag-group` — `tr("Save tag group")`
+1554: button `cancel-import` — `if total == 0 { tr("Cancel import"`
+1568: button `cancel-backup` — `tr("Cancel backup")`
+1580: button `cancel-custom-export` — `if cancelling { tr("Cancelling"`
+1602: button `cancel-archive-export` — `if cancelling { tr("Cancelling"`
+1622: button `retry-archive-export` — `tr(if compact { "Retry" } else { "Retry export" })`
+1634: button `cancel-bundle-export` — `if cancelling { tr("Cancelling"`
+1654: button `retry-bundle-export` — `tr(if compact { "Retry" } else { "Retry export" })`
+1664: button `retry-custom-export` — `tr(if compact { "Retry" } else { "Retry export" })`
+1674: button `resume-import` — `format!( "{} · {}", tr("Resume import"), self.pending_import_resume.len() )`
+1688: button `toggle-search-scope` — `if self.search_all { tr("All"`
+1707: button `toggle-url-import` — `tr("URL")`
+1716: button `import-folder` — `if compact { if russian { "+Папка" } else { "+Folder" } } else { tr("Import folder") }`
+1726: button `cycle-interface-theme` — `tr(interface_theme(`
+1741: button `cycle-selection-order` — `format!( "{} · {}", tr("Order"), selection_order .as_deref(`
+1755: button `toggle-selection-sort-direction` — `if selection_sort_increase { tr("Increase") } else { tr("Decrease") }`
+1771: button `cycle-kind` — `tr(self.kind_filter.label())`
+1781: button `cycle-rating` — `format!("{}+", self.minimum_rating)`
+1796: button `clear-color` — `tr("Color")`
+1828: input `search_input` — `text input`
+1832: button `toggle-ai-search` — `if !self.ai_search_pending.is_empty() { "AI…" } else if self.query.to_lowercase(`
+1858: button `cycle-sort` — `if compact { tr(sort_label`
+1880: button `cycle-layout` — `if compact { tr(self.layout_mode.label()`
+1895: button `zoom-out` — `"−"`
+1905: button `zoom-in` — `"+"`
+1913: button `toggle-filter-panel` — `tr("Filters")`
+1942: button `toggle-toolbar-overflow` — `"⋯"`
+1958: input `url_input` — `text input`
+1960: button `import-url` — `tr("Add URL")`
+2050: input `color_filter_input` — `text input`
+2053: button `cycle-color-accuracy` — `format!("±{}", self.color_accuracy.round() as u32)`
+2070: button `cycle-exact-rating` — ` self.exact_rating .map(|rating| format!("{} ={rating}", tr("Rating"))`
+2093: button `cycle-shape-filter` — `tr(self.shape_filter.label())`
+2104: button `cycle-annotation-filter` — `tr(self.annotation_filter.label())`
+2115: button `cycle-font-filter` — `tr(self.font_filter.label())`
+2126: button `toggle-camera-picker` — `if self.selected_cameras.is_empty() { format!("{} · {}", tr("Cameras"), camera_counts.len()) } else { format!("{} · {}", tr("Cameras"), self.selected_cameras.len()) }`
+2140: button `toggle-shape-filter-mode` — `if self.shape_filter_exclude { tr("Shape: exclude") } else { tr("Shape: include") }`
+2155: button `toggle-annotation-filter-mode` — `if self.annotation_filter_exclude { tr("Notes: exclude") } else { tr("Notes: include") }`
+2170: button `toggle-advanced-filter-mode` — `if self.advanced_filter_exclude { tr("Exclude matches") } else { tr("Include matches") }`
+2187: input `duration_filter_input` — `text input`
+2192: input `size_filter_input` — `text input`
+2197: input `bpm_filter_input` — `text input`
+2202: input `camera_filter_input` — `text input`
+2207: input `note_filter_input` — `text input`
+2212: input `url_filter_input` — `text input`
+2217: input `width_filter_input` — `text input`
+2222: input `height_filter_input` — `text input`
+2227: input `imported_date_filter_input` — `text input`
+2232: input `modified_date_filter_input` — `text input`
+2235: button `clear-advanced-filters` — `tr("Clear filters")`
+2705: button `empty-import` — `tr("Import files")`
+2735: button `empty-clear-search-filters` — `tr("Clear search and filters")`
+2748: button `empty-show-all` — `tr("Show all assets")`
+3133: button `close-inspector-drawer` — `tr("Close")`
+3308: input `rename_input` — `text input`
+3310: button `rename-assets` — `tr("Apply rename")`
+3348: input `tag_input` — `text input`
+3379: button `add-tag` — `tr("Add")`
+3386: button `copy-tags` — `tr("Copy")`
+3393: button `paste-tags` — `tr("Paste")`
+3400: button `clear-tags` — `tr("Clear")`
+3419: input `folder_input` — `text input`
+3447: button `add-folder` — `tr("Add")`
+3454: button `move-folder` — `tr("Move")`
+3463: button `copy-folders` — `tr("Copy")`
+3470: button `paste-folders` — `tr("Paste")`
+3477: button `clear-folders` — `tr("Clear")`
+3485: button `set-folder-cover` — `tr("Set cover")`
+3498: button `toggle-pin` — `label`
+3513: input `notes_input` — `text input`
+3515: button `save-note` — `tr("Save note")`
+3628: input `comment_input` — `text input`
+3630: button `add-comment` — `if self.editing_comment.is_some() { tr("Update comment") } else { tr("Add comment") }`
+3715: button `export-file` — `tr("Export")`
+3722: button `open-file` — `tr("Open")`
+3733: button `plugin-preview-page` — `tr("Plugin view")`
+3750: button `play-file` — ` if self.playback_asset.as_deref() == Some(asset.id.as_str()) { if asset.is_video() { if self.video_playing { "Pause" } else { "Resume" } } else if self .audio_sink .as_ref(`
+3853: button `seek-back` — `tr("-10s")`
+3861: button `seek-forward` — `tr("+10s")`
+3869: button `volume-down` — `tr("Vol-")`
+3877: button `volume-up` — `tr("Vol+")`
+3966: button `video-seek-back` — `tr("-5s")`
+3974: button `video-seek-forward` — `tr("+5s")`
+4003: button `convert-webp` — `tr("WebP")`
+4011: button `rotate-left` — `tr("Rotate left")`
+4019: button `rotate-right` — `tr("Rotate right")`
+4027: button `flip-horizontal` — `tr("Flip H")`
+4035: button `crop-square` — `tr("Crop 1:1")`
+4043: button `crop-wide` — `tr("Crop 16:9")`
+4051: button `undo-image-edit` — `tr("Undo edit")`
+4060: button `redo-image-edit` — `tr("Redo edit")`
+4075: button `activate-font` — `if font_active { "Deactivate font" } else { "Activate font" }`
+4095: button `copy-files` — `tr("Copy file")`
+4104: button `copy-paths` — `tr("Copy path")`
+4113: button `copy-image` — `tr("Copy image")`
+4122: button `find-similar` — `tr("Similar")`
+4135: button `refresh-thumbnail` — `tr("Refresh thumb")`
+4144: button `custom-thumbnail-clipboard` — `tr("Clipboard thumb")`
+4153: button `custom-thumbnail-video-frame` — `tr("Frame thumb")`
+4163: button `duplicate-file` — `tr("Duplicate")`
+4170: button `trash-file` — `if in_trash { "Restore" } else { "Trash" }`
+4177: button `delete-file` — `tr("Delete")`
+4242: button `close-compact-navigation` — `tr("Close")`
+
+## src/app_overlays.rs
+52: button `close-advanced-filters` — `tr("Close")`
+88: button `reset-advanced-filters` — `tr("Reset")`
+97: button `apply-advanced-filters` — `tr("Apply")`
+208: input `quick_search_input` — `text input`
+445: button `close-shortcuts` — `tr("Close")`
+482: input `shortcut_input` — `text input`
+487: button `save-shortcut` — `tr("Save shortcut")`
+496: button `clear-shortcut-input` — `tr("Clear input")`
+508: button `reset-shortcut` — `tr("Reset default")`
+662: button `close-dependencies` — `tr("Close")`
+724: input `password_input` — `text input`
+725: input `new_password_input` — `text input`
+746: button `password-submit` — `if protected { "Unlock" } else { "Protect" }`
+756: button `password-change` — `tr("Change")`
+764: button `password-reset` — `tr("Remove lock")`
+777: button `password-cancel` — `tr("Cancel")`
+848: button `replacement-confirm` — `tr("Replace file")`
+857: button `replacement-cancel` — `tr("Cancel")`
+959: input `specified_export_size_input` — `text input`
+970: button `specified-export-confirm` — `tr("Export")`
+979: button `specified-export-cancel` — `tr("Cancel")`
+
+## src/app_preview.rs
+990: button `preview-video-back` — `tr("-5s")`
+999: button `preview-video-toggle` — `if playing_here && self.video_playing { "Pause" } else { "Play" }`
+1012: button `preview-video-forward` — `tr("+5s")`
+1021: button `preview-video-loop` — `if self.video_loop { "Loop on" } else { "Loop" }`
+1037: button `preview-video-speed` — `format!("{}×", self.playback_speed)`
+1046: button `preview-video-volume-down` — `tr("Vol-")`
+1055: button `preview-video-volume-up` — `tr("Vol+")`
+1182: button `preview-audio-back` — `tr("-5s")`
+1191: button `preview-audio-toggle` — ` if playing_here && self .audio_sink .as_ref(`
+1211: button `preview-audio-forward` — `tr("+5s")`
+1220: button `preview-audio-speed` — `format!("{}×", self.playback_speed)`
+1229: button `preview-audio-volume-down` — `tr("Vol-")`
+1238: button `preview-audio-volume-up` — `tr("Vol+")`
+1297: button `preview-pdf-previous` — `tr("Prev")`
+1313: button `preview-pdf-next` — `tr("Next")`
+1489: button `preview-zoom-out` — `tr("-")`
+1511: button `preview-zoom-in` — `tr("+")`
+1520: button `preview-zoom-actual` — `tr("1:1")`
+1529: button `preview-zoom-fit` — `tr("Fit")`
+1538: button `preview-toggle-grayscale` — `if self.preview_grayscale { tr("B&W on") } else { tr("B&W") }`
+1551: button `preview-annotate` — ` if self.preview_drag_mode == Some(PreviewDragMode::Annotation) { tr("Annotating: drag on image") } else { tr("Annotate") }, `
+1575: button `preview-crop` — ` if self.preview_drag_mode == Some(PreviewDragMode::Crop) { tr("Crop: drag on image") } else { tr("Crop") }, `
+
+## src/app_context_menus.rs
+40: context-item `catalog-folder-password` — `"Protect / unlock…"`
+50: context-item `catalog-folder-up` — `"Move up"`
+56: context-item `catalog-folder-down` — `"Move down"`
+62: context-item `catalog-folder-rename` — `"Rename from input"`
+68: context-item `catalog-folder-merge` — `"Merge into input"`
+74: context-item `catalog-folder-quick-access` — `"Toggle quick access"`
+80: context-item `catalog-folder-delete` — `"Delete folder"`
+88: context-item `catalog-smart-edit` — `"Edit smart folder…"`
+94: context-item `catalog-smart-quick-access` — `"Toggle quick access"`
+100: context-item `catalog-smart-delete` — `"Delete smart folder"`
+108: context-item `catalog-tag-up` — `"Move up"`
+114: context-item `catalog-tag-down` — `"Move down"`
+120: context-item `catalog-tag-rename` — `"Rename from input"`
+126: context-item `catalog-tag-merge` — `"Merge into input"`
+132: context-item `catalog-tag-star` — `"Star / unstar"`
+138: context-item `catalog-tag-delete` — `"Delete tag"`
+146: context-item `catalog-tag-group-up` — `"Move up"`
+152: context-item `catalog-tag-group-down` — `"Move down"`
+158: context-item `catalog-tag-group-remove` — `"Remove group"`
+271: context-item `context-copy-file` — `"· Copy file"`
+277: context-item `context-copy-path` — `"· Copy path"`
+283: context-item `context-copy-folder-path` — `"· Copy folder path"`
+289: context-item `context-copy-name` — `"· Copy name"`
+295: context-item `context-copy-eagle-link` — `"· Copy Eagle link"`
+301: context-item `context-copy-base64` — `"· Copy base64 data"`
+307: context-item `context-copy-image` — `"· Copy image"`
+313: context-item `context-copy-thumbnail` — `"· Copy thumbnail"`
+323: context-item `context-copy-tags` — `"· Copy tags"`
+329: context-item `context-paste-tags` — `"· Paste tags"`
+335: context-item `context-clear-tags` — `"· Clear tags"`
+345: context-item `context-copy-folders` — `"· Copy folders"`
+351: context-item `context-paste-folders` — `"· Paste folders"`
+357: context-item `context-add-last-folder` — `"· Add to last used folder"`
+363: context-item `context-remove-from-folder` — `"· Remove from this folder"`
+369: context-item `context-clear-folders` — `"· Clear folders"`
+379: context-item `context-no-rating` — `"· No rating"`
+385: context-item `context-rating-1` — `"· Rating 1"`
+391: context-item `context-rating-2` — `"· Rating 2"`
+397: context-item `context-rating-3` — `"· Rating 3"`
+403: context-item `context-rating-4` — `"· Rating 4"`
+409: context-item `context-rating-5` — `"· Rating 5"`
+419: context-item `context-refresh-thumbnail` — `"· Refresh thumbnail"`
+425: context-item `context-reanalyze-colors` — `"· Re-analyze colors"`
+431: context-item `context-thumbnail-bg-none` — `"· Background: none"`
+439: context-item `context-thumbnail-bg-light` — `"· Background: white"`
+447: context-item `context-thumbnail-bg-gray` — `"· Background: gray"`
+455: context-item `context-thumbnail-bg-dark` — `"· Background: black"`
+463: context-item `context-thumbnail-bg-grid` — `"· Background: grid"`
+471: context-item `context-custom-thumbnail` — `"· Use clipboard as thumbnail"`
+477: context-item `context-file-thumbnail` — `"· Use image file as thumbnail"`
+483: context-item `context-reset-thumbnail` — `"· Reset thumbnail"`
+489: context-item `context-video-frame-thumbnail` — `"· Use current video frame"`
+495: context-item `context-copy-video-frame` — `"· Copy current frame"`
+501: context-item `context-save-video-frame` — `"· Save current frame to library"`
+511: context-item `context-rotate-left` — `"· Rotate left"`
+517: context-item `context-rotate-right` — `"· Rotate right"`
+523: context-item `context-flip-horizontal` — `"· Flip horizontal"`
+529: context-item `context-convert-webp` — `"· Convert image to WebP"`
+535: context-item `context-combine-vertical` — `"· Combine images vertically"`
+546: context-item `context-combine-horizontal` — `"· Combine images horizontally"`
+598: context-item `context-open` — `"Open externally"`
+604: context-item `context-reveal-file` — `"Open containing folder"`
+610: context-item `context-duplicate` — `"Duplicate"`
+616: context-item `context-replace-file` — `"Replace with file…"`
+623: context-item `context-load-subtitles` — `"Load subtitles…"`
+631: context-item `context-remove-subtitles` — `"Remove subtitles"`
+669: context-item `context-pin` — `"Pin / unpin in folder"`
+675: context-item `context-folder-cover` — `"Set as folder cover"`
+712: context-item `context-export` — `"Export selected…"`
+718: context-item `context-export-files` — `"Export to Computer"`
+724: context-item `context-export-eaglepack` — `"Export as .eaglepack"`
+730: context-item `context-export-format` — `"Export in Specified Format/Dimension …"`
+736: context-item `context-export-csv` — `"Export to CSV"`
+742: context-item `context-export-csv-safe` — `"Export spreadsheet-safe CSV"`
+748: context-item `context-similar` — `"Find similar"`
+755: context-item `context-trash` — `if in_trash { "Restore" } else { "Move to trash" }`

@@ -1,0 +1,1 @@
+f1ae4b01df1b3849a0e5f224d6d2664edde5d0214e68b68c9560a2bf66dd46b0  target/package/aerie-0.1.0.crate

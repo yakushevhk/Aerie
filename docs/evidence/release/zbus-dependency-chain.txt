@@ -1,0 +1,45 @@
+$ cargo tree -i zbus@5.19.0
+zbus v5.19.0
+├── accesskit_unix v0.22.1
+│   └── gpui_platform_linux v0.3.0
+│       └── gpui_platform v0.3.0
+│           └── gpui-kit v1.1.0
+│               └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
+├── ashpd v0.13.13
+│   └── gpui_platform_linux v0.3.0 (*)
+├── atspi-common v0.13.0
+│   ├── accesskit_atspi_common v0.19.1
+│   │   └── accesskit_unix v0.22.1 (*)
+│   ├── atspi v0.29.0
+│   │   └── accesskit_unix v0.22.1 (*)
+│   └── atspi-proxies v0.13.0
+│       └── atspi v0.29.0 (*)
+└── atspi-proxies v0.13.0 (*)
+
+$ cargo tree -i zbus_names@4.3.5
+zbus_names v4.3.5
+├── atspi-common v0.13.0
+│   ├── accesskit_atspi_common v0.19.1
+│   │   └── accesskit_unix v0.22.1
+│   │       └── gpui_platform_linux v0.3.0
+│   │           └── gpui_platform v0.3.0
+│   │               └── gpui-kit v1.1.0
+│   │                   └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
+│   ├── atspi v0.29.0
+│   │   └── accesskit_unix v0.22.1 (*)
+│   └── atspi-proxies v0.13.0
+│       └── atspi v0.29.0 (*)
+├── zbus v5.19.0
+│   ├── accesskit_unix v0.22.1 (*)
+│   ├── ashpd v0.13.13
+│   │   └── gpui_platform_linux v0.3.0 (*)
+│   ├── atspi-common v0.13.0 (*)
+│   └── atspi-proxies v0.13.0 (*)
+├── zbus_macros v5.19.0 (proc-macro)
+│   └── zbus v5.19.0 (*)
+└── zbus_xml v5.2.1
+    ├── zbus-lockstep v0.5.2
+    │   ├── atspi-common v0.13.0 (*)
+    │   └── zbus-lockstep-macros v0.5.2 (proc-macro)
+    │       └── atspi-common v0.13.0 (*)
+    └── zbus-lockstep-macros v0.5.2 (proc-macro) (*)

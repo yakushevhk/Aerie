@@ -1,0 +1,20 @@
+duplicate
+assets=10000 passes=3 duplicate_hashes=512
+before_recompute_per_asset_ms=12822.543
+after_cached_scan_ms=2.416
+speedup=5307.1x
+correctness=PASS matched_rows=30000
+scope=algorithmic duplicate-scan render-path harness; not native input-to-paint
+bench1000
+{"count":1000,"generateMs":2,"imported":1000,"importMs":7746,"importPerAssetMicros":7746,"assetQueryCount":25,"assetQueryP50Micros":26058,"assetQueryP95Micros":29332,"libraryBytes":9102497}
+bench10000
+generating=10000
+{"count":10000,"generateMs":21,"imported":10000,"importMs":69012,"importPerAssetMicros":6901,"assetQueryCount":25,"assetQueryP50Micros":302913,"assetQueryP95Micros":360768,"libraryBytes":53054923}
+done
+native10k-render
+before_sidebar_render_ms=1213.69-1803.41 warm,3287.94 first
+before_input_result=search input did not land after 70s; process CPU time matched wall time
+after_sidebar_setup_ms=14.78-45.95 warm,45.72 first
+after_active_assets_ms=0.02-0.04 cache hit,28.51 first compute
+after_input_result=009999 visibly filtered to 1 asset; process CPU TIME flat at 00:00:02 for final 8 x 0.5s samples
+scope=debug nested-Weston process/instrumentation observations; not release-mode input-to-paint p95/p99

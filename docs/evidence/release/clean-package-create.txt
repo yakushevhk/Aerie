@@ -1,0 +1,3 @@
+   Packaging aerie v0.1.0 (/tmp/aerie-final-clean)
+    Updating crates.io index
+    Packaged 149 files, 28.9MiB (27.1MiB compressed)

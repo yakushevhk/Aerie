@@ -1,0 +1,26 @@
+fixture=/tmp/aerie-10k-data/aerie/default.aerielib assets=10000 build=debug scale=1 viewport=1280x800
+api_ready_ms_latest=1128
+api_ready_ms_runs=1128,1349,1305,1120,1131
+before_root_cause=folder_entries/tag_entries materialized all full asset rows once or more per render; sidebar render 1213.69-1803.41ms warm/3287.94ms first; native search input did not land after 70s while CPU time matched wall time
+after_render_harness=active assets first compute 28.51ms/cache hit 0.02-0.04ms; sidebar first setup 45.72ms/warm 14.78-45.95ms; toolbar 7.84-18.65ms in debug nested Weston instrumentation
+after_native_input=search 009999 visibly filtered 10000 assets to bench-009999.png/1 asset in final-10k-search-1280-light.png
+process_samples_etime_time_rss:
+start 00:02 00:00:01 228748
+idle 00:10 00:00:01 228748
+      00:11 00:00:02 242136
+      00:12 00:00:02 242136
+      00:12 00:00:02 242136
+      00:13 00:00:02 242136
+      00:14 00:00:02 242136
+      00:14 00:00:02 242136
+      00:15 00:00:02 242140
+      00:15 00:00:02 242140
+      00:16 00:00:02 242140
+      00:16 00:00:02 242140
+      00:17 00:00:02 242140
+      00:17 00:00:02 242140
+      00:18 00:00:02 242140
+      00:18 00:00:02 242140
+      00:19 00:00:02 242140
+      00:19 00:00:02 242140
+note=process TIME is cumulative across all process threads with one-second resolution; API readiness is not first paint and these are not input-to-paint p95/p99 measurements.

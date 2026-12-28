@@ -1,0 +1,9 @@
+OSV querybatch packages=965
+RUSTSEC-2026-0543: chrono 0.4.46; summary=chrono is unmaintained; severity=; informational=None
+RUSTSEC-2025-0057: fxhash 0.2.1; summary=fxhash - no longer maintained; severity=; informational=None
+RUSTSEC-2024-0436: paste 1.0.15; summary=paste - no longer maintained; severity=; informational=None
+RUSTSEC-2026-0192: ttf-parser 0.25.1; summary=`ttf-parser` is unmaintained; severity=; informational=None
+RUSTSEC-2026-0724: zbus 5.19.0; summary=A message with an unknown header field can cut a program off from D-Bus; severity=CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H; informational=None
+RUSTSEC-2026-0371: zbus_names 4.3.5; summary=`zbus_names` is unmaintained; severity=; informational=None
+RUSTSEC-2026-0370: zvariant 5.15.1; summary=`zvariant` is unmaintained; severity=; informational=None
+RUSTSEC-2026-0372: zvariant_derive 5.15.1; summary=`zvariant_derive` is unmaintained; severity=; informational=None
