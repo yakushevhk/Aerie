@@ -1,7 +1,7 @@
-sha: c04061b51b4424ddd0a93aa8d0b71114018e4928
+sha: 8190f30efbccb0f3e0e9e99a6e30b7792501b25f
 cwd: /home/ubuntu/repos/Aerie
 command: cargo package --locked --list
-started_utc: 2026-12-28T04:05:38Z
+started_utc: 2026-12-28T04:37:56Z
 .cargo_vcs_info.json
 .github/workflows/ci.yml
 .gitignore
@@ -80,6 +80,7 @@ docs/evidence/release/clean-package-sha256.txt
 docs/evidence/release/clean-release-binary-sha256.txt
 docs/evidence/release/clean-release.txt
 docs/evidence/release/clean-test.txt
+docs/evidence/release/diff-hygiene.txt
 docs/evidence/release/final-10k-grid-1280-light.png
 docs/evidence/release/final-10k-measure.txt
 docs/evidence/release/final-10k-search-1280-light.png
@@ -107,6 +108,7 @@ docs/evidence/release/final-waterfall-scrolled-1280-light.png
 docs/evidence/release/final-wide-context-menu-1280-light.png
 docs/evidence/release/final-wide-inspector-open-1280-light.png
 docs/evidence/release/final-wide-preview-open-1280-light.png
+docs/evidence/release/hosted-ci-52220011283.txt
 docs/evidence/release/input-latency-1280x800-scale1-cold-r1-screen.png
 docs/evidence/release/input-latency-1280x800-scale1-cold-r2-screen.png
 docs/evidence/release/input-latency-1280x800-scale1-cold-r3-screen.png
@@ -131,6 +133,8 @@ docs/evidence/release/input-latency-800x600-scale1-cold-r3-screen.png
 docs/evidence/release/input-latency-800x600-scale1-warm-r1-screen.png
 docs/evidence/release/input-latency-800x600-scale1-warm-r2-screen.png
 docs/evidence/release/input-latency-800x600-scale1-warm-r3-screen.png
+docs/evidence/release/input-latency-SHA256SUMS
+docs/evidence/release/input-latency-exit.txt
 docs/evidence/release/input-latency-matrix.json
 docs/evidence/release/input-latency-run-log.txt
 docs/evidence/release/input-latency-summary.md
@@ -153,6 +157,7 @@ docs/evidence/release/semantic-control-matrix.json
 docs/evidence/release/semantic-control-matrix.md
 docs/evidence/release/synthetic-fixture-contact.png
 docs/evidence/release/visible-controls.txt
+docs/evidence/release/zbus-5.19.1-upstream.txt
 docs/evidence/release/zbus-dependency-chain.txt
 docs/evidence/responsive-1024x768-dark-2x.png
 docs/evidence/responsive-1024x768-dark.png
@@ -239,27 +244,27 @@ src/theme.rs
 src/ui_helpers.rs
 tools/input_latency_matrix.py
 	Command being timed: "cargo package --locked --list"
-	User time (seconds): 0.12
-	System time (seconds): 0.06
-	Percent of CPU this job got: 102%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.18
+	User time (seconds): 0.21
+	System time (seconds): 0.14
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.36
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 97736
+	Maximum resident set size (kbytes): 97948
 	Average resident set size (kbytes): 0
 	Major (requiring I/O) page faults: 0
-	Minor (reclaiming a frame) page faults: 27480
-	Voluntary context switches: 99
-	Involuntary context switches: 3
+	Minor (reclaiming a frame) page faults: 27446
+	Voluntary context switches: 115
+	Involuntary context switches: 6
 	Swaps: 0
 	File system inputs: 0
-	File system outputs: 16
+	File system outputs: 64
 	Socket messages sent: 0
 	Socket messages received: 0
 	Signals delivered: 0
 	Page size (bytes): 4096
 	Exit status: 0
-finished_utc: 2026-12-28T04:05:38Z
+finished_utc: 2026-12-28T04:37:56Z
 exit_code: 0

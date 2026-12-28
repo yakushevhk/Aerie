@@ -1,6 +1,6 @@
-sha: eaa2c250a0dcb64e9a756fd75c233e12b0ae9e75
-command: cargo tree --locked -i zbus@5.19.0
-zbus v5.19.0
+sha: 8190f30efbccb0f3e0e9e99a6e30b7792501b25f
+command: cargo tree --locked -i zbus@5.19.1
+zbus v5.19.1
 ├── accesskit_unix v0.22.1
 │   └── gpui_platform_linux v0.3.0
 │       └── gpui_platform v0.3.0
@@ -19,13 +19,23 @@ zbus v5.19.0
 │       └── atspi v0.29.0 (*)
 └── atspi-proxies v0.13.0 (*)
 
-command: cargo tree --locked -i accesskit_unix@0.22.1
-accesskit_unix v0.22.1
-└── gpui_platform_linux v0.3.0
-    └── gpui_platform v0.3.0
-        └── gpui-kit v1.1.0
-            └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
-            [dev-dependencies]
-            └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
-
-assessment: zbus 5.19.0 remains in the normal production dependency graph through gpui_platform_linux/accesskit_unix/ashpd portal chain; the gpui-kit test-support dev feature is not the cause.
+command: cargo tree --locked -i zbus_macros@5.19.1
+zbus_macros v5.19.1 (proc-macro)
+└── zbus v5.19.1
+    ├── accesskit_unix v0.22.1
+    │   └── gpui_platform_linux v0.3.0
+    │       └── gpui_platform v0.3.0
+    │           └── gpui-kit v1.1.0
+    │               └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
+    │               [dev-dependencies]
+    │               └── aerie v0.1.0 (/home/ubuntu/repos/Aerie)
+    ├── ashpd v0.13.13
+    │   └── gpui_platform_linux v0.3.0 (*)
+    ├── atspi-common v0.13.0
+    │   ├── accesskit_atspi_common v0.19.1
+    │   │   └── accesskit_unix v0.22.1 (*)
+    │   ├── atspi v0.29.0
+    │   │   └── accesskit_unix v0.22.1 (*)
+    │   └── atspi-proxies v0.13.0
+    │       └── atspi v0.29.0 (*)
+    └── atspi-proxies v0.13.0 (*)
