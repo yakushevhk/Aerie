@@ -79,6 +79,9 @@ impl Aerie {
         let key_selection = selection.clone();
         h_flex()
             .id(id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{label} · {count}"))
             .w_full()
             .h(px(30.0))
             .px_3()
@@ -157,6 +160,9 @@ impl Aerie {
         let key_selection = selection.clone();
         v_flex()
             .id(id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{} · {count}", compact_nav_full_label(&selection)))
             .w_full()
             .h(px(48.0))
             .rounded_md()
@@ -262,6 +268,9 @@ impl Aerie {
             .child(
                 v_flex()
                     .id("compact-open-navigation")
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(tr("Library navigation"))
                     .w_full()
                     .h(px(38.0))
                     .rounded_md()
@@ -509,8 +518,11 @@ impl Aerie {
             .map(|library| library.root.join("icon.png"))
             .filter(|path| path.exists());
         v_flex()
+            .id("sidebar-panel")
+            .test_support()
             .w(px(240.0))
             .when(!overlay, |this| this.h_full())
+            .overflow_y_scroll()
             .flex_shrink_0()
             .bg(rgb(th(0xf7f7f8, 0x202329)))
             .border_r_1()
@@ -900,7 +912,12 @@ impl Aerie {
                                 .bg(rgb(th(0xffffff, 0x24262d)))
                                 .border_1()
                                 .border_color(rgb(th(0xe0e2e8, 0x3a3e47)))
-                                .child(Input::new(&self.smart_name_input).small())
+                                .child(
+                                    Input::new(&self.smart_name_input)
+                                        .id("smart_name_input")
+                                        .aria_label(tr("Smart folder name"))
+                                        .small(),
+                                )
                                 .children(
                                     (0..self.smart_conditions.len())
                                         .map(|index| self.smart_condition_editor(index, cx)),
@@ -979,7 +996,12 @@ impl Aerie {
                         vec![
                             h_flex()
                                 .gap_1()
-                                .child(Input::new(&self.new_folder_input).small())
+                                .child(
+                                    Input::new(&self.new_folder_input)
+                                        .id("new_folder_input")
+                                        .aria_label(tr("New folder name"))
+                                        .small(),
+                                )
                                 .child(
                                     Button::new("create-folder-entry")
                                         .outline()
@@ -1103,7 +1125,12 @@ impl Aerie {
                         vec![
                             h_flex()
                                 .gap_1()
-                                .child(Input::new(&self.new_tag_input).small())
+                                .child(
+                                    Input::new(&self.new_tag_input)
+                                        .id("new_tag_input")
+                                        .aria_label(tr("New tag name"))
+                                        .small(),
+                                )
                                 .child(
                                     Button::new("create-tag-entry")
                                         .outline()
@@ -1121,6 +1148,7 @@ impl Aerie {
                     .child(
                         h_flex()
                             .gap_1()
+                            .flex_wrap()
                             .child(
                                 Button::new("toggle-tag-groups")
                                     .ghost()
@@ -1224,7 +1252,12 @@ impl Aerie {
                         vec![
                             v_flex()
                                 .gap(px(2.0))
-                                .child(Input::new(&self.tag_group_input).small())
+                                .child(
+                                    Input::new(&self.tag_group_input)
+                                        .id("tag_group_input")
+                                        .aria_label(tr("Tag group name"))
+                                        .small(),
+                                )
                                 .child(
                                     Button::new("create-tag-group")
                                         .outline()
@@ -1331,6 +1364,9 @@ impl Aerie {
         let key_selection = selection.clone();
         let row = h_flex()
             .id(id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{label} · {count}"))
             .w_full()
             .h(px(29.0))
             .pl(px(12.0 + depth.min(6) as f32 * 14.0))
@@ -1825,7 +1861,12 @@ impl Aerie {
                         div()
                             .w(px(if compact { 170.0 } else { 300.0 }))
                             .min_w(px(140.0))
-                            .child(Input::new(&self.search_input).cleanable(true)),
+                            .child(
+                                Input::new(&self.search_input)
+                                    .id("search_input")
+                                    .aria_label(tr("Search library"))
+                                    .cleanable(true),
+                            ),
                     )
                     .children(operation_controls)
                     .child(
@@ -1955,7 +1996,14 @@ impl Aerie {
                         .w_full()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().child(Input::new(&self.url_input).small()))
+                        .child(
+                            div().flex_1().child(
+                                Input::new(&self.url_input)
+                                    .id("url_input")
+                                    .aria_label(tr("Import URL"))
+                                    .small(),
+                            ),
+                        )
                         .child(
                             Button::new("import-url")
                                 .secondary()
@@ -2045,9 +2093,12 @@ impl Aerie {
                 .gap_2()
                 .flex_wrap()
                 .child(
-                    div()
-                        .w(px(110.0))
-                        .child(Input::new(&self.color_filter_input).small()),
+                    div().w(px(110.0)).child(
+                        Input::new(&self.color_filter_input)
+                            .id("color_filter_input")
+                            .aria_label(tr("Color filter"))
+                            .small(),
+                    ),
                 )
                 .child(
                     Button::new("cycle-color-accuracy")
@@ -2182,54 +2233,84 @@ impl Aerie {
                         })),
                 )
                 .child(
-                    div()
-                        .w(px(290.0))
-                        .child(Input::new(&self.duration_filter_input).small()),
+                    div().w(px(290.0)).child(
+                        Input::new(&self.duration_filter_input)
+                            .id("duration_filter_input")
+                            .aria_label(tr("Duration filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(300.0))
-                        .child(Input::new(&self.size_filter_input).small()),
+                    div().w(px(300.0)).child(
+                        Input::new(&self.size_filter_input)
+                            .id("size_filter_input")
+                            .aria_label(tr("Size filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(250.0))
-                        .child(Input::new(&self.bpm_filter_input).small()),
+                    div().w(px(250.0)).child(
+                        Input::new(&self.bpm_filter_input)
+                            .id("bpm_filter_input")
+                            .aria_label(tr("BPM filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(300.0))
-                        .child(Input::new(&self.camera_filter_input).small()),
+                    div().w(px(300.0)).child(
+                        Input::new(&self.camera_filter_input)
+                            .id("camera_filter_input")
+                            .aria_label(tr("Camera filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(320.0))
-                        .child(Input::new(&self.note_filter_input).small()),
+                    div().w(px(320.0)).child(
+                        Input::new(&self.note_filter_input)
+                            .id("note_filter_input")
+                            .aria_label(tr("Note filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(320.0))
-                        .child(Input::new(&self.url_filter_input).small()),
+                    div().w(px(320.0)).child(
+                        Input::new(&self.url_filter_input)
+                            .id("url_filter_input")
+                            .aria_label(tr("URL filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(310.0))
-                        .child(Input::new(&self.width_filter_input).small()),
+                    div().w(px(310.0)).child(
+                        Input::new(&self.width_filter_input)
+                            .id("width_filter_input")
+                            .aria_label(tr("Width filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(310.0))
-                        .child(Input::new(&self.height_filter_input).small()),
+                    div().w(px(310.0)).child(
+                        Input::new(&self.height_filter_input)
+                            .id("height_filter_input")
+                            .aria_label(tr("Height filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(320.0))
-                        .child(Input::new(&self.imported_date_filter_input).small()),
+                    div().w(px(320.0)).child(
+                        Input::new(&self.imported_date_filter_input)
+                            .id("imported_date_filter_input")
+                            .aria_label(tr("Imported date filter"))
+                            .small(),
+                    ),
                 )
                 .child(
-                    div()
-                        .w(px(340.0))
-                        .child(Input::new(&self.modified_date_filter_input).small()),
+                    div().w(px(340.0)).child(
+                        Input::new(&self.modified_date_filter_input)
+                            .id("modified_date_filter_input")
+                            .aria_label(tr("Modified date filter"))
+                            .small(),
+                    ),
                 )
                 .child(
                     Button::new("clear-advanced-filters")
@@ -3108,6 +3189,7 @@ impl Aerie {
         let content_width = panel_width - 34.0;
         let panel = v_flex()
             .id("inspector-panel")
+            .test_support()
             .w(px(panel_width))
             .h_full()
             .flex_shrink_0()
@@ -3305,7 +3387,12 @@ impl Aerie {
                 v_flex()
                     .gap_2()
                     .child(section_label(tr("Rename")))
-                    .child(Input::new(&self.rename_input).small())
+                    .child(
+                        Input::new(&self.rename_input)
+                            .id("rename_input")
+                            .aria_label(tr("Rename assets"))
+                            .small(),
+                    )
                     .child(
                         Button::new("rename-assets")
                             .secondary()
@@ -3345,7 +3432,12 @@ impl Aerie {
                     .gap_2()
                     .child(section_label(tr("Tags")))
                     .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
-                    .child(Input::new(&self.tag_input).small())
+                    .child(
+                        Input::new(&self.tag_input)
+                            .id("tag_input")
+                            .aria_label(tr("Tags"))
+                            .small(),
+                    )
                     .child(
                         h_flex()
                             .gap_1()
@@ -3416,7 +3508,12 @@ impl Aerie {
                         0x27723a,
                         cx,
                     ))
-                    .child(Input::new(&self.folder_input).small())
+                    .child(
+                        Input::new(&self.folder_input)
+                            .id("folder_input")
+                            .aria_label(tr("Folders"))
+                            .small(),
+                    )
                     .child(h_flex().gap_1().flex_wrap().children(
                         folder_suggestions.into_iter().map(|folder| {
                             let value = folder.clone();
@@ -3510,7 +3607,12 @@ impl Aerie {
                 v_flex()
                     .gap_2()
                     .child(section_label(tr("Annotation")))
-                    .child(Input::new(&self.notes_input).small())
+                    .child(
+                        Input::new(&self.notes_input)
+                            .id("notes_input")
+                            .aria_label(tr("Notes"))
+                            .small(),
+                    )
                     .child(
                         Button::new("save-note")
                             .secondary()
@@ -3625,7 +3727,12 @@ impl Aerie {
                             })
                             .collect::<Vec<_>>()
                     })
-                    .child(Input::new(&self.comment_input).small())
+                    .child(
+                        Input::new(&self.comment_input)
+                            .id("comment_input")
+                            .aria_label(tr("Comment"))
+                            .small(),
+                    )
                     .child(
                         Button::new("add-comment")
                             .secondary()
@@ -4091,6 +4198,7 @@ impl Aerie {
                     .child(
                         h_flex()
                             .gap_1()
+                            .flex_wrap()
                             .child(
                                 Button::new("copy-files")
                                     .ghost()
@@ -4131,6 +4239,7 @@ impl Aerie {
                     .child(
                         h_flex()
                             .gap_1()
+                            .flex_wrap()
                             .child(
                                 Button::new("refresh-thumbnail")
                                     .ghost()
@@ -4253,6 +4362,7 @@ impl Aerie {
                         .child(
                             div()
                                 .id("compact-navigation-scroll")
+                                .test_support()
                                 .flex_1()
                                 .min_h(px(0.0))
                                 .overflow_y_scroll()

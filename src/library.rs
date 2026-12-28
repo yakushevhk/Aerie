@@ -9540,17 +9540,19 @@ fn is_video_extension(extension: &str) -> bool {
 }
 
 fn video_thumbnail(source: &Path, destination: &Path) -> Result<()> {
-    let status = std::process::Command::new("ffmpeg")
-        .args(["-y", "-v", "error", "-ss", "1", "-i"])
-        .arg(source)
-        .args(["-frames:v", "1", "-vf", "scale='min(560,iw)':-2"])
-        .arg(destination)
-        .status()?;
-    if status.success() && destination.exists() {
-        Ok(())
-    } else {
-        bail!("ffmpeg could not create a video thumbnail")
+    for seek in ["1", "0"] {
+        let _ = std::fs::remove_file(destination);
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-ss", seek, "-i"])
+            .arg(source)
+            .args(["-frames:v", "1", "-vf", "scale='min(560,iw)':-2"])
+            .arg(destination)
+            .status()?;
+        if status.success() && destination.is_file() {
+            return Ok(());
+        }
     }
+    bail!("ffmpeg could not create a video thumbnail")
 }
 
 fn image_dimensions_from_ffprobe(source: &Path) -> Option<(u32, u32)> {

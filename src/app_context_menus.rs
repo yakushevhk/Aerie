@@ -15,6 +15,9 @@ impl Aerie {
                     cx: &mut Context<Self>| {
             div()
                 .id(key)
+                .test_support()
+                .role(Role::MenuItem)
+                .aria_label(tr(label))
                 .w_full()
                 .h(px(30.0))
                 .px_3()
@@ -184,6 +187,7 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("catalog-context-menu")
+                        .test_support()
                         .absolute()
                         .left(px(left))
                         .top(px(top))
@@ -219,6 +223,9 @@ impl Aerie {
                     cx: &mut Context<Self>| {
             div()
                 .id(key)
+                .test_support()
+                .role(Role::MenuItem)
+                .aria_label(tr(label))
                 .w_full()
                 .h(px(30.0))
                 .px_3()
@@ -581,6 +588,7 @@ impl Aerie {
                 .child(
                     v_flex()
                         .id("asset-context-menu")
+                        .test_support()
                         .absolute()
                         .left(px(left))
                         .top(px(top))

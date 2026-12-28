@@ -401,6 +401,17 @@ fn smart_rule_builder_row(
 type TextPreviewCache = Rc<RefCell<Option<(String, Rc<String>)>>>;
 type CountRows = Vec<(String, usize)>;
 
+#[cfg(test)]
+static TEST_LIBRARY_ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn app_library_root() -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = TEST_LIBRARY_ROOT.lock().unwrap().clone() {
+        return root;
+    }
+    Library::default_root()
+}
+
 #[derive(Clone)]
 pub(crate) struct SidebarStats {
     total: usize,
@@ -785,7 +796,7 @@ fn open_asset_externally(asset: &Asset, cx: &mut Context<Aerie>) {
 impl Aerie {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         set_system_dark(window_dark(window.appearance()));
-        let startup_preferences = load_preferences(&Library::default_root());
+        let startup_preferences = load_preferences(&app_library_root());
         set_interface_language(
             startup_preferences
                 .language
@@ -1005,12 +1016,16 @@ impl Aerie {
             }
         });
 
-        let initial_root = Library::default_root();
+        let initial_root = app_library_root();
         let library_root = Arc::new(RwLock::new(initial_root.clone()));
         let (library, assets, status, api_port) = match Library::open(initial_root) {
             Ok(library) => {
                 let assets = library.assets().unwrap_or_default();
-                let api_port = api::start(library_root.clone());
+                let api_port = if cfg!(test) {
+                    None
+                } else {
+                    api::start(library_root.clone())
+                };
                 let api_status = api_port
                     .map(|_| String::new())
                     .unwrap_or_else(|| " · API unavailable".to_string());
@@ -1783,3 +1798,6 @@ fn load_preferences(root: &std::path::Path) -> Preferences {
 fn unique_export_path(directory: &std::path::Path, name: &str) -> PathBuf {
     aerie::library::unique_export_path(directory, name)
 }
+
+#[cfg(test)]
+mod semantic_tests;

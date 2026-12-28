@@ -896,8 +896,8 @@ impl Aerie {
                 let click_bounds = self.preview_video_progress_bounds.clone();
                 div()
                     .relative()
-                    .max_w(px(760.0))
-                    .max_h(px(520.0))
+                    .w(px(640.0))
+                    .h(px(360.0))
                     .rounded_xl()
                     .overflow_hidden()
                     .bg(rgb(0x17181c))
@@ -990,6 +990,7 @@ impl Aerie {
                                         Button::new("preview-video-back")
                                             .ghost()
                                             .xsmall()
+                                            .disabled(!playing_here)
                                             .label(tr("-5s"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.seek_video(-5.0, cx)
@@ -1012,6 +1013,7 @@ impl Aerie {
                                         Button::new("preview-video-forward")
                                             .ghost()
                                             .xsmall()
+                                            .disabled(!playing_here)
                                             .label(tr("+5s"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.seek_video(5.0, cx)
@@ -1096,8 +1098,8 @@ impl Aerie {
             let click_bounds = self.preview_audio_progress_bounds.clone();
             let mut surface = div()
                 .relative()
-                .max_w(px(760.0))
-                .max_h(px(520.0))
+                .w(px(640.0))
+                .h(px(280.0))
                 .rounded_xl()
                 .overflow_hidden()
                 .bg(rgb(0x17181c))
@@ -1182,6 +1184,7 @@ impl Aerie {
                                     Button::new("preview-audio-back")
                                         .ghost()
                                         .xsmall()
+                                        .disabled(!playing_here)
                                         .label(tr("-5s"))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.seek_audio(-5.0, cx)),
@@ -1211,6 +1214,7 @@ impl Aerie {
                                     Button::new("preview-audio-forward")
                                         .ghost()
                                         .xsmall()
+                                        .disabled(!playing_here)
                                         .label(tr("+5s"))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.seek_audio(5.0, cx)),
@@ -1253,8 +1257,8 @@ impl Aerie {
                 .or_else(|| asset.thumbnail_path.clone());
             let mut surface = div()
                 .relative()
-                .max_w(px(760.0))
-                .max_h(px(520.0))
+                .w(px(640.0))
+                .h(px(360.0))
                 .rounded_xl()
                 .overflow_hidden()
                 .bg(rgb(0x17181c))

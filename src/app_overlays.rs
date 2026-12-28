@@ -205,7 +205,11 @@ impl Aerie {
                         .bg(rgb(th(0xffffff, 0x24262d)))
                         .shadow_lg()
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                        .child(Input::new(&self.quick_search_input))
+                        .child(
+                            Input::new(&self.quick_search_input)
+                                .id("quick_search_input")
+                                .aria_label(tr("Quick search")),
+                        )
                         .children(if results.is_empty() {
                             empty_state
                         } else {
@@ -479,7 +483,7 @@ impl Aerie {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(selected.map(|spec| spec.label).unwrap_or("Shortcut")),
                                 )
-                                .child(Input::new(&self.shortcut_input).small())
+                                .child(Input::new(&self.shortcut_input).id("shortcut_input").aria_label(tr("Keyboard shortcut")).small())
                                 .child(
                                     h_flex()
                                         .gap_2()
@@ -721,8 +725,8 @@ impl Aerie {
                                 .text_color(rgb(th(0x626873, 0xa0a7b2)))
                                 .child(folder.clone()),
                         )
-                        .child(Input::new(&self.password_input).small())
-                        .child(Input::new(&self.new_password_input).small())
+                        .child(Input::new(&self.password_input).id("password_input").aria_label(tr("Password")).small())
+                        .child(Input::new(&self.new_password_input).id("new_password_input").aria_label(tr("New password")).small())
                         .child(
                             div()
                                 .text_xs()
@@ -956,7 +960,7 @@ impl Aerie {
                                     cx,
                                 )),
                         )
-                        .child(Input::new(&self.specified_export_size_input).small())
+                        .child(Input::new(&self.specified_export_size_input).id("specified_export_size_input").aria_label(tr("Export size")).small())
                         .child(
                             div()
                                 .text_xs()
