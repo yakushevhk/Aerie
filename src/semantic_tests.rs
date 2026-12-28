@@ -224,10 +224,17 @@ fn create_fixture() -> SemanticFixture {
             "1",
             "-pix_fmt",
             "yuv420p",
+            "-c:v",
+            "mpeg4",
         ])
         .arg(&video)
         .status()
-        .map(|status| status.success() && video.is_file())
+        .map(|status| {
+            status.success()
+                && std::fs::metadata(&video)
+                    .map(|metadata| metadata.len() > 0)
+                    .unwrap_or(false)
+        })
         .unwrap_or(false);
     if has_video {
         inputs.push(video);
