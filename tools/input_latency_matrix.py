@@ -385,7 +385,7 @@ def measure_run(args, width, height, scale, state, repetition, run_dir):
         time.sleep(0.35)
 
         if state == "warm":
-            for key in ["a", "s", "d", "f"]:
+            for key in ["b", "e", "n", "c", "h"]:
                 sender.key(key)
                 time.sleep(0.12)
             time.sleep(0.6)
@@ -407,7 +407,7 @@ def measure_run(args, width, height, scale, state, repetition, run_dir):
         capture.start()
         time.sleep(0.35)
         measurement_start_time = time.perf_counter()
-        keys = ["w", "m", "w", "m", "n", "v", "w", "m", "n", "v", "w", "m"][: args.keys_per_run]
+        keys = ["b", "e", "n", "c", "h", "minus", "0", "0", "0", "0", "0", "0"][: args.keys_per_run]
         samples = []
         for key in keys:
             sample = sender.measured_key(key)
