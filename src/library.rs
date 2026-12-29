@@ -962,6 +962,36 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     write_result
 }
 
+/// Read a JSON file, quarantining malformed state beside the original rather
+/// than silently overwriting it on the next save.
+pub fn read_json_with_quarantine<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let bytes = fs::read(path).ok()?;
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("data.json");
+            let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+            let mut quarantine = path.with_file_name(format!("{file_name}.corrupt-{stamp}"));
+            if quarantine.exists() {
+                quarantine = path.with_file_name(format!(
+                    "{file_name}.corrupt-{stamp}-{}",
+                    Uuid::new_v4().simple()
+                ));
+            }
+            let _ = fs::rename(path, quarantine);
+            None
+        }
+    }
+}
+
+pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    atomic_write_file(path, &bytes)
+}
+
 fn atomic_copy_file(source: &Path, target: &Path) -> Result<()> {
     let parent = target
         .parent()
@@ -2176,6 +2206,38 @@ fn resolve_import_redirect_with(
     resolve_import_url_with(redirected.as_str(), allow_loopback_fixture)
 }
 
+fn percent_decode_url_component(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (
+                (bytes[index + 1] as char).to_digit(16),
+                (bytes[index + 2] as char).to_digit(16),
+            )
+        {
+            output.push(((high << 4) | low) as u8);
+            index += 3;
+            continue;
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn import_url_display_name(url: &url::Url) -> Option<String> {
+    let segment = url
+        .path_segments()?
+        .rev()
+        .find(|segment| !segment.is_empty())?;
+    let decoded = percent_decode_url_component(segment);
+    let sanitized = sanitize_portable_file_name(&decoded, "download");
+    (!sanitized.trim().is_empty()).then_some(sanitized)
+}
+
 fn escape_html_attribute(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -2185,6 +2247,25 @@ fn escape_html_attribute(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn find_ascii_case_insensitive(bytes: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    bytes
+        .get(start..)?
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+        .map(|offset| start + offset)
+}
+
+fn inject_after_html_head_open_tag(html: &mut String, injection: &str) {
+    let bytes = html.as_bytes();
+    if let Some(start) = find_ascii_case_insensitive(bytes, b"<head", 0) {
+        if let Some(offset) = find_ascii_case_insensitive(bytes, b">", start) {
+            html.insert_str(offset + 1, injection);
+            return;
+        }
+    }
+    html.insert_str(0, injection);
+}
+
 fn safe_webpage_capture_html(url: &url::Url, html: &str) -> String {
     let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; connect-src 'none'; frame-src 'none';\">";
     let base = format!("<base href=\"{}\">", escape_html_attribute(url.as_str()));
@@ -2192,15 +2273,9 @@ fn safe_webpage_capture_html(url: &url::Url, html: &str) -> String {
     let refresh = regex::Regex::new(r#"(?is)<meta\b[^>]*http-equiv\s*=\s*['"]?refresh['"]?[^>]*>"#)
         .expect("valid meta refresh regex");
     let sanitized = refresh.replace_all(html, "");
-    let lowercase = sanitized.to_lowercase();
-    if let Some(start) = lowercase.find("<head") {
-        if let Some(offset) = lowercase[start..].find('>') {
-            let mut output = sanitized.into_owned();
-            output.insert_str(start + offset + 1, &injection);
-            return output;
-        }
-    }
-    format!("<!doctype html><html><head>{injection}</head><body>{sanitized}</body></html>")
+    let mut output = sanitized.into_owned();
+    inject_after_html_head_open_tag(&mut output, &injection);
+    output
 }
 
 fn webpage_capture_chrome_args(file_url: &str, screenshot: &Path) -> Vec<String> {
@@ -2522,6 +2597,7 @@ impl Library {
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
+        const LIBRARY_SCHEMA_VERSION: i64 = 2;
         if restore_target_active(&root) {
             bail!("library restore is in progress; refusing to recreate the active library");
         }
@@ -2536,6 +2612,7 @@ impl Library {
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         // Create managed directories only after the database opened cleanly so
         // a corrupt library is left untouched rather than gaining empty dirs.
         fs::create_dir_all(root.join("objects"))?;
@@ -2752,8 +2829,22 @@ impl Library {
         migrate_asset_search_index(&conn)?;
         reconcile_interrupted_imports(&conn, &root)?;
         recover_interrupted_deletions(&conn, &root)?;
-        migrate_portable_library_paths(&conn, &root)?;
         migrate_legacy_folder_passwords(&conn)?;
+        let nonportable_paths = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets \
+             WHERE managed_path NOT LIKE 'objects/%' \
+             OR (thumbnail_path IS NOT NULL AND thumbnail_path NOT LIKE 'thumbnails/%')) \
+             OR EXISTS(SELECT 1 FROM image_edit_history \
+             WHERE backup_path NOT LIKE 'history/%')",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? != 0;
+        if schema_version < LIBRARY_SCHEMA_VERSION || nonportable_paths {
+            migrate_portable_library_paths(&conn, &root)?;
+        }
+        if schema_version < LIBRARY_SCHEMA_VERSION {
+            conn.pragma_update(None, "user_version", LIBRARY_SCHEMA_VERSION)?;
+        }
         Ok(Self { root, conn })
     }
 
@@ -3497,12 +3588,20 @@ impl Library {
                             .enumerate()
                             .filter_map(|(index, color)| {
                                 let hex = color.trim().strip_prefix('#').unwrap_or(color.trim());
-                                if hex.len() != 6 {
+                                let bytes = hex.as_bytes();
+                                if bytes.len() != 6
+                                    || !bytes[..6].iter().all(u8::is_ascii_hexdigit)
+                                {
                                     return None;
                                 }
-                                let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                                let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                                let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                                let channel = |offset: usize| {
+                                    let text =
+                                        std::str::from_utf8(&bytes[offset..offset + 2]).ok()?;
+                                    u8::from_str_radix(text, 16).ok()
+                                };
+                                let red = channel(0)?;
+                                let green = channel(2)?;
+                                let blue = channel(4)?;
                                 Some(json!({
                                     "color": [red, green, blue],
                                     "ratio": asset.palette_ratios.get(index).copied().unwrap_or(0.0),
@@ -4249,8 +4348,7 @@ impl Library {
         if !path.exists() {
             return Ok(default_smart_folders());
         }
-        let folders = serde_json::from_slice(&fs::read(&path)?)?;
-        Ok(folders)
+        Ok(read_json_with_quarantine(&path).unwrap_or_else(default_smart_folders))
     }
 
     pub fn save_smart_folder(&mut self, folder: &SmartFolder) -> Result<()> {
@@ -4260,29 +4358,17 @@ impl Library {
         } else {
             folders.push(folder.clone());
         }
-        fs::write(
-            self.root.join("smartfolders.json"),
-            serde_json::to_vec_pretty(&folders)?,
-        )?;
-        Ok(())
+        write_json_atomic(&self.root.join("smartfolders.json"), &folders)
     }
 
     pub fn replace_smart_folders(&mut self, folders: &[SmartFolder]) -> Result<()> {
-        fs::write(
-            self.root.join("smartfolders.json"),
-            serde_json::to_vec_pretty(folders)?,
-        )?;
-        Ok(())
+        write_json_atomic(&self.root.join("smartfolders.json"), &folders)
     }
 
     pub fn remove_smart_folder(&mut self, id: &str) -> Result<()> {
         let mut folders = self.smart_folders()?;
         folders.retain(|folder| folder.id != id);
-        fs::write(
-            self.root.join("smartfolders.json"),
-            serde_json::to_vec_pretty(&folders)?,
-        )?;
-        Ok(())
+        write_json_atomic(&self.root.join("smartfolders.json"), &folders)
     }
 
     pub fn folder_entries(&self) -> Result<Vec<FolderEntry>> {
@@ -4305,15 +4391,18 @@ impl Library {
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
         let known: std::collections::HashSet<String> =
             entries.iter().map(|entry| entry.name.clone()).collect();
-        let mut derived = Vec::new();
-        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
-            for folder in asset.folders {
-                if !known.contains(&folder) && !derived.contains(&folder) {
-                    derived.push(folder);
-                }
-            }
-        }
+        let mut derived = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT value FROM assets, json_each(assets.folders_json) \
+                 WHERE assets.trashed=0 AND json_valid(assets.folders_json) \
+                 AND json_type(assets.folders_json)='array' AND typeof(value)='text' AND value != ''",
+            )?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        derived.retain(|name| !known.contains(name));
         derived.sort();
+        derived.dedup();
         for name in derived {
             entries.push(FolderEntry {
                 id: stable_catalog_id("folder", &name),
@@ -4447,10 +4536,19 @@ impl Library {
             order_by: None,
             sort_increase: None,
         };
-        self.conn.execute(
+        let inserted = self.conn.execute(
             "INSERT OR IGNORE INTO folder_entries (id,name,parent,tags_json) VALUES (?1,?2,?3,?4)",
             params![entry.id, entry.name, entry.parent, "[]"],
         )?;
+        if inserted == 0 {
+            if let Some(existing) = self
+                .folder_entries()?
+                .into_iter()
+                .find(|existing| existing.name == entry.name)
+            {
+                return Ok(existing);
+            }
+        }
         Ok(entry)
     }
 
@@ -4472,19 +4570,55 @@ impl Library {
                 format!("{parent}/{clean}")
             }
         };
-        self.conn.execute(
-            "UPDATE folder_entries SET name=?2 WHERE name=?1",
-            params![old_name, replacement],
-        )?;
+        if replacement == old_name {
+            return Ok(());
+        }
+        let source_prefix = format!("{old_name}/");
+        let replacement_prefix = format!("{replacement}/");
+        let entries = self.folder_entries()?;
+        if entries
+            .iter()
+            .any(|entry| entry.name == replacement || entry.name.starts_with(&replacement_prefix))
+        {
+            bail!("destination folder already exists: {replacement}");
+        }
         let mut assets = self.assets()?;
+        if assets.iter().any(|asset| {
+            asset
+                .folders
+                .iter()
+                .any(|folder| folder == &replacement || folder.starts_with(&replacement_prefix))
+        }) {
+            bail!("destination folder already exists: {replacement}");
+        }
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.name == old_name || entry.name.starts_with(&source_prefix))
+        {
+            let updated_name = if entry.name == old_name {
+                replacement.clone()
+            } else {
+                format!(
+                    "{replacement_prefix}{}",
+                    entry.name.strip_prefix(&source_prefix).unwrap_or_default()
+                )
+            };
+            let updated_parent = updated_name
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string());
+            self.conn.execute(
+                "UPDATE folder_entries SET name=?2,parent=?3 WHERE name=?1",
+                params![entry.name, updated_name, updated_parent],
+            )?;
+        }
         for asset in &mut assets {
             let mut changed = false;
             for folder in &mut asset.folders {
                 if folder == old_name {
                     *folder = replacement.clone();
                     changed = true;
-                } else if let Some(rest) = folder.strip_prefix(&format!("{old_name}/")) {
-                    *folder = format!("{replacement}/{rest}");
+                } else if let Some(rest) = folder.strip_prefix(&source_prefix) {
+                    *folder = format!("{replacement_prefix}{rest}");
                     changed = true;
                 }
             }
@@ -4498,9 +4632,19 @@ impl Library {
     }
 
     pub fn merge_folders(&mut self, source: &str, target: &str) -> Result<()> {
+        let source = source.trim().trim_matches('/');
         let target = target.trim().trim_matches('/');
-        if source.trim().is_empty() || target.is_empty() {
+        if source.is_empty() || target.is_empty() {
             bail!("missing folder name");
+        }
+        if source == target {
+            return Ok(());
+        }
+        if target
+            .strip_prefix(source)
+            .is_some_and(|rest| rest.starts_with('/'))
+        {
+            bail!("cannot merge a folder into its own descendant: {source} -> {target}");
         }
         let prefix = format!("{source}/");
         let entries = self.folder_entries()?;
@@ -4511,6 +4655,10 @@ impl Library {
             self.conn.execute(
                 "DELETE FROM folder_entries WHERE name=?1",
                 params![entry.name],
+            )?;
+            self.conn.execute(
+                "DELETE FROM quick_access WHERE kind='folder' AND target_id=?1",
+                params![entry.id],
             )?;
         }
         let mut assets = self.assets()?;
@@ -4618,6 +4766,10 @@ impl Library {
                 "DELETE FROM folder_entries WHERE name=?1",
                 params![entry.name],
             )?;
+            self.conn.execute(
+                "DELETE FROM quick_access WHERE kind='folder' AND target_id=?1",
+                params![entry.id],
+            )?;
         }
         let mut assets = self.assets()?;
         for asset in &mut assets {
@@ -4669,15 +4821,18 @@ impl Library {
         let mut entries = rows.collect::<std::result::Result<Vec<_>, _>>()?;
         let known: std::collections::HashSet<String> =
             entries.iter().map(|entry| entry.name.clone()).collect();
-        let mut derived = Vec::new();
-        for asset in self.assets()?.into_iter().filter(|asset| !asset.trashed) {
-            for tag in asset.tags {
-                if !known.contains(&tag) && !derived.contains(&tag) {
-                    derived.push(tag);
-                }
-            }
-        }
+        let mut derived = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT value FROM assets, json_each(assets.tags_json) \
+                 WHERE assets.trashed=0 AND json_valid(assets.tags_json) \
+                 AND json_type(assets.tags_json)='array' AND typeof(value)='text' AND value != ''",
+            )?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        derived.retain(|name| !known.contains(name));
         derived.sort();
+        derived.dedup();
         for name in derived {
             entries.push(TagEntry {
                 name,
@@ -4715,6 +4870,9 @@ impl Library {
         if old_name.is_empty() || clean.is_empty() {
             bail!("missing tag name");
         }
+        if old_name == clean {
+            return Ok(());
+        }
         let starred = self
             .conn
             .query_row(
@@ -4724,12 +4882,49 @@ impl Library {
             )
             .optional()?
             .unwrap_or(0);
-        self.conn.execute(
-            "INSERT OR REPLACE INTO tag_entries (name,starred) VALUES (?1,?2)",
-            params![clean, starred],
-        )?;
-        self.conn
-            .execute("DELETE FROM tag_entries WHERE name=?1", params![old_name])?;
+        let target_exists = self
+            .conn
+            .query_row(
+                "SELECT starred FROM tag_entries WHERE name=?1",
+                params![clean],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some();
+        if target_exists {
+            let target_starred = self
+                .conn
+                .query_row(
+                    "SELECT starred FROM tag_entries WHERE name=?1",
+                    params![clean],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            self.conn.execute(
+                "UPDATE tag_entries SET starred=?2 WHERE name=?1",
+                params![clean, i64::from(starred != 0 || target_starred != 0)],
+            )?;
+            self.conn
+                .execute("DELETE FROM tag_entries WHERE name=?1", params![old_name])?;
+        } else {
+            self.conn.execute(
+                "UPDATE tag_entries SET name=?2 WHERE name=?1",
+                params![old_name, clean],
+            )?;
+        }
+        for mut group in self.tag_groups()? {
+            let before = group.tags.clone();
+            group.tags.retain(|tag| tag != old_name);
+            if before != group.tags {
+                if !group.tags.iter().any(|tag| tag == clean) {
+                    group.tags.push(clean.to_string());
+                }
+                group.tags.sort();
+                group.tags.dedup();
+                self.save_tag_group(&group)?;
+            }
+        }
         let mut assets = self.assets()?;
         for asset in &mut assets {
             let mut changed = false;
@@ -6189,10 +6384,15 @@ impl Library {
             let _ = fs::remove_file(&temp);
             return Err(error);
         }
-        let mut report = self.import_paths(&[temp.clone()])?;
-        let _ = fs::remove_file(temp);
+        let import_result = self.import_paths(&[temp.clone()]);
+        let _ = fs::remove_file(&temp);
+        let mut report = import_result?;
+        let display_name = import_url_display_name(&current.url);
         for asset in &mut report.assets {
             asset.url = current.url.to_string();
+            if let Some(name) = &display_name {
+                asset.name = name.clone();
+            }
             self.update_asset(asset)?;
         }
         Ok(report)
@@ -6258,8 +6458,9 @@ impl Library {
         } else {
             host
         };
-        let mut asset = self.import_file(&screenshot)?;
-        let _ = fs::remove_file(screenshot);
+        let import_result = self.import_file(&screenshot);
+        let _ = fs::remove_file(&screenshot);
+        let mut asset = import_result?;
         asset.name = format!("{host}.png");
         asset.url = url.to_string();
         asset.notes = format!("Webpage capture · {url}");
@@ -8761,10 +8962,8 @@ fn load_glb_texture(json: &Value, bin: &[u8], texture_index: u64) -> Option<Shad
             .to_vec()
     } else {
         let uri = image.get("uri")?.as_str()?;
-        let (_, encoded) = uri.split_once(',')?;
-        if !uri.starts_with("data:")
-            || !uri[..uri.find(',').unwrap_or_default()].contains(";base64")
-        {
+        let (header, encoded) = uri.split_once(',')?;
+        if !uri.starts_with("data:") || !header.contains(";base64") {
             return None;
         }
         base64::engine::general_purpose::STANDARD
@@ -12615,6 +12814,139 @@ mod tests {
     }
 
     #[test]
+    fn rename_folder_updates_nested_entries_and_rejects_collisions() {
+        let root = std::env::temp_dir().join(format!("aerie-rename-folder-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-rename-folder-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("nested.png");
+        image::RgbImage::from_fn(8, 8, |_x, _y| image::Rgb([20, 120, 200]))
+            .save(&seed)
+            .unwrap();
+        let mut library = Library::open(root.clone()).unwrap();
+        library.create_folder("Design", None).unwrap();
+        library.create_folder("Design/Icons", None).unwrap();
+        library.create_folder("Design/Icons/Line", None).unwrap();
+        library.create_folder("Archive", None).unwrap();
+        let asset = library.import_paths(&[seed]).unwrap().assets[0].clone();
+        let mut filed = asset.clone();
+        filed.folders = vec!["Design/Icons/Line".into()];
+        library.update_asset(&filed).unwrap();
+        assert!(library.rename_folder("Design", "Archive").is_err());
+        library.rename_folder("Design", "Visuals").unwrap();
+        let entries = library.folder_entries().unwrap();
+        assert!(entries.iter().any(|entry| entry.name == "Visuals"));
+        assert!(entries.iter().any(
+            |entry| entry.name == "Visuals/Icons" && entry.parent.as_deref() == Some("Visuals")
+        ));
+        assert!(entries.iter().any(|entry| {
+            entry.name == "Visuals/Icons/Line" && entry.parent.as_deref() == Some("Visuals/Icons")
+        }));
+        assert!(!entries.iter().any(|entry| entry.name.starts_with("Design")));
+        let reloaded = library.assets().unwrap();
+        assert!(
+            reloaded[0]
+                .folders
+                .contains(&"Visuals/Icons/Line".to_string())
+        );
+        assert!(library.rename_folder("Visuals", "Visuals").is_ok());
+        let first = library.create_folder("Repeatable", None).unwrap();
+        let second = library.create_folder("Repeatable", None).unwrap();
+        assert_eq!(first.id, second.id);
+        library.merge_folders("Visuals", "Visuals").unwrap();
+        assert!(
+            library
+                .folder_entries()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.name == "Visuals")
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(seed_dir);
+    }
+
+    #[test]
+    fn rename_tag_preserves_order_groups_and_merges_starred_state() {
+        let root = std::env::temp_dir().join(format!("aerie-rename-tag-{}", Uuid::new_v4()));
+        let library_path = root.clone();
+        let mut library = Library::open(root.clone()).unwrap();
+        library.upsert_tag("alpha", true).unwrap();
+        library.upsert_tag("beta", false).unwrap();
+        library.upsert_tag("target", true).unwrap();
+        library
+            .save_tag_group(&TagGroup {
+                id: "group-1".into(),
+                name: "Synthetic group".into(),
+                tags: vec!["alpha".into(), "beta".into()],
+                color: None,
+            })
+            .unwrap();
+        library.rename_tag("alpha", "gamma").unwrap();
+        let entries = library.tag_entries().unwrap();
+        let gamma = entries
+            .iter()
+            .find(|entry| entry.name == "gamma")
+            .expect("renamed tag");
+        assert!(gamma.starred);
+        assert!(entries.iter().all(|entry| entry.name != "alpha"));
+        let group = library.tag_groups().unwrap().into_iter().next().unwrap();
+        assert_eq!(group.tags, vec!["beta".to_string(), "gamma".to_string()]);
+        library.rename_tag("target", "gamma").unwrap();
+        let entries = library.tag_entries().unwrap();
+        assert!(entries.iter().filter(|entry| entry.name == "gamma").count() == 1);
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.name == "gamma")
+                .unwrap()
+                .starred
+        );
+        library.rename_tag("gamma", "gamma").unwrap();
+        assert!(
+            library
+                .tag_entries()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.name == "gamma")
+        );
+        drop(library);
+        let reopened = Library::open(library_path).unwrap();
+        let version: i64 = reopened
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert!(version >= 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn corrupt_smart_folders_are_quarantined_and_saved_atomically() {
+        let root = std::env::temp_dir().join(format!("aerie-smart-corrupt-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        let path = root.join("smartfolders.json");
+        fs::write(&path, b"{not valid json").unwrap();
+        let folders = library.smart_folders().unwrap();
+        assert!(!folders.is_empty());
+        let quarantined = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("smartfolders.json.corrupt-"))
+            })
+            .expect("corrupt state is preserved");
+        assert_eq!(fs::read(&quarantined).unwrap(), b"{not valid json");
+        let mut folder = default_smart_folders()[0].clone();
+        folder.name = "Synthetic saved".into();
+        library.save_smart_folder(&folder).unwrap();
+        let saved = library.smart_folders().unwrap();
+        assert!(saved.iter().any(|entry| entry.name == "Synthetic saved"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn migrates_legacy_folder_entries_for_folder_metadata() {
         let root =
             std::env::temp_dir().join(format!("aerie-folder-migration-test-{}", Uuid::new_v4()));
@@ -14128,6 +14460,7 @@ mod tests {
         assert_eq!(report.failed, 0, "{:?}", report.errors);
         assert_eq!(report.imported, 1);
         assert_eq!(report.assets[0].url, fixture_url);
+        assert_eq!(report.assets[0].name, "synthetic.png");
         server.join().unwrap();
         drop(library);
         let _ = fs::remove_dir_all(root);
@@ -14167,6 +14500,12 @@ mod tests {
         assert!(safe.contains("frame-src 'none'"));
         assert!(safe.contains("<base href=\"https://93.184.216.34/article\">"));
         assert!(!safe.to_lowercase().contains("http-equiv=\"refresh\""));
+        let unicode = safe_webpage_capture_html(
+            &url,
+            "<html><head>İstanbul<title>x</title></head><body>ok</body></html>",
+        );
+        assert!(unicode.contains("Content-Security-Policy"));
+        assert_eq!(import_url_display_name(&url), Some("article".into()));
         let screenshot = std::path::Path::new("/tmp/synthetic-screenshot.png");
         let args = webpage_capture_chrome_args("file:///tmp/synthetic-page.html", screenshot);
         assert!(
@@ -14565,7 +14904,7 @@ mod tests {
             indices.extend(value.to_le_bytes());
         }
 
-        let mut output = b"Kaydara FBX Binary    ".to_vec();
+        let mut output = b"Kaydara FBX Binary  \x00\x1a\x00".to_vec();
         output.extend(7400_u32.to_le_bytes());
         let objects_start = output.len();
         output.extend([0_u8; 13]);
@@ -15373,7 +15712,7 @@ END-ISO-10303-21;
             faces.extend(0_u16.to_le_bytes());
         }
         let mesh = [chunk(0x4110, &positions), chunk(0x4120, &faces)].concat();
-        let object = [b"object ".as_slice(), &chunk(0x4100, &mesh)].concat();
+        let object = [b"object\x00".as_slice(), &chunk(0x4100, &mesh)].concat();
         let editor = chunk(0x4000, &object);
         let main = chunk(0x3d3d, &editor);
         let file = chunk(0x4d4d, &main);

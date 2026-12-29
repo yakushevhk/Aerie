@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
@@ -46,6 +45,12 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked 2>&1 | tee cargo-test.log
+
+      - name: Browser extension smoke test
+        run: |
+          node --check browser-extension/popup.js
+          node --check browser-extension/background.js
+          node browser-extension/popup_smoke_test.js
 
       - name: Upload test log
         if: always()

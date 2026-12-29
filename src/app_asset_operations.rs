@@ -10,6 +10,14 @@ impl Aerie {
             cx.notify();
             return;
         }
+        if let SidebarSelection::Folder(folder) = &self.selection
+            && self.folder_path_locked(folder)
+        {
+            self.status =
+                format!("Setting a cover on a locked folder requires unlocking first · {folder}");
+            cx.notify();
+            return;
+        }
         let mut entry = self.selected_folder_entry().unwrap_or_else(|| {
             let SidebarSelection::Folder(name) = &self.selection else {
                 unreachable!()
@@ -261,6 +269,11 @@ impl Aerie {
         folder: String,
         cx: &mut Context<Self>,
     ) {
+        if self.folder_path_locked(&folder) {
+            self.status = format!("Unlock the folder before adding assets · {folder}");
+            cx.notify();
+            return;
+        }
         let count = ids.len();
         let target = folder.clone();
         self.last_folder = Some(folder.clone());
@@ -353,6 +366,9 @@ impl Aerie {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.folder_input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.editing_comment = None;
+        self.comment_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     fn record_recent_tag(&mut self, tag: &str) {
@@ -441,9 +457,14 @@ impl Aerie {
         self.mutate_selected(cx, |asset| asset.tags.clear());
     }
 
-    pub(crate) fn add_folder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.folder_input.read(cx).value().trim().to_string();
         if folder.is_empty() {
+            return;
+        }
+        if self.folder_path_locked(&folder) {
+            self.status = format!("Unlock the folder before adding assets · {folder}");
+            cx.notify();
             return;
         }
         self.last_folder = Some(folder.clone());
@@ -461,12 +482,19 @@ impl Aerie {
         if let Some(library) = self.library.as_mut() {
             let _ = library.apply_folder_auto_tags(&folder);
         }
+        self.folder_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.reload_assets(cx);
     }
 
-    pub(crate) fn move_to_folder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn move_to_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.folder_input.read(cx).value().trim().to_string();
         if folder.is_empty() {
+            return;
+        }
+        if self.folder_path_locked(&folder) {
+            self.status = format!("Unlock the folder before moving assets · {folder}");
+            cx.notify();
             return;
         }
         self.last_folder = Some(folder.clone());
@@ -477,11 +505,18 @@ impl Aerie {
         if let Some(library) = self.library.as_mut() {
             let _ = library.apply_folder_auto_tags(&folder);
         }
+        self.folder_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.status = format!("Moved selection to {folder}");
         self.reload_assets(cx);
     }
 
     pub(crate) fn add_folder_value(&mut self, folder: String, cx: &mut Context<Self>) {
+        if self.folder_path_locked(&folder) {
+            self.status = format!("Unlock the folder before adding assets · {folder}");
+            cx.notify();
+            return;
+        }
         self.last_folder = Some(folder.clone());
         self.save_preferences();
         self.mutate_selected(cx, |asset| {
@@ -531,6 +566,14 @@ impl Aerie {
             .collect::<Vec<_>>();
         if folders.is_empty() {
             self.status = "Clipboard has no folders".into();
+            cx.notify();
+            return;
+        }
+        if let Some(folder) = folders
+            .iter()
+            .find(|folder| self.folder_path_locked(folder))
+        {
+            self.status = format!("Unlock the folder before adding assets · {folder}");
             cx.notify();
             return;
         }
@@ -1794,110 +1837,26 @@ impl Aerie {
                                     let assets = library.assets().unwrap_or_default();
                                     let smart_folders = library.smart_folders().unwrap_or_default();
                                     let preferences = load_preferences(&library.root);
-                                    let theme = preferences_interface_theme(&preferences);
-                                    set_interface_theme(theme);
-                                    apply_component_theme(theme.is_dark(), cx);
+                                    app.reset_transient_library_state();
                                     if let Ok(mut root) = app.library_root.write() {
                                         *root = library.root.clone();
                                     }
-                                    app.status =
-                                        format!("Library switched · {}", library.root.display());
                                     let operation_history = load_operation_history(&library.root);
                                     app.quick_history = load_quick_history(&library.root);
                                     app.library = Some(library);
-                                    app.ai_search_results.clear();
-                                    app.ai_search_pending.clear();
                                     app.assets = assets;
                                     app.smart_folders = smart_folders;
-                                    app.sort_mode =
-                                        preferences.sort_mode.unwrap_or(SortMode::Newest);
-                                    app.kind_filter =
-                                        preferences.kind_filter.unwrap_or(KindFilter::All);
-                                    app.minimum_rating = preferences.minimum_rating.unwrap_or(0);
-                                    app.exact_rating = preferences.exact_rating;
-                                    app.card_width = preferences.card_width.unwrap_or(176.0);
-                                    app.layout_mode =
-                                        preferences.layout_mode.unwrap_or(LayoutMode::Waterfall);
-                                    app.show_sidebar = preferences.show_sidebar.unwrap_or(true);
-                                    app.show_inspector = preferences.show_inspector.unwrap_or(true);
-                                    app.show_card_names =
-                                        preferences.show_card_names.unwrap_or(true);
-                                    app.show_card_metadata =
-                                        preferences.show_card_metadata.unwrap_or(true);
-                                    app.include_subfolders =
-                                        preferences.include_subfolders.unwrap_or(true);
-                                    app.show_card_annotations =
-                                        preferences.show_card_annotations.unwrap_or(true);
-                                    app.show_preview_navigator =
-                                        preferences.show_preview_navigator.unwrap_or(true);
-                                    app.last_folder = preferences.last_folder.clone();
-                                    app.selected_color = preferences.selected_color.clone();
-                                    app.color_accuracy =
-                                        preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
-                                    app.selection = preferences
-                                        .selection
-                                        .clone()
-                                        .unwrap_or(SidebarSelection::All);
-                                    app.collapsed_folders = preferences
-                                        .collapsed_folders
-                                        .clone()
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .collect();
-                                    app.saved_filters =
-                                        preferences.saved_filters.clone().unwrap_or_default();
-                                    app.recent_tags =
-                                        preferences.recent_tags.clone().unwrap_or_default();
-                                    app.filter_panel_open =
-                                        preferences.filter_panel_open.unwrap_or(false);
-                                    app.shape_filter =
-                                        preferences.shape_filter.unwrap_or(ShapeFilter::Any);
-                                    app.shape_filter_exclude =
-                                        preferences.shape_filter_exclude.unwrap_or(false);
-                                    app.annotation_filter = preferences
-                                        .annotation_filter
-                                        .unwrap_or(AnnotationFilter::Any);
-                                    app.font_filter =
-                                        preferences.font_filter.unwrap_or(FontFilter::Any);
-                                    app.annotation_filter_exclude =
-                                        preferences.annotation_filter_exclude.unwrap_or(false);
-                                    app.advanced_filter_exclude =
-                                        preferences.advanced_filter_exclude.unwrap_or(false);
-                                    app.duration_filter =
-                                        preferences.duration_filter.clone().unwrap_or_default();
-                                    app.size_filter =
-                                        preferences.size_filter.clone().unwrap_or_default();
-                                    app.bpm_filter =
-                                        preferences.bpm_filter.clone().unwrap_or_default();
-                                    app.camera_filter =
-                                        preferences.camera_filter.clone().unwrap_or_default();
-                                    app.selected_cameras =
-                                        preferences.selected_cameras.clone().unwrap_or_default();
-                                    app.note_filter =
-                                        preferences.note_filter.clone().unwrap_or_default();
-                                    app.url_filter =
-                                        preferences.url_filter.clone().unwrap_or_default();
-                                    app.width_filter =
-                                        preferences.width_filter.clone().unwrap_or_default();
-                                    app.height_filter =
-                                        preferences.height_filter.clone().unwrap_or_default();
-                                    app.imported_date_filter = preferences
-                                        .imported_date_filter
-                                        .clone()
-                                        .unwrap_or_default();
-                                    app.modified_date_filter = preferences
-                                        .modified_date_filter
-                                        .clone()
-                                        .unwrap_or_default();
-                                    app.preview_grayscale =
-                                        preferences.preview_grayscale.unwrap_or(false);
-                                    app.preview_grayscale_images.borrow_mut().clear();
-                                    app.preview_grayscale_pending.borrow_mut().clear();
-                                    app.pending_preferences_sync = Some(preferences.clone());
+                                    app.apply_loaded_preferences(&preferences, cx);
+                                    app.sanitize_loaded_selection();
                                     app.operation_undo = operation_history.undo;
                                     app.operation_redo = operation_history.redo;
-                                    app.selected_asset = None;
-                                    app.selected_assets.clear();
+                                    app.status = format!(
+                                        "Library switched · {}",
+                                        app.library
+                                            .as_ref()
+                                            .map(|library| library.root.display().to_string())
+                                            .unwrap_or_default()
+                                    );
                                 }
                                 Err(error) => {
                                     app.status = format!("Library switch failed: {error:#}")

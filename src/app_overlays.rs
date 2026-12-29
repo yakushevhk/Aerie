@@ -29,6 +29,7 @@ impl Aerie {
                         .id("advanced-filters-dialog")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("Advanced filters"))
                         .w(px(720.0))
@@ -523,11 +524,10 @@ impl Aerie {
             }
         }
         let path = shortcut_overrides_path();
-        let mut object = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|value| value.as_object().cloned())
-            .unwrap_or_default();
+        let mut object = aerie::library::read_json_with_quarantine::<
+            serde_json::Map<String, serde_json::Value>,
+        >(&path)
+        .unwrap_or_default();
         if reset {
             object.remove(spec.action);
         } else {
@@ -536,13 +536,7 @@ impl Aerie {
                 serde_json::Value::String(value.clone()),
             );
         }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(
-            &path,
-            serde_json::to_vec_pretty(&object).unwrap_or_default(),
-        ) {
+        match aerie::library::write_json_atomic(&path, &object) {
             Ok(()) => {
                 register_key_bindings(cx);
                 self.shortcut_status = if reset {
@@ -662,6 +656,7 @@ impl Aerie {
                         .id("shortcut-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("Keyboard shortcuts"))
                         .w(px(560.0))
@@ -885,6 +880,7 @@ impl Aerie {
                         .id("dependencies-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("System dependencies"))
                         .w(px(520.0))
@@ -970,6 +966,7 @@ impl Aerie {
                         .id("password-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(if protected { "Locked folder" } else { "Protect folder" })
                         .w(px(360.0))
@@ -1094,6 +1091,7 @@ impl Aerie {
                         .id("smart-builder-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("Smart folders"))
                         .w(px(640.0))
@@ -1235,6 +1233,7 @@ impl Aerie {
                         .id("replacement-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("Replace file?"))
                         .w(px(400.0))
@@ -1338,6 +1337,7 @@ impl Aerie {
                         .id("specified-export-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::Dialog)
                         .aria_label(tr("Export in specified format/dimension"))
                         .w(px(430.0))
@@ -1458,6 +1458,7 @@ impl Aerie {
                         .id("duplicate-import-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::AlertDialog)
                         .aria_label("Duplicate files found")
                         .w(px(520.0))
@@ -1572,6 +1573,7 @@ impl Aerie {
                         .id("delete-confirm-panel")
                         .track_focus(&self.modal_focus)
                         .key_context("Modal")
+                        .on_key_down(cx.listener(Self::modal_escape_key))
                         .role(Role::AlertDialog)
                         .aria_label(tr("Delete permanently?"))
                         .w(px(440.0))

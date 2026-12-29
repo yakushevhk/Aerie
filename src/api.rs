@@ -1,5 +1,5 @@
 use crate::api_schemas::validate_payload_schema;
-use crate::library::Library;
+use crate::library::{Library, read_json_with_quarantine, write_json_atomic};
 use crate::model::{Asset, SmartCondition, SmartFolder, SmartRule, sort_assets_by_order_direction};
 use crate::neural::{
     active_neural_model_id, neural_cache_ready, neural_download_consent,
@@ -1266,10 +1266,14 @@ async function send(){const out=document.getElementById('output');out.textConten
         | (Method::Get, "/api/library/icon")
         | (Method::Post, "/api/library/icon") => {
             let library_path = string_arg(&query, &body_json, "libraryPath");
-            let path = if library_path.is_empty() {
-                root.join("icon.png")
-            } else {
-                PathBuf::from(library_path).join("icon.png")
+            let path = match allowed_library_icon_path(root, &library_path) {
+                Ok(path) => path,
+                Err(error) => {
+                    return json_response(
+                        StatusCode(400),
+                        json!({ "status": "error", "message": format!("{error:#}") }),
+                    );
+                }
             };
             match std::fs::read(&path) {
                 Ok(bytes) => {
@@ -1370,6 +1374,12 @@ async function send(){const out=document.getElementById('output');out.textConten
                 if urls.is_empty() {
                     anyhow::bail!("missing url or urls");
                 }
+                let requested_name = body_json
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string);
                 let mut imported = 0;
                 let mut failed = 0;
                 let mut ids = Vec::new();
@@ -1379,6 +1389,15 @@ async function send(){const out=document.getElementById('output');out.textConten
                         Ok(report) => {
                             imported += report.imported;
                             failed += report.failed;
+                            if let Some(name) = &requested_name {
+                                for asset in report.assets.clone() {
+                                    let mut renamed = asset;
+                                    renamed.name = name.clone();
+                                    if library.update_asset(&renamed).is_err() {
+                                        failed += 1;
+                                    }
+                                }
+                            }
                             ids.extend(report.assets.iter().map(|asset| asset.id.clone()));
                             errors.extend(report.errors);
                         }
@@ -2126,7 +2145,16 @@ async function send(){const out=document.getElementById('output');out.textConten
         (Method::Get, "/api/v2/tagGroup/get")
         | (Method::Get, "/api/tagGroup/get")
         | (Method::Get, "/api/tag/groups") => with_library(root, |library| {
-            paginate(library.tag_groups()?, &query, &body_json)
+            let hidden_tags = hidden_locked_tag_names(library, &caller_session)?;
+            let groups = library
+                .tag_groups()?
+                .into_iter()
+                .map(|mut group| {
+                    group.tags.retain(|tag| !hidden_tags.contains(tag));
+                    group
+                })
+                .collect::<Vec<_>>();
+            paginate(groups, &query, &body_json)
         }),
         (Method::Post, "/api/v2/tagGroup/create")
         | (Method::Post, "/api/tagGroup/create")
@@ -3060,15 +3088,16 @@ fn color_query_score(query: &str, palette: &[String]) -> f32 {
 }
 
 fn parse_hex_rgb(value: &str) -> Option<(f32, f32, f32)> {
-    let value = value.trim_start_matches('#');
-    if value.len() < 6 {
+    let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
+    let bytes = value.as_bytes();
+    if bytes.len() < 6 || !bytes[..6].iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    Some((
-        u8::from_str_radix(&value[0..2], 16).ok()? as f32,
-        u8::from_str_radix(&value[2..4], 16).ok()? as f32,
-        u8::from_str_radix(&value[4..6], 16).ok()? as f32,
-    ))
+    let channel = |offset: usize| {
+        let text = std::str::from_utf8(&bytes[offset..offset + 2]).ok()?;
+        u8::from_str_radix(text, 16).ok().map(|value| value as f32)
+    };
+    Some((channel(0)?, channel(2)?, channel(4)?))
 }
 
 fn asset_embedding_text(asset: &Asset) -> String {
@@ -3168,18 +3197,7 @@ fn palette_distance(a: &[String], b: &[String]) -> f32 {
 }
 
 fn hex_distance(a: &str, b: &str) -> f32 {
-    let parse = |value: &str| -> Option<(f32, f32, f32)> {
-        let value = value.trim_start_matches('#');
-        if value.len() < 6 {
-            return None;
-        }
-        Some((
-            u8::from_str_radix(&value[0..2], 16).ok()? as f32,
-            u8::from_str_radix(&value[2..4], 16).ok()? as f32,
-            u8::from_str_radix(&value[4..6], 16).ok()? as f32,
-        ))
-    };
-    match (parse(a), parse(b)) {
+    match (parse_hex_rgb(a), parse_hex_rgb(b)) {
         (Some((ar, ag, ab)), Some((br, bg, bb))) => {
             ((ar - br).powi(2) + (ag - bg).powi(2) + (ab - bb).powi(2)).sqrt()
         }
@@ -3331,10 +3349,7 @@ fn library_history_path() -> PathBuf {
 }
 
 fn library_history() -> Vec<String> {
-    std::fs::read(library_history_path())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    read_json_with_quarantine::<Vec<String>>(&library_history_path()).unwrap_or_default()
 }
 
 fn remember_library_path(path: &std::path::Path) {
@@ -3343,12 +3358,54 @@ fn remember_library_path(path: &std::path::Path) {
     history.retain(|entry| entry != &value);
     history.insert(0, value);
     history.truncate(12);
-    if let Some(parent) = library_history_path().parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let _ = write_json_atomic(&library_history_path(), &history);
+}
+
+fn allowed_library_icon_path(root: &std::path::Path, requested: &str) -> anyhow::Result<PathBuf> {
+    if requested.trim().is_empty() {
+        return Ok(root.join("icon.png"));
     }
-    if let Ok(json) = serde_json::to_vec_pretty(&history) {
-        let _ = std::fs::write(library_history_path(), json);
+    let requested_path = PathBuf::from(requested);
+    let canonical = requested_path.canonicalize().with_context(|| {
+        format!(
+            "library icon path is unavailable: {}",
+            requested_path.display()
+        )
+    })?;
+    let active = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let recorded = library_history().into_iter().any(|entry| {
+        PathBuf::from(entry)
+            .canonicalize()
+            .is_ok_and(|candidate| candidate == canonical)
+    });
+    if canonical != active && !recorded {
+        anyhow::bail!("library icon is limited to the active or recorded libraries");
     }
+    Ok(canonical.join("icon.png"))
+}
+
+fn hidden_locked_tag_names(
+    library: &Library,
+    session: &str,
+) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let assets = library.assets()?;
+    let locked_roots = locked_folder_roots(library)?;
+    if locked_roots.is_empty() {
+        return Ok(std::collections::BTreeSet::new());
+    }
+    let mut locked_tags = std::collections::BTreeSet::new();
+    let mut visible_tags = std::collections::BTreeSet::new();
+    for asset in assets.iter().filter(|asset| !asset.trashed) {
+        if asset_is_locked_for_session(asset, &locked_roots, session) {
+            locked_tags.extend(asset.tags.iter().cloned());
+        } else {
+            visible_tags.extend(asset.tags.iter().cloned());
+        }
+    }
+    Ok(locked_tags
+        .difference(&visible_tags)
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>())
 }
 
 fn duplicate_hashes(assets: &[Asset]) -> std::collections::HashSet<String> {
@@ -3722,16 +3779,7 @@ fn serve_plugin_file(
         if let Ok(mut html) = String::from_utf8(bytes.clone()) {
             let injection = r#"<script src="/plugin-host.js"></script>"#;
             if !html.contains("/plugin-host.js") {
-                let lowercase = html.to_lowercase();
-                if let Some(start) = lowercase.find("<head") {
-                    if let Some(offset) = lowercase[start..].find('>') {
-                        html.insert_str(start + offset + 1, injection);
-                    } else {
-                        html = format!("{injection}{html}");
-                    }
-                } else {
-                    html = format!("{injection}{html}");
-                }
+                inject_after_html_head_open_tag(&mut html, injection);
             }
             return Some(with_plugin_security_headers(
                 text_response(html, "text/html; charset=utf-8"),
@@ -3778,7 +3826,8 @@ fn plugin_host_javascript() -> String {
 const callbacks = { create: [], run: [], show: [], hide: [], exit: [], theme: [], library: [] };
 const query = new URLSearchParams(location.search);
 const selectedIds = (query.get('selected') || query.get('itemId') || '').split(',').filter(Boolean);
-const pluginKey = decodeURIComponent(location.pathname.split('/')[2] || '');
+let pluginKey = '';
+try { pluginKey = decodeURIComponent(location.pathname.split('/')[2] || ''); } catch {}
 const aerieReadToken = '__AERIE_READ_TOKEN__';
 const aerieApiOrigin = '__AERIE_API_ORIGIN__';
 function aerieApiUrl(path) { return path.startsWith('http') ? path : `${aerieApiOrigin}${path}`; }
@@ -4148,16 +4197,20 @@ fn parse_query(url: &str) -> BTreeMap<String, String> {
 }
 
 fn percent_decode(value: &str) -> String {
-    let mut output = Vec::new();
+    let mut output = Vec::with_capacity(value.len());
     let bytes = value.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(hex) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                output.push(hex);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (
+                (bytes[index + 1] as char).to_digit(16),
+                (bytes[index + 2] as char).to_digit(16),
+            )
+        {
+            output.push(((high << 4) | low) as u8);
+            index += 3;
+            continue;
         }
         output.push(if bytes[index] == b'+' {
             b' '
@@ -4167,6 +4220,29 @@ fn percent_decode(value: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&output).to_string()
+}
+
+fn inject_after_html_head_open_tag(html: &mut String, injection: &str) {
+    let bytes = html.as_bytes();
+    let find_ascii = |needle: &[u8], start: usize| {
+        bytes
+            .get(start..)
+            .and_then(|slice| {
+                slice
+                    .windows(needle.len())
+                    .position(|window| window.eq_ignore_ascii_case(needle))
+            })
+            .map(|offset| start + offset)
+    };
+    if let Some(start) = find_ascii(b"<head", 0) {
+        if let Some(offset) = find_ascii(b">", start) {
+            html.insert_str(offset + 1, injection);
+        } else {
+            html.insert_str(0, injection);
+        }
+    } else {
+        html.insert_str(0, injection);
+    }
 }
 
 fn html_escape(value: &str) -> String {
@@ -4218,6 +4294,90 @@ fn json_response(status: StatusCode, value: Value) -> Response<std::io::Cursor<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_percent_encoding_and_unicode_html_are_safe() {
+        assert_eq!(percent_decode("%E2%82%AC"), "€");
+        let _ = percent_decode("%привет");
+        let _ = percent_decode("%");
+        assert_eq!(parse_hex_rgb("#a€bc"), None);
+        assert_eq!(parse_hex_rgb("#12ab9f"), Some((18.0, 171.0, 159.0)));
+        let mut html = "<html><head data-x=\"привет\"><title>ok</title></head></html>".to_string();
+        inject_after_html_head_open_tag(&mut html, "<script src=\"/plugin-host.js\"></script>");
+        assert!(html.contains("<head data-x=\"привет\"><script src=\"/plugin-host.js\"></script>"));
+        let mut unicode_prefix = "<html><head>İİİ<title>x</title></head></html>".to_string();
+        inject_after_html_head_open_tag(&mut unicode_prefix, "<meta>");
+        assert!(unicode_prefix.starts_with("<html><head><meta>"));
+    }
+
+    #[test]
+    fn library_icon_path_is_limited_to_active_library_and_locks_hide_tag_groups() {
+        let root =
+            std::env::temp_dir().join(format!("aerie-api-visibility-{}", uuid::Uuid::new_v4()));
+        let outside =
+            std::env::temp_dir().join(format!("aerie-api-outside-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let library = Library::open(root.clone()).unwrap();
+        assert_eq!(
+            allowed_library_icon_path(&root, "").unwrap(),
+            root.join("icon.png")
+        );
+        assert!(allowed_library_icon_path(&root, outside.to_string_lossy().as_ref()).is_err());
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([10, 20, 30])))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut library = library;
+        let first = library.import_bytes("visible.png", &png).unwrap();
+        let second = library.import_bytes("secret.png", &png).unwrap();
+        let mut first = first;
+        first.tags = vec!["Visible".into(), "Shared".into()];
+        first.folders = vec!["Public".into()];
+        library.update_asset(&first).unwrap();
+        let mut second = second;
+        second.tags = vec!["Secret".into(), "Shared".into()];
+        second.folders = vec!["Protected".into()];
+        library.update_asset(&second).unwrap();
+        library
+            .save_folder_entry(&crate::model::FolderEntry {
+                id: "protected".into(),
+                name: "Protected".into(),
+                parent: None,
+                tags: Vec::new(),
+                password: Some(crate::folder_security::hash_password("synthetic-lock").unwrap()),
+                password_tips: None,
+                cover_id: None,
+                order_by: None,
+                sort_increase: None,
+            })
+            .unwrap();
+        library
+            .save_tag_group(&crate::model::TagGroup {
+                id: "group".into(),
+                name: "Synthetic".into(),
+                tags: vec!["Secret".into(), "Visible".into(), "Shared".into()],
+                color: None,
+            })
+            .unwrap();
+        let hidden = hidden_locked_tag_names(&library, "").unwrap();
+        assert!(hidden.contains("Secret"));
+        assert!(!hidden.contains("Visible"));
+        assert!(!hidden.contains("Shared"));
+        let session = format!("api-tag-session-{}", uuid::Uuid::new_v4());
+        mark_folder_unlocked(&session, "Protected");
+        assert!(
+            hidden_locked_tag_names(&library, &session)
+                .unwrap()
+                .is_empty()
+        );
+        if let Ok(mut store) = folder_unlock_store().lock() {
+            store.remove(&session);
+        }
+        drop(library);
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
+    }
 
     #[test]
     fn plugin_launch_prefers_main_then_preview_pages() {

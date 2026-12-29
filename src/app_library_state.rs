@@ -1,5 +1,16 @@
 use crate::*;
 
+pub(crate) fn asset_is_in_locked_folder(asset: &Asset, locked_folders: &HashSet<String>) -> bool {
+    asset.folders.iter().any(|folder| {
+        locked_folders.iter().any(|locked| {
+            folder == locked
+                || folder
+                    .strip_prefix(locked)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    })
+}
+
 impl Aerie {
     pub(crate) fn toggle_quick_access_selection(&mut self, cx: &mut Context<Self>) {
         let Some((kind, id)) = (match self.selection.clone() {
@@ -56,6 +67,12 @@ impl Aerie {
         };
         match self.selection.clone() {
             SidebarSelection::Folder(name) => {
+                if self.folder_path_locked(&name) {
+                    self.status =
+                        format!("View order for a locked folder requires unlocking first · {name}");
+                    cx.notify();
+                    return;
+                }
                 self.push_catalog_history(&["folder_entries", "quick_access"]);
                 let Some(library) = self.library.as_mut() else {
                     return;
@@ -152,6 +169,13 @@ impl Aerie {
         let next = !self.selected_sort_increase();
         match self.selection.clone() {
             SidebarSelection::Folder(name) => {
+                if self.folder_path_locked(&name) {
+                    self.status = format!(
+                        "Sort direction for a locked folder requires unlocking first · {name}"
+                    );
+                    cx.notify();
+                    return;
+                }
                 self.push_catalog_history(&["folder_entries", "quick_access"]);
                 let Some(library) = self.library.as_mut() else {
                     return;
@@ -204,6 +228,54 @@ impl Aerie {
             if next { "increasing" } else { "decreasing" }
         );
         cx.notify();
+    }
+
+    pub(crate) fn sanitize_loaded_selection(&mut self) {
+        let valid = match &self.selection {
+            SidebarSelection::All
+            | SidebarSelection::Unfiled
+            | SidebarSelection::Untagged
+            | SidebarSelection::Recent
+            | SidebarSelection::Random
+            | SidebarSelection::Trash
+            | SidebarSelection::Duplicates
+            | SidebarSelection::FiveStars => true,
+            SidebarSelection::Folder(name) => self.library.as_ref().is_some_and(|library| {
+                library
+                    .folder_entries()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|entry| entry.name == *name)
+                    || self
+                        .assets
+                        .iter()
+                        .any(|asset| asset.folders.iter().any(|folder| folder == name))
+            }),
+            SidebarSelection::Tag(tag) => self.library.as_ref().is_some_and(|library| {
+                library
+                    .tag_entries()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|entry| entry.name == *tag)
+                    || self
+                        .assets
+                        .iter()
+                        .any(|asset| asset.tags.iter().any(|existing| existing == tag))
+            }),
+            SidebarSelection::TagGroup(id) => self.library.as_ref().is_some_and(|library| {
+                library
+                    .tag_groups()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|group| group.id == *id)
+            }),
+            SidebarSelection::SmartFolder(id) => {
+                self.smart_folders.iter().any(|folder| folder.id == *id)
+            }
+        };
+        if !valid {
+            self.selection = SidebarSelection::All;
+        }
     }
 
     pub(crate) fn selected_folder_entry(&self) -> Option<aerie::model::FolderEntry> {
@@ -341,17 +413,20 @@ impl Aerie {
                     }),
                 )
         };
+        let tag_group_tags: Option<HashSet<String>> = match &self.selection {
+            SidebarSelection::TagGroup(id) => self
+                .library
+                .as_ref()
+                .and_then(|library| library.tag_groups().ok())
+                .and_then(|groups| groups.into_iter().find(|group| group.id == *id))
+                .map(|group| group.tags.into_iter().collect()),
+            _ => None,
+        };
         let global_search = self.search_all && !self.query.trim().is_empty();
         let mut assets: Vec<Asset> = self
             .assets
             .iter()
-            .filter(|asset| {
-                !asset.folders.iter().any(|folder| {
-                    locked_folders
-                        .iter()
-                        .any(|locked| folder == locked || folder.starts_with(&format!("{locked}/")))
-                })
-            })
+            .filter(|asset| !asset_is_in_locked_folder(asset, &locked_folders))
             .filter(|asset| {
                 global_search
                     || self.matches_sidebar(
@@ -359,6 +434,7 @@ impl Aerie {
                         &duplicate_hashes,
                         &similar_duplicate_ids,
                         &scan_duplicate_hashes,
+                        tag_group_tags.as_ref(),
                     )
             })
             .filter(|asset| self.kind_filter.matches(asset))
@@ -673,6 +749,7 @@ impl Aerie {
         duplicate_hashes: &HashSet<String>,
         similar_duplicate_ids: &HashSet<String>,
         scan_duplicate_hashes: &HashSet<String>,
+        tag_group_tags: Option<&HashSet<String>>,
     ) -> bool {
         match &self.selection {
             SidebarSelection::All => !asset.trashed,
@@ -701,16 +778,10 @@ impl Aerie {
                     })
             }
             SidebarSelection::Tag(tag) => !asset.trashed && asset.tags.iter().any(|t| t == tag),
-            SidebarSelection::TagGroup(id) => {
+            SidebarSelection::TagGroup(_) => {
                 !asset.trashed
-                    && self
-                        .library
-                        .as_ref()
-                        .and_then(|library| library.tag_groups().ok())
-                        .unwrap_or_default()
-                        .into_iter()
-                        .find(|group| group.id == *id)
-                        .is_some_and(|group| group.tags.iter().any(|tag| asset.tags.contains(tag)))
+                    && tag_group_tags
+                        .is_some_and(|tags| tags.iter().any(|tag| asset.tags.contains(tag)))
             }
             SidebarSelection::SmartFolder(id) => {
                 !asset.trashed
@@ -860,9 +931,20 @@ impl Aerie {
                 anyhow::Ok(library.neural_text_search_scores(&assets, &task_query))
             });
             let completed_query = key.clone();
+            let expected_root = root.clone();
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 this.update(cx, |app, cx| {
+                    let current_root = app
+                        .library_root
+                        .read()
+                        .ok()
+                        .map(|root| root.clone())
+                        .unwrap_or_else(|| app.library.as_ref().map(|library| library.root.clone()).unwrap_or_default());
+                    if current_root != expected_root {
+                        cx.notify();
+                        return;
+                    }
                     app.ai_search_pending.remove(&completed_query);
                     match result {
                         Ok(Some(scores)) => {
@@ -1292,6 +1374,9 @@ impl Aerie {
             .selected_asset
             .as_ref()
             .and_then(|id| self.assets.iter().find(|asset| &asset.id == id))?;
+        if asset_is_in_locked_folder(asset, &self.locked_folder_names()) {
+            return None;
+        }
         match self.selection {
             SidebarSelection::Trash => asset.trashed.then_some(asset),
             _ => (!asset.trashed).then_some(asset),
@@ -1302,13 +1387,26 @@ impl Aerie {
         let Some(library) = &self.library else {
             return HashSet::new();
         };
+        let signature = database_change_signature(&library.root);
+        let mut unlocked = self.unlocked_folders.iter().cloned().collect::<Vec<_>>();
+        unlocked.sort();
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash as _, Hasher as _};
+        signature.hash(&mut key);
+        unlocked.hash(&mut key);
+        let key = key.finish();
+        if let Some((cached_key, cached)) = self.locked_folder_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return cached.clone();
+        }
         let entries = library.folder_entries().unwrap_or_default();
         let locked_roots = entries
             .iter()
             .filter(|entry| entry.password.is_some())
             .map(|entry| entry.name.clone())
             .collect::<Vec<_>>();
-        entries
+        let locked = entries
             .iter()
             .filter(|entry| {
                 locked_roots.iter().any(|locked| {
@@ -1322,11 +1420,25 @@ impl Aerie {
                     .iter()
                     .any(|unlocked| name == unlocked || name.starts_with(&format!("{unlocked}/")))
             })
-            .collect()
+            .collect::<HashSet<_>>();
+        *self.locked_folder_cache.borrow_mut() = Some((key, locked.clone()));
+        locked
     }
 
     pub(crate) fn folder_is_locked(&self, folder: &str) -> bool {
         self.locked_folder_names().contains(folder)
+    }
+
+    pub(crate) fn folder_path_locked(&self, folder: &str) -> bool {
+        self.locked_folder_names().iter().any(|locked| {
+            folder == locked
+                || folder
+                    .strip_prefix(locked)
+                    .is_some_and(|rest| rest.starts_with('/'))
+                || locked
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
     }
 
     pub(crate) fn open_password_prompt(
@@ -1499,6 +1611,7 @@ impl Aerie {
         if let Some(library) = self.library.as_mut() {
             match library.save_folder_entry(&entry) {
                 Ok(_) => {
+                    self.unlocked_folders.remove(&folder);
                     self.password_folder = None;
                     self.password_status.clear();
                     self.status = format!("Folder password removed · {folder}");
@@ -1511,14 +1624,26 @@ impl Aerie {
     }
 
     pub(crate) fn folder_counts(&self) -> Vec<(String, usize)> {
+        let entries = self
+            .library
+            .as_ref()
+            .map(|library| library.folder_entries().unwrap_or_default())
+            .unwrap_or_default();
+        let locked = self.locked_folder_names();
+        self.folder_counts_with(&entries, &locked)
+    }
+
+    pub(crate) fn folder_counts_with(
+        &self,
+        folder_entries: &[aerie::model::FolderEntry],
+        locked: &HashSet<String>,
+    ) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
-        if let Some(library) = &self.library {
-            for entry in library.folder_entries().unwrap_or_default() {
-                counts.entry(entry.name).or_insert(0);
-            }
+        for entry in folder_entries {
+            counts.entry(entry.name.clone()).or_insert(0);
         }
         for asset in &self.assets {
-            if !asset.trashed {
+            if !asset.trashed && !asset_is_in_locked_folder(asset, locked) {
                 for folder in &asset.folders {
                     *counts.entry(folder.clone()).or_insert(0) += 1;
                 }
@@ -1528,19 +1653,45 @@ impl Aerie {
     }
 
     pub(crate) fn tag_counts(&self) -> Vec<(String, usize)> {
+        let entries = self
+            .library
+            .as_ref()
+            .map(|library| library.tag_entries().unwrap_or_default())
+            .unwrap_or_default();
+        let locked = self.locked_folder_names();
+        self.tag_counts_with(&entries, &locked)
+    }
+
+    pub(crate) fn tag_counts_with(
+        &self,
+        tag_entries: &[aerie::model::TagEntry],
+        locked: &HashSet<String>,
+    ) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
-        if let Some(library) = &self.library {
-            for entry in library.tag_entries().unwrap_or_default() {
-                counts.entry(entry.name).or_insert(0);
+        let mut locked_tags = std::collections::BTreeSet::new();
+        let mut visible_tags = std::collections::BTreeSet::new();
+        for asset in self.assets.iter().filter(|asset| !asset.trashed) {
+            if asset_is_in_locked_folder(asset, locked) {
+                locked_tags.extend(asset.tags.iter().cloned());
+            } else {
+                visible_tags.extend(asset.tags.iter().cloned());
             }
         }
+        let hidden_tags = locked_tags
+            .difference(&visible_tags)
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        for entry in tag_entries {
+            counts.entry(entry.name.clone()).or_insert(0);
+        }
         for asset in &self.assets {
-            if !asset.trashed {
+            if !asset.trashed && !asset_is_in_locked_folder(asset, locked) {
                 for tag in &asset.tags {
                     *counts.entry(tag.clone()).or_insert(0) += 1;
                 }
             }
         }
+        counts.retain(|tag, _| !hidden_tags.contains(tag));
         let mut entries = counts.into_iter().collect::<Vec<_>>();
         entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
         entries
@@ -1548,8 +1699,10 @@ impl Aerie {
 
     pub(crate) fn palette_counts(&self) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::new();
+        let locked = self.locked_folder_names();
         for asset in &self.assets {
             if !asset.trashed
+                && !asset_is_in_locked_folder(asset, &locked)
                 && let Some(color) = asset.palette.first()
             {
                 *counts.entry(color.clone()).or_insert(0) += 1;
@@ -1561,12 +1714,133 @@ impl Aerie {
         colors
     }
 
+    pub(crate) fn apply_loaded_preferences(
+        &mut self,
+        preferences: &Preferences,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = preferences_interface_theme(preferences);
+        set_interface_theme(theme);
+        apply_component_theme(theme.is_dark(), cx);
+        let language = preferences
+            .language
+            .as_deref()
+            .and_then(language_from_name)
+            .unwrap_or_else(system_language);
+        set_interface_language(language);
+        self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
+        self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
+        self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
+        self.exact_rating = preferences.exact_rating;
+        self.card_width = preferences.card_width.unwrap_or(176.0);
+        self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Waterfall);
+        self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
+        self.show_inspector = preferences.show_inspector.unwrap_or(true);
+        self.show_card_names = preferences.show_card_names.unwrap_or(true);
+        self.show_card_metadata = preferences.show_card_metadata.unwrap_or(true);
+        self.include_subfolders = preferences.include_subfolders.unwrap_or(true);
+        self.show_card_annotations = preferences.show_card_annotations.unwrap_or(true);
+        self.show_preview_navigator = preferences.show_preview_navigator.unwrap_or(true);
+        self.thumbnail_background = preferences
+            .thumbnail_background
+            .unwrap_or(ThumbnailBackground::None);
+        self.last_folder = preferences.last_folder.clone();
+        self.selection = preferences
+            .selection
+            .clone()
+            .unwrap_or(SidebarSelection::All);
+        self.filter_panel_open = preferences.filter_panel_open.unwrap_or(false);
+        self.shape_filter = preferences.shape_filter.unwrap_or(ShapeFilter::Any);
+        self.shape_filter_exclude = preferences.shape_filter_exclude.unwrap_or(false);
+        self.annotation_filter = preferences
+            .annotation_filter
+            .unwrap_or(AnnotationFilter::Any);
+        self.font_filter = preferences.font_filter.unwrap_or(FontFilter::Any);
+        self.annotation_filter_exclude = preferences.annotation_filter_exclude.unwrap_or(false);
+        self.advanced_filter_exclude = preferences.advanced_filter_exclude.unwrap_or(false);
+        self.duration_filter = preferences.duration_filter.clone().unwrap_or_default();
+        self.size_filter = preferences.size_filter.clone().unwrap_or_default();
+        self.bpm_filter = preferences.bpm_filter.clone().unwrap_or_default();
+        self.camera_filter = preferences.camera_filter.clone().unwrap_or_default();
+        self.selected_cameras = preferences.selected_cameras.clone().unwrap_or_default();
+        self.note_filter = preferences.note_filter.clone().unwrap_or_default();
+        self.url_filter = preferences.url_filter.clone().unwrap_or_default();
+        self.width_filter = preferences.width_filter.clone().unwrap_or_default();
+        self.height_filter = preferences.height_filter.clone().unwrap_or_default();
+        self.imported_date_filter = preferences.imported_date_filter.clone().unwrap_or_default();
+        self.modified_date_filter = preferences.modified_date_filter.clone().unwrap_or_default();
+        self.search_all = preferences.search_all.unwrap_or(false);
+        self.playback_volume = preferences.playback_volume.unwrap_or(1.0).clamp(0.0, 1.5);
+        self.playback_speed = preferences.playback_speed.unwrap_or(1.0).clamp(0.25, 4.0);
+        self.video_loop = preferences.video_loop.unwrap_or(false);
+        self.selected_color = preferences.selected_color.clone();
+        self.color_accuracy = preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
+        self.preview_grayscale = preferences.preview_grayscale.unwrap_or(false);
+        self.auto_import_enabled = preferences.auto_import_enabled.unwrap_or(false);
+        let local_api_enabled = preferences.local_api_enabled.unwrap_or(false);
+        self.local_api_enabled = local_api_enabled;
+        let _ = api::set_local_api_enabled(local_api_enabled);
+        self.cache_budget_mb = preferences.cache_budget_mb.unwrap_or(1024).clamp(64, 8192);
+        self.collapsed_folders = preferences
+            .collapsed_folders
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.saved_filters = preferences.saved_filters.clone().unwrap_or_default();
+        self.recent_tags = preferences.recent_tags.clone().unwrap_or_default();
+        self.pending_preferences_sync = Some(preferences.clone());
+        self.waterfall_layout_signature.set(0);
+    }
+
+    pub(crate) fn reset_transient_library_state(&mut self) {
+        self.stop_playback();
+        self.preview_open = false;
+        self.slideshow_active = false;
+        self.slideshow_elapsed_ms = 0;
+        self.selected_asset = None;
+        self.selected_assets.clear();
+        self.unlocked_folders.clear();
+        self.password_folder = None;
+        self.password_status.clear();
+        self.ai_search_results.clear();
+        self.ai_search_pending.clear();
+        self.ai_search_generation = self.ai_search_generation.wrapping_add(1);
+        self.quick_search_open = false;
+        self.quick_query.clear();
+        self.asset_context_menu = None;
+        self.asset_context_menu_section = None;
+        self.catalog_context_menu = None;
+        self.preview_grayscale_images.borrow_mut().clear();
+        self.preview_grayscale_pending.borrow_mut().clear();
+        *self.gif_preview_state.borrow_mut() = GifPreviewState::default();
+        self.gif_preview_pending.borrow_mut().clear();
+        self.animated_probe_cache.borrow_mut().clear();
+        *self.text_preview_cache.borrow_mut() = None;
+        *self.similar_duplicate_cache.borrow_mut() = None;
+        self.scan_duplicate_hash_cache = aerie::model::DuplicateHashCache::default();
+        self.card_annotation_counts.borrow_mut().clear();
+        *self.locked_folder_cache.borrow_mut() = None;
+        self.video_directory = None;
+        self.video_frames.clear();
+        self.video_preparing = None;
+        self.pending_video_seek = None;
+        self.video_decode_generation = self.video_decode_generation.wrapping_add(1);
+        *self.video_subtitle_cache.borrow_mut() = (None, Rc::new(Vec::new()));
+        *self.pdf_preview_state.borrow_mut() = (None, 1, None);
+    }
+
     pub(crate) fn reload_assets_if_changed(&mut self, cx: &mut Context<Self>) {
         let Some(library) = self.library.as_ref() else {
             return;
         };
         let signature = database_change_signature(&library.root);
-        if signature != self.library_change_signature {
+        let root_changed = self
+            .library_root
+            .read()
+            .ok()
+            .is_some_and(|shared_root| *shared_root != library.root);
+        if root_changed || signature != self.library_change_signature {
             self.reload_assets(cx);
         }
     }
@@ -1579,62 +1853,17 @@ impl Aerie {
                 .as_ref()
                 .is_none_or(|library| library.root != *shared_root);
             if needs_switch {
-                self.stop_playback();
+                self.reset_transient_library_state();
                 match Library::open(shared_root.clone()) {
                     Ok(library) => {
                         self.library_error = None;
                         let preferences = load_preferences(&library.root);
-                        let theme = preferences_interface_theme(&preferences);
-                        set_interface_theme(theme);
-                        apply_component_theme(theme.is_dark(), cx);
-                        self.sort_mode = preferences.sort_mode.unwrap_or(SortMode::Newest);
-                        self.kind_filter = preferences.kind_filter.unwrap_or(KindFilter::All);
-                        self.minimum_rating = preferences.minimum_rating.unwrap_or(0);
-                        self.exact_rating = preferences.exact_rating;
-                        self.card_width = preferences.card_width.unwrap_or(176.0);
-                        self.layout_mode = preferences.layout_mode.unwrap_or(LayoutMode::Waterfall);
-                        self.auto_import_enabled = preferences.auto_import_enabled.unwrap_or(false);
-                        self.local_api_enabled = preferences.local_api_enabled.unwrap_or(false);
-                        self.cache_budget_mb =
-                            preferences.cache_budget_mb.unwrap_or(1024).clamp(64, 8192);
-                        self.playback_volume =
-                            preferences.playback_volume.unwrap_or(1.0).clamp(0.0, 1.5);
-                        self.playback_speed =
-                            preferences.playback_speed.unwrap_or(1.0).clamp(0.25, 4.0);
-                        self.video_loop = preferences.video_loop.unwrap_or(false);
-                        self.preview_grayscale = preferences.preview_grayscale.unwrap_or(false);
-                        self.thumbnail_background = preferences
-                            .thumbnail_background
-                            .unwrap_or(ThumbnailBackground::None);
-                        self.show_sidebar = preferences.show_sidebar.unwrap_or(true);
-                        self.show_inspector = preferences.show_inspector.unwrap_or(true);
-                        self.show_card_names = preferences.show_card_names.unwrap_or(true);
-                        self.show_card_metadata = preferences.show_card_metadata.unwrap_or(true);
-                        self.include_subfolders = preferences.include_subfolders.unwrap_or(true);
-                        self.show_card_annotations =
-                            preferences.show_card_annotations.unwrap_or(true);
-                        self.selected_color = preferences.selected_color.clone();
-                        self.color_accuracy =
-                            preferences.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
-                        self.selection = preferences
-                            .selection
-                            .clone()
-                            .unwrap_or(SidebarSelection::All);
-                        self.collapsed_folders = preferences
-                            .collapsed_folders
-                            .clone()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .collect();
-                        self.saved_filters = preferences.saved_filters.clone().unwrap_or_default();
-                        self.recent_tags = preferences.recent_tags.clone().unwrap_or_default();
+                        self.apply_loaded_preferences(&preferences, cx);
                         let operation_history = load_operation_history(&library.root);
                         self.quick_history = load_quick_history(&library.root);
                         self.operation_undo = operation_history.undo;
                         self.operation_redo = operation_history.redo;
                         self.library = Some(library);
-                        self.selected_asset = None;
-                        self.selected_assets.clear();
                     }
                     Err(error) => {
                         self.library_error = Some(format!("{error:#}"));
@@ -1651,8 +1880,20 @@ impl Aerie {
                     let count_changed = assets.len() != self.assets.len();
                     self.assets = assets;
                     self.smart_folders = library.smart_folders().unwrap_or_default();
-                    let existing: HashSet<String> =
-                        self.assets.iter().map(|asset| asset.id.clone()).collect();
+                    let locked_folders = self.locked_folder_names();
+                    let visible_count = self
+                        .assets
+                        .iter()
+                        .filter(|asset| {
+                            !asset.trashed && !asset_is_in_locked_folder(asset, &locked_folders)
+                        })
+                        .count();
+                    let existing: HashSet<String> = self
+                        .assets
+                        .iter()
+                        .filter(|asset| !asset_is_in_locked_folder(asset, &locked_folders))
+                        .map(|asset| asset.id.clone())
+                        .collect();
                     self.selected_assets.retain(|id| existing.contains(id));
                     if self
                         .selected_asset
@@ -1660,12 +1901,16 @@ impl Aerie {
                         .is_some_and(|id| !existing.contains(id))
                     {
                         self.selected_asset = None;
+                        if self.preview_open {
+                            self.preview_open = false;
+                            self.slideshow_active = false;
+                        }
                     }
                     if count_changed {
                         self.status = format!(
                             "{} · {} {}",
                             tr("Library updated"),
-                            self.assets.iter().filter(|asset| !asset.trashed).count(),
+                            visible_count,
                             tr("assets")
                         );
                     }
@@ -1673,6 +1918,7 @@ impl Aerie {
                 Err(error) => self.status = format!("Could not reload library: {error:#}"),
             }
         }
+        self.sanitize_loaded_selection();
         *self.search_cache.borrow_mut() = None;
         self.library_change_signature = self
             .library

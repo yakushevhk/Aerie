@@ -578,6 +578,7 @@ struct Aerie {
     similar_duplicate_cache: RefCell<Option<(u64, Vec<Vec<String>>)>>,
     scan_duplicate_hash_cache: aerie::model::DuplicateHashCache,
     card_annotation_counts: RefCell<HashMap<String, (usize, usize)>>,
+    locked_folder_cache: RefCell<Option<(u64, HashSet<String>)>>,
     auto_import_seen: HashMap<PathBuf, (u64, u64)>,
     auto_import_enabled: bool,
     auto_import_running: bool,
@@ -603,20 +604,21 @@ struct Aerie {
 }
 
 fn load_quick_history(root: &std::path::Path) -> Vec<String> {
-    std::fs::read(root.join("quick-search-history.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|query| !query.trim().is_empty())
-        .take(12)
-        .collect()
+    aerie::library::read_json_with_quarantine::<Vec<String>>(
+        &root.join("quick-search-history.json"),
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|query| !query.trim().is_empty())
+    .take(12)
+    .collect()
 }
 
 fn save_quick_history(root: &std::path::Path, history: &[String]) {
-    if let Ok(json) = serde_json::to_vec_pretty(history) {
-        let _ = std::fs::write(root.join("quick-search-history.json"), json);
-    }
+    let _ = aerie::library::write_json_atomic(
+        &root.join("quick-search-history.json"),
+        &history.to_vec(),
+    );
 }
 
 fn database_change_signature(root: &std::path::Path) -> u64 {
@@ -676,8 +678,12 @@ fn asset_bookmark_url(asset: &Asset) -> Option<String> {
     {
         for line in contents.lines() {
             let line = line.trim();
-            if line.len() > 4 && line[..4].eq_ignore_ascii_case("url=") {
-                let url = line[4..].trim();
+            if line
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("url="))
+                && let Some(rest) = line.get(4..)
+            {
+                let url = rest.trim();
                 if url.starts_with("http://") || url.starts_with("https://") {
                     return Some(url.to_string());
                 }
@@ -1303,7 +1309,7 @@ impl Aerie {
             .as_ref()
             .map(|library| database_change_signature(&library.root))
             .unwrap_or(0);
-        Self {
+        let mut app = Self {
             library,
             library_error,
             library_root,
@@ -1489,6 +1495,7 @@ impl Aerie {
             similar_duplicate_cache: RefCell::new(None),
             scan_duplicate_hash_cache: aerie::model::DuplicateHashCache::default(),
             card_annotation_counts: RefCell::new(HashMap::new()),
+            locked_folder_cache: RefCell::new(None),
             auto_import_seen: HashMap::new(),
             auto_import_enabled: preferences.auto_import_enabled.unwrap_or(false),
             auto_import_running: false,
@@ -1526,7 +1533,9 @@ impl Aerie {
                 modified_date_filter_events,
                 shortcut_filter_events,
             ],
-        }
+        };
+        app.sanitize_loaded_selection();
+        app
     }
 
     fn save_preferences(&self) {
@@ -1587,21 +1596,32 @@ impl Aerie {
                 saved_filters: Some(self.saved_filters.clone()),
                 recent_tags: Some(self.recent_tags.clone()),
             };
-            if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
-                let _ = std::fs::write(library.root.join("preferences.json"), json);
-            }
+            let _ = aerie::library::write_json_atomic(
+                &library.root.join("preferences.json"),
+                &preferences,
+            );
         }
     }
 
-    fn persist_operation_history(&self) {
+    fn persist_operation_history(&mut self) {
+        const OPERATION_HISTORY_LIMIT: usize = 64;
+        if self.operation_undo.len() > OPERATION_HISTORY_LIMIT {
+            let excess = self.operation_undo.len() - OPERATION_HISTORY_LIMIT;
+            self.operation_undo.drain(..excess);
+        }
+        if self.operation_redo.len() > OPERATION_HISTORY_LIMIT {
+            let excess = self.operation_redo.len() - OPERATION_HISTORY_LIMIT;
+            self.operation_redo.drain(..excess);
+        }
         if let Some(library) = &self.library {
             let history = StoredOperationHistory {
                 undo: self.operation_undo.clone(),
                 redo: self.operation_redo.clone(),
             };
-            if let Ok(json) = serde_json::to_vec(&history) {
-                let _ = std::fs::write(library.root.join("operation-history.json"), json);
-            }
+            let _ = aerie::library::write_json_atomic(
+                &library.root.join("operation-history.json"),
+                &history,
+            );
         }
     }
 }
@@ -1881,10 +1901,11 @@ fn main() {
 }
 
 fn load_preferences(root: &std::path::Path) -> Preferences {
-    std::fs::read(root.join("preferences.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let mut preferences =
+        aerie::library::read_json_with_quarantine::<Preferences>(&root.join("preferences.json"))
+            .unwrap_or_default();
+    preferences.normalize();
+    preferences
 }
 
 fn unique_export_path(directory: &std::path::Path, name: &str) -> PathBuf {

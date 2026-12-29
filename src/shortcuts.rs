@@ -108,10 +108,7 @@ pub fn shortcut_overrides_path() -> PathBuf {
 
 pub fn shortcut_overrides() -> HashMap<String, String> {
     let path = shortcut_overrides_path();
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
+    aerie::library::read_json_with_quarantine::<serde_json::Map<String, serde_json::Value>>(&path)
         .map(|object| {
             object
                 .iter()

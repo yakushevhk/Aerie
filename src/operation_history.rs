@@ -31,8 +31,18 @@ pub(crate) struct StoredOperationHistory {
 }
 
 pub(crate) fn load_operation_history(root: &std::path::Path) -> StoredOperationHistory {
-    std::fs::read(root.join("operation-history.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    const OPERATION_HISTORY_LIMIT: usize = 64;
+    let mut history = aerie::library::read_json_with_quarantine::<StoredOperationHistory>(
+        &root.join("operation-history.json"),
+    )
+    .unwrap_or_default();
+    if history.undo.len() > OPERATION_HISTORY_LIMIT {
+        let excess = history.undo.len() - OPERATION_HISTORY_LIMIT;
+        history.undo.drain(..excess);
+    }
+    if history.redo.len() > OPERATION_HISTORY_LIMIT {
+        let excess = history.redo.len() - OPERATION_HISTORY_LIMIT;
+        history.redo.drain(..excess);
+    }
+    history
 }

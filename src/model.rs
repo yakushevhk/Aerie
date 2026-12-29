@@ -901,15 +901,21 @@ fn compare_option_number(actual: Option<f64>, op: &str, expected: &str) -> bool 
 }
 
 fn parse_hex_color(value: &str) -> Option<(f32, f32, f32)> {
-    let value = value.trim_start_matches('#');
-    if value.len() < 6 {
+    let [red, green, blue] = parse_hex_bytes(value)?;
+    Some((red as f32, green as f32, blue as f32))
+}
+
+fn parse_hex_bytes(value: &str) -> Option<[u8; 3]> {
+    let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
+    let bytes = value.as_bytes();
+    if bytes.len() < 6 || !bytes[..6].iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    Some((
-        u8::from_str_radix(&value[0..2], 16).ok()? as f32,
-        u8::from_str_radix(&value[2..4], 16).ok()? as f32,
-        u8::from_str_radix(&value[4..6], 16).ok()? as f32,
-    ))
+    let channel = |offset: usize| {
+        let text = std::str::from_utf8(&bytes[offset..offset + 2]).ok()?;
+        u8::from_str_radix(text, 16).ok()
+    };
+    Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
 fn color_distance(a: &str, b: &str) -> f32 {
@@ -1166,11 +1172,7 @@ fn parse_hex_rgb(color: &str) -> Option<[u8; 3]> {
     if color.len() != 6 {
         return None;
     }
-    Some([
-        u8::from_str_radix(&color[0..2], 16).ok()?,
-        u8::from_str_radix(&color[2..4], 16).ok()?,
-        u8::from_str_radix(&color[4..6], 16).ok()?,
-    ])
+    parse_hex_bytes(color)
 }
 
 pub fn date_query_match(date: DateTime<Utc>, query: &str) -> bool {
@@ -1492,6 +1494,8 @@ mod tests {
 
     #[test]
     fn palette_color_matching_uses_similarity() {
+        assert_eq!(parse_hex_color("#a€bc"), None);
+        assert_eq!(parse_hex_rgb("#12ab9f"), Some([18, 171, 159]));
         let mut asset = Asset {
             id: "asset".into(),
             name: "asset.png".into(),

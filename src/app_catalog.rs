@@ -1,6 +1,24 @@
 use crate::*;
 
 impl Aerie {
+    fn reject_locked_folder_action(
+        &mut self,
+        folders: &[&str],
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(folder) = folders
+            .iter()
+            .find(|folder| !folder.trim().is_empty() && self.folder_path_locked(folder))
+        {
+            self.status = format!("{action} locked folder requires unlocking first · {folder}");
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn create_smart_folder(&mut self, cx: &mut Context<Self>) {
         let name = self.smart_name_input.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -50,19 +68,37 @@ impl Aerie {
             .iter()
             .flat_map(|condition| condition.rules.clone())
             .collect::<Vec<_>>();
+        let folder_id = self
+            .editing_smart_folder
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let parent_id = if self.smart_parent_index == 0 {
+            None
+        } else {
+            self.smart_folders
+                .get(self.smart_parent_index - 1)
+                .map(|folder| folder.id.clone())
+        };
+        if let Some(parent) = parent_id.as_deref() {
+            let mut cursor = Some(parent.to_string());
+            let mut visited = std::collections::HashSet::new();
+            while let Some(current) = cursor {
+                if current == folder_id || !visited.insert(current.clone()) {
+                    self.status = "Smart folder parent would create a cycle".into();
+                    cx.notify();
+                    return;
+                }
+                cursor = self
+                    .smart_folders
+                    .iter()
+                    .find(|folder| folder.id == current)
+                    .and_then(|folder| folder.parent.clone());
+            }
+        }
         let folder = SmartFolder {
-            id: self
-                .editing_smart_folder
-                .clone()
-                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+            id: folder_id,
             name,
-            parent: if self.smart_parent_index == 0 {
-                None
-            } else {
-                self.smart_folders
-                    .get(self.smart_parent_index - 1)
-                    .map(|folder| folder.id.clone())
-            },
+            parent: parent_id,
             match_any: conditions
                 .first()
                 .is_some_and(|condition| condition.match_mode == "OR"),
@@ -100,6 +136,9 @@ impl Aerie {
         let SidebarSelection::Folder(folder) = self.selection.clone() else {
             return;
         };
+        if self.reject_locked_folder_action(&[&folder], "Reorder", cx) {
+            return;
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.move_folder(&folder, direction) {
@@ -123,6 +162,16 @@ impl Aerie {
             cx.notify();
             return;
         }
+        let resolved_new = if new_name.contains('/') {
+            new_name.clone()
+        } else if let Some((parent, _)) = old_name.rsplit_once('/') {
+            format!("{parent}/{new_name}")
+        } else {
+            new_name.clone()
+        };
+        if self.reject_locked_folder_action(&[&old_name, &resolved_new], "Rename", cx) {
+            return;
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.rename_folder(&old_name, &new_name) {
@@ -138,6 +187,7 @@ impl Aerie {
                     self.status = format!("Folder renamed · {resolved}");
                     self.new_folder_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Folder rename failed: {error:#}"),
@@ -155,6 +205,14 @@ impl Aerie {
             return;
         };
         let parent = self.new_folder_input.read(cx).value().trim().to_string();
+        let destination = if parent.is_empty() {
+            folder.rsplit('/').next().unwrap_or(&folder).to_string()
+        } else {
+            format!("{parent}/{}", folder.rsplit('/').next().unwrap_or(&folder))
+        };
+        if self.reject_locked_folder_action(&[&folder, &parent, &destination], "Move", cx) {
+            return;
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.move_folder_under(&folder, &parent) {
@@ -182,6 +240,9 @@ impl Aerie {
             cx.notify();
             return;
         }
+        if self.reject_locked_folder_action(&[&source, &target], "Merge", cx) {
+            return;
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.merge_folders(&source, &target) {
@@ -190,6 +251,7 @@ impl Aerie {
                     self.status = format!("Folder merged · {source} → {target}");
                     self.new_folder_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Folder merge failed: {error:#}"),
@@ -202,12 +264,16 @@ impl Aerie {
         let SidebarSelection::Folder(folder) = self.selection.clone() else {
             return;
         };
+        if self.reject_locked_folder_action(&[&folder], "Delete", cx) {
+            return;
+        }
         self.push_catalog_history(&["folder_entries", "quick_access"]);
         if let Some(library) = self.library.as_mut() {
             match library.delete_folder(&folder) {
                 Ok(()) => {
                     self.selection = SidebarSelection::All;
                     self.status = format!("Folder removed · {folder}");
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Folder delete failed: {error:#}"),
@@ -226,6 +292,7 @@ impl Aerie {
                 Ok(()) => {
                     self.selection = SidebarSelection::All;
                     self.status = "Smart folder removed".into();
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Smart folder delete failed: {error:#}"),
@@ -240,6 +307,16 @@ impl Aerie {
             return;
         }
         if let Some((folder_name, tag_text)) = name.split_once("::") {
+            let folder_name = folder_name.trim().trim_matches('/');
+            if folder_name.is_empty()
+                || self.reject_locked_folder_action(&[folder_name], "Edit", cx)
+            {
+                if folder_name.is_empty() {
+                    self.status = "Folder name is empty".into();
+                    cx.notify();
+                }
+                return;
+            }
             self.push_catalog_history(&["folder_entries", "quick_access"]);
             if let Some(library) = self.library.as_mut() {
                 let folder_name = folder_name.trim().trim_matches('/').to_string();
@@ -286,6 +363,9 @@ impl Aerie {
             return;
         }
         if let Some((old_name, new_name)) = name.split_once("->") {
+            if self.reject_locked_folder_action(&[old_name.trim(), new_name.trim()], "Rename", cx) {
+                return;
+            }
             self.push_catalog_history(&["folder_entries", "quick_access"]);
             if let Some(library) = self.library.as_mut() {
                 match library.rename_folder(old_name.trim(), new_name.trim()) {
@@ -393,6 +473,7 @@ impl Aerie {
                     self.status = format!("Tag renamed · {new_name}");
                     self.new_tag_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Tag rename failed: {error:#}"),
@@ -419,6 +500,7 @@ impl Aerie {
                     self.status = format!("Tag merged · {source} → {target}");
                     self.new_tag_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Tag merge failed: {error:#}"),
@@ -437,6 +519,7 @@ impl Aerie {
                 Ok(()) => {
                     self.selection = SidebarSelection::All;
                     self.status = format!("Tag removed · {tag}");
+                    self.save_preferences();
                     self.reload_assets(cx);
                 }
                 Err(error) => self.status = format!("Tag delete failed: {error:#}"),
@@ -484,6 +567,7 @@ impl Aerie {
                 Ok(_) => {
                     self.selection = SidebarSelection::All;
                     self.status = "Tag group removed".into();
+                    self.save_preferences();
                 }
                 Err(error) => self.status = format!("Remove tag group failed: {error:#}"),
             }

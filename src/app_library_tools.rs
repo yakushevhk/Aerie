@@ -250,6 +250,19 @@ impl Aerie {
     }
 
     pub(crate) fn restore_library(&mut self, cx: &mut Context<Self>) {
+        let operation_active = self.import_control.is_some()
+            || self.backup_control.is_some()
+            || self.export_control.is_some()
+            || self.archive_export_control.is_some()
+            || self.bundle_export_control.is_some()
+            || self.auto_import_running;
+        if operation_active {
+            self.status =
+                "Wait for active import, backup, export, or auto-import work before restoring"
+                    .into();
+            cx.notify();
+            return;
+        }
         if let Some(backup) = self.pending_restore.take() {
             let Some(root) = self.library.as_ref().map(|library| library.root.clone()) else {
                 self.status = "Library is not available".into();
@@ -266,11 +279,12 @@ impl Aerie {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 this.update(cx, |app, cx| {
-                    app.status = match result {
+                    let status = match result {
                         Ok(()) => "Library restored from verified backup".into(),
                         Err(error) => format!("Restore failed: {error:#}"),
                     };
                     app.reload_assets(cx);
+                    app.status = status;
                     cx.notify();
                 })
                 .ok();

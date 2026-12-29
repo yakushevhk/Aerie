@@ -9,7 +9,13 @@ async function storedConnection() {
       headers: { authorization: `Bearer ${stored.aerieToken}` },
     });
     if (check.ok) return { base: stored.aerieApiBase, token: stored.aerieToken };
-  } catch {}
+    const payload = await check.json().catch(() => ({}));
+    if (check.status === 403 && /disabled/i.test(payload.message || "")) {
+      throw new Error("Local API is disabled in Aerie → Library tools");
+    }
+  } catch (error) {
+    if (error && /disabled in Aerie/i.test(error.message || "")) throw error;
+  }
   await chrome.storage.local.remove(["aerieApiBase", "aerieToken"]);
   return undefined;
 }

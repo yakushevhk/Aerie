@@ -23,7 +23,15 @@ async function storedConnection() {
       headers: { authorization: `Bearer ${stored.aerieToken}` },
     });
     if (check.ok) return { base: stored.aerieApiBase, token: stored.aerieToken };
-  } catch {}
+    const payload = await check.json().catch(() => ({}));
+    if (check.status === 403 && /disabled/i.test(payload.message || "")) {
+      const error = new Error("Local API is disabled in Aerie → Library tools");
+      error.apiDisabled = true;
+      throw error;
+    }
+  } catch (error) {
+    if (error && error.apiDisabled) throw error;
+  }
   await chrome.storage.local.remove(["aerieApiBase", "aerieToken"]);
   return undefined;
 }
@@ -338,6 +346,12 @@ async function saveDroppedData(dataTransfer) {
   }
   if (!target) throw new Error("Drop an http(s) image URL, link or text URL");
   const tab = await activeTab();
+  try {
+    target = new URL(target, tab.url).href;
+  } catch {
+    throw new Error("Dropped URL is not a valid link");
+  }
+  if (!/^https?:\/\//i.test(target)) throw new Error("Drop an http(s) image URL, link or text URL");
   status("Saving dropped item…");
   if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|$)/i.test(target)) {
     await post("/api/item/addFromURL", { url: target, websiteUrl: tab.url || "" });
@@ -358,7 +372,13 @@ async function checkApi() {
     status("Connected to local Aerie");
   } catch (error) {
     document.getElementById("pairing").style.display = "block";
-    status(error.message.includes("Pair the extension") ? error.message : "Aerie is not running or pairing was refused");
+    status(
+      error.message.includes("Pair the extension")
+        ? error.message
+        : error.message.includes("disabled")
+          ? "Local API is disabled in Aerie → Library tools"
+          : "Aerie is not running or pairing was refused",
+    );
   }
 }
 

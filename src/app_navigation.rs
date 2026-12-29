@@ -230,10 +230,12 @@ impl Aerie {
                     self.selected_assets.insert(anchor);
                 }
             }
-            if !self.selected_assets.remove(&id) {
+            if self.selected_assets.remove(&id) {
+                self.selected_asset = self.selected_assets.iter().next().cloned();
+            } else {
                 self.selected_assets.insert(id.clone());
+                self.selected_asset = Some(id);
             }
-            self.selected_asset = Some(id);
         } else {
             self.selected_assets.clear();
             self.selected_asset = Some(id);

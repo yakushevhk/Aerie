@@ -1,6 +1,17 @@
 use crate::*;
 
 impl Aerie {
+    pub(crate) fn modal_escape_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key.eq_ignore_ascii_case("escape") {
+            self.close_top_modal(window, cx);
+        }
+    }
+
     pub(crate) fn on_toggle_filter_panel(
         &mut self,
         _: &ToggleFilterPanel,
@@ -413,28 +424,32 @@ impl Aerie {
             self.open_password_prompt(folder.clone(), window, cx);
             self.status = format!("Unlock folder · {folder}");
         } else {
-            let protected = self.library.as_ref().is_some_and(|library| {
-                library
-                    .folder_entries()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|entry| entry.name == folder && entry.password.is_some())
-            });
-            if protected {
+            let entries = self
+                .library
+                .as_ref()
+                .map(|library| library.folder_entries().unwrap_or_default())
+                .unwrap_or_default();
+            let protected_root = aerie::folder_security::resolve_lock_root(&entries, &folder)
+                .filter(|root| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.name == *root && entry.password.is_some())
+                });
+            if let Some(root) = protected_root {
                 let unlocked = self
                     .unlocked_folders
                     .iter()
                     .filter(|unlocked| {
-                        &folder == *unlocked
-                            || folder.starts_with(&format!("{unlocked}/"))
-                            || unlocked.starts_with(&format!("{folder}/"))
+                        *unlocked == &root
+                            || root.starts_with(&format!("{unlocked}/"))
+                            || unlocked.starts_with(&format!("{root}/"))
                     })
                     .cloned()
                     .collect::<Vec<_>>();
                 for unlocked in unlocked {
                     self.unlocked_folders.remove(&unlocked);
                 }
-                self.status = format!("Folder locked · {folder}");
+                self.status = format!("Folder locked · {root}");
                 self.reload_assets(cx);
             } else {
                 self.open_password_prompt(folder.clone(), window, cx);

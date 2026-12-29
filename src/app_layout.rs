@@ -1,3 +1,4 @@
+use crate::app_library_state::asset_is_in_locked_folder;
 use crate::*;
 use gpui_base::FocusTrapElement;
 
@@ -230,18 +231,24 @@ impl Aerie {
     }
 
     pub(crate) fn compact_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let total = self.assets.iter().filter(|asset| !asset.trashed).count();
-        let unfiled = self
+        let locked_folders = self.locked_folder_names();
+        let visible_assets = self
             .assets
             .iter()
+            .filter(|asset| !asset_is_in_locked_folder(asset, &locked_folders));
+        let total = visible_assets
+            .clone()
+            .filter(|asset| !asset.trashed)
+            .count();
+        let unfiled = visible_assets
+            .clone()
             .filter(|asset| !asset.trashed && asset.folders.is_empty())
             .count();
-        let untagged = self
-            .assets
-            .iter()
+        let untagged = visible_assets
+            .clone()
             .filter(|asset| !asset.trashed && asset.tags.is_empty())
             .count();
-        let trash = self.assets.iter().filter(|asset| asset.trashed).count();
+        let trash = visible_assets.filter(|asset| asset.trashed).count();
         let russian = interface_language().name() == "RU";
         let labels = if russian {
             ("Все", "Б/п", "Б/т", "Слч", "Кор")
@@ -351,25 +358,28 @@ impl Aerie {
     }
 
     fn sidebar_impl(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
-        let total = self.assets.iter().filter(|asset| !asset.trashed).count();
-        let unfiled = self
+        let locked_folders = self.locked_folder_names();
+        let visible_assets = self
             .assets
+            .iter()
+            .filter(|asset| !asset_is_in_locked_folder(asset, &locked_folders))
+            .collect::<Vec<_>>();
+        let total = visible_assets.iter().filter(|asset| !asset.trashed).count();
+        let unfiled = visible_assets
             .iter()
             .filter(|asset| !asset.trashed && asset.folders.is_empty())
             .count();
-        let untagged = self
-            .assets
+        let untagged = visible_assets
             .iter()
             .filter(|asset| !asset.trashed && asset.tags.is_empty())
             .count();
-        let trash = self.assets.iter().filter(|asset| asset.trashed).count();
+        let trash = visible_assets.iter().filter(|asset| asset.trashed).count();
         let duplicate_hashes = self.duplicate_hashes();
         let smart_rows: Vec<_> = self
             .smart_folders
             .iter()
             .map(|folder| {
-                let count = self
-                    .assets
+                let count = visible_assets
                     .iter()
                     .filter(|asset| {
                         !asset.trashed
@@ -387,27 +397,28 @@ impl Aerie {
                 )
             })
             .collect();
-        let folders = self.folder_counts();
-        let folder_tree = folders.clone();
-        let tags = self.tag_counts();
-        let starred_tags: HashSet<String> = self
+        let folder_entries = self
+            .library
+            .as_ref()
+            .and_then(|library| library.folder_entries().ok())
+            .unwrap_or_default();
+        let tag_entries = self
             .library
             .as_ref()
             .and_then(|library| library.tag_entries().ok())
-            .unwrap_or_default()
-            .into_iter()
+            .unwrap_or_default();
+        let folders = self.folder_counts_with(&folder_entries, &locked_folders);
+        let folder_tree = folders.clone();
+        let tags = self.tag_counts_with(&tag_entries, &locked_folders);
+        let starred_tags: HashSet<String> = tag_entries
+            .iter()
             .filter(|entry| entry.starred)
-            .map(|entry| entry.name)
+            .map(|entry| entry.name.clone())
             .collect();
         let tag_groups = self
             .library
             .as_ref()
             .and_then(|library| library.tag_groups().ok())
-            .unwrap_or_default();
-        let folder_entries = self
-            .library
-            .as_ref()
-            .and_then(|library| library.folder_entries().ok())
             .unwrap_or_default();
         let quick_rows: Vec<(String, usize, SidebarSelection, Option<PathBuf>)> = self
             .library
@@ -431,7 +442,11 @@ impl Aerie {
                                     entry.name.clone(),
                                     count,
                                     SidebarSelection::Folder(entry.name.clone()),
-                                    self.folder_cover_path(&entry.name),
+                                    self.folder_cover_path_with(
+                                        &entry.name,
+                                        &folder_entries,
+                                        &locked_folders,
+                                    ),
                                 )
                             })
                     }
@@ -978,7 +993,7 @@ impl Aerie {
                                     let row_id = SharedString::from(format!("folder-row-{index}"));
                                     let depth = folder.matches('/').count();
                                     let base_label = folder.rsplit('/').next().unwrap_or(&folder);
-                                    let label = if self.folder_is_locked(&folder) {
+                                    let label = if locked_folders.contains(&folder) {
                                         format!("{base_label} [locked]")
                                     } else {
                                         base_label.to_string()
@@ -993,7 +1008,11 @@ impl Aerie {
                                         count,
                                         SidebarSelection::Folder(folder.clone()),
                                         depth,
-                                        self.folder_cover_path(&folder),
+                                        self.folder_cover_path_with(
+                                            &folder,
+                                            &folder_entries,
+                                            &locked_folders,
+                                        ),
                                         None,
                                         cx,
                                     );
@@ -1195,6 +1214,10 @@ impl Aerie {
                                             .iter()
                                             .filter(|asset| {
                                                 !asset.trashed
+                                                    && !asset_is_in_locked_folder(
+                                                        asset,
+                                                        &locked_folders,
+                                                    )
                                                     && group
                                                         .tags
                                                         .iter()
@@ -1232,12 +1255,22 @@ impl Aerie {
             .into_any_element()
     }
 
-    pub(crate) fn folder_cover_path(&self, folder_name: &str) -> Option<PathBuf> {
-        let entries = self.library.as_ref()?.folder_entries().ok()?;
-        let entry = entries.iter().find(|entry| entry.name == folder_name);
+    pub(crate) fn folder_cover_path_with(
+        &self,
+        folder_name: &str,
+        folder_entries: &[aerie::model::FolderEntry],
+        locked_folders: &HashSet<String>,
+    ) -> Option<PathBuf> {
+        if locked_folders.contains(folder_name) {
+            return None;
+        }
+        let entry = folder_entries
+            .iter()
+            .find(|entry| entry.name == folder_name);
         if let Some(asset) = entry
             .and_then(|entry| entry.cover_id.as_ref())
             .and_then(|cover_id| self.assets.iter().find(|asset| asset.id == *cover_id))
+            .filter(|asset| !asset_is_in_locked_folder(asset, locked_folders))
         {
             return asset
                 .thumbnail_path
@@ -1248,6 +1281,7 @@ impl Aerie {
             .iter()
             .find(|asset| {
                 !asset.trashed
+                    && !asset_is_in_locked_folder(asset, locked_folders)
                     && asset.folders.iter().any(|folder| {
                         folder == folder_name || folder.starts_with(&format!("{folder_name}/"))
                     })
@@ -2017,15 +2051,21 @@ impl Aerie {
         ] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.saved_filter_status.clear();
+        if self.status.starts_with("Applied saved filter") {
+            self.status = "Filters cleared".into();
+        }
         self.save_preferences();
         cx.notify();
     }
 
     pub(crate) fn advanced_filter_controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let locked_folders = self.locked_folder_names();
         let mut camera_counts: BTreeMap<String, usize> = BTreeMap::new();
         for camera in self
             .assets
             .iter()
+            .filter(|asset| !asset.trashed && !asset_is_in_locked_folder(asset, &locked_folders))
             .filter_map(|asset| asset.camera.as_deref())
         {
             let camera = camera.trim();
@@ -3360,10 +3400,16 @@ impl Aerie {
         let folder_suggestions = if folder_query.is_empty() {
             Vec::new()
         } else {
+            let locked_folders = self.locked_folder_names();
             self.folder_counts()
                 .into_iter()
                 .filter(|(folder, _)| {
-                    folder.to_lowercase().contains(&folder_query)
+                    !locked_folders.iter().any(|locked| {
+                        folder == locked
+                            || folder
+                                .strip_prefix(locked)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    }) && folder.to_lowercase().contains(&folder_query)
                         && !asset.folders.iter().any(|existing| existing == folder)
                 })
                 .take(4)
@@ -3660,16 +3706,18 @@ impl Aerie {
                                     .secondary()
                                     .xsmall()
                                     .label(tr("Add"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.add_folder(window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("move-folder")
                                     .outline()
                                     .xsmall()
                                     .label(tr("Move"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.move_to_folder(cx)),
-                                    ),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.move_to_folder(window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("copy-folders")
