@@ -936,6 +936,14 @@ impl Aerie {
                                     this.rename_selected_folder(window, cx)
                                 }))
                                 .into_any_element(),
+                            Button::new("move-folder-into-input")
+                                .ghost()
+                                .xsmall()
+                                .label(tr("Move into input"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.move_selected_folder_into_input(window, cx)
+                                }))
+                                .into_any_element(),
                             Button::new("merge-selected-folder")
                                 .ghost()
                                 .xsmall()
@@ -2357,6 +2365,9 @@ impl Aerie {
         self.shortcut_input.update(cx, |input, cx| {
             input.set_placeholder("ctrl-shift-c, alt-1, space…", window, cx)
         });
+        self.saved_filter_name_input.update(cx, |input, cx| {
+            input.set_placeholder(tr("Filter name"), window, cx)
+        });
     }
 
     pub(crate) fn active_filter_pills_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3328,7 +3339,12 @@ impl Aerie {
             .unwrap_or_default();
         let tag_query = self.tag_input.read(cx).value().trim().to_lowercase();
         let tag_suggestions = if tag_query.is_empty() {
-            Vec::new()
+            self.recent_tags
+                .iter()
+                .filter(|tag| !asset.tags.iter().any(|existing| existing == *tag))
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
         } else {
             self.tag_counts()
                 .into_iter()
@@ -3503,6 +3519,15 @@ impl Aerie {
                     .child(section_label(tr("Tags")))
                     .child(self.editable_badges(asset.tags.clone(), true, 0xe8eefc, 0x1d4fbe, cx))
                     .child(Input::new(&self.tag_input).small())
+                    .children(
+                        (tag_query.is_empty() && !tag_suggestions.is_empty()).then(|| {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(th(0x626873, 0xa3a9b4)))
+                                .child(tr("Recent tags"))
+                                .into_any_element()
+                        }),
+                    )
                     .child(
                         h_flex()
                             .gap_1()
@@ -3552,7 +3577,9 @@ impl Aerie {
                                     .secondary()
                                     .xsmall()
                                     .label(tr("Add"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.add_tag(cx))),
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.add_tag(window, cx)),
+                                    ),
                             )
                             .child(
                                 Button::new("copy-tags")

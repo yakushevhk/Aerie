@@ -355,11 +355,24 @@ impl Aerie {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
-    pub(crate) fn add_tag(&mut self, cx: &mut Context<Self>) {
+    fn record_recent_tag(&mut self, tag: &str) {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return;
+        }
+        self.recent_tags
+            .retain(|existing| !existing.eq_ignore_ascii_case(tag));
+        self.recent_tags.insert(0, tag.to_string());
+        self.recent_tags.truncate(12);
+        self.save_preferences();
+    }
+
+    pub(crate) fn add_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tag = self.tag_input.read(cx).value().trim().to_string();
         if tag.is_empty() {
             return;
         }
+        self.record_recent_tag(&tag);
         self.mutate_selected(cx, |asset| {
             if !asset
                 .tags
@@ -370,9 +383,13 @@ impl Aerie {
                 asset.tags.sort();
             }
         });
+        self.tag_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
     }
 
     pub(crate) fn add_tag_value(&mut self, tag: String, cx: &mut Context<Self>) {
+        self.record_recent_tag(&tag);
         self.mutate_selected(cx, |asset| {
             if !asset
                 .tags
@@ -1827,6 +1844,10 @@ impl Aerie {
                                         .unwrap_or_default()
                                         .into_iter()
                                         .collect();
+                                    app.saved_filters =
+                                        preferences.saved_filters.clone().unwrap_or_default();
+                                    app.recent_tags =
+                                        preferences.recent_tags.clone().unwrap_or_default();
                                     app.filter_panel_open =
                                         preferences.filter_panel_open.unwrap_or(false);
                                     app.shape_filter =

@@ -80,6 +80,112 @@ impl Aerie {
                                     v_flex()
                                         .w_full()
                                         .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .w_full()
+                                                .gap_2()
+                                                .p_3()
+                                                .rounded_lg()
+                                                .bg(rgb(th(0xf6f7f9, 0x2c3038)))
+                                                .border_1()
+                                                .border_color(rgb(th(0xe4e6eb, 0x3a3e47)))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(tr("Saved filters")),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .child(Input::new(&self.saved_filter_name_input).small()),
+                                                        )
+                                                        .child(
+                                                            Button::new("save-current-filter")
+                                                                .outline()
+                                                                .xsmall()
+                                                                .label(tr("Save current filter"))
+                                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                                    this.save_current_saved_filter(window, cx)
+                                                                })),
+                                                        ),
+                                                )
+                                                .children(if self.saved_filters.is_empty() {
+                                                    vec![
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgb(th(0x6c737f, 0x9aa1ad)))
+                                                            .child(tr("No saved filters yet"))
+                                                            .into_any_element(),
+                                                    ]
+                                                } else {
+                                                    self.saved_filters
+                                                        .iter()
+                                                        .enumerate()
+                                                        .map(|(index, filter)| {
+                                                            let apply_id = filter.id.clone();
+                                                            let delete_id = filter.id.clone();
+                                                            h_flex()
+                                                                .w_full()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap_2()
+                                                                .child(
+                                                                    Button::new((
+                                                                        "saved-filter-apply",
+                                                                        index,
+                                                                    ))
+                                                                    .ghost()
+                                                                    .xsmall()
+                                                                    .label(filter.name.clone())
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, window, cx| {
+                                                                            this.apply_saved_filter(
+                                                                                &apply_id,
+                                                                                window,
+                                                                                cx,
+                                                                            )
+                                                                        },
+                                                                    )),
+                                                                )
+                                                                .child(
+                                                                    Button::new((
+                                                                        "saved-filter-delete",
+                                                                        index,
+                                                                    ))
+                                                                    .ghost()
+                                                                    .xsmall()
+                                                                    .label("×")
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.delete_saved_filter(
+                                                                                &delete_id,
+                                                                                cx,
+                                                                            )
+                                                                        },
+                                                                    )),
+                                                                )
+                                                                .into_any_element()
+                                                        })
+                                                        .collect::<Vec<_>>()
+                                                })
+                                                .children(if self.saved_filter_status.is_empty() {
+                                                    Vec::new()
+                                                } else {
+                                                    vec![
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgb(th(0x3866b8, 0x8fb5ff)))
+                                                            .child(self.saved_filter_status.clone())
+                                                            .into_any_element(),
+                                                    ]
+                                                }),
+                                        )
                                         .children(self.advanced_filter_controls(cx)),
                                 ),
                         )

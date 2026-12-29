@@ -452,6 +452,13 @@ pub fn tr(english: &'static str) -> &'static str {
         "Previous quick-search result" => "Предыдущий результат быстрого поиска",
         "Next quick-search result" => "Следующий результат быстрого поиска",
         "Another shortcut" => "Другой ярлык",
+        "Saved filters" => "Сохранённые фильтры",
+        "Save current filter" => "Сохранить текущий фильтр",
+        "Filter name" => "Название фильтра",
+        "No saved filters yet" => "Сохранённых фильтров пока нет",
+        "Move into input" => "Переместить в указанную",
+        "Recent tags" => "Недавние теги",
+        "Alt+wheel focus zoom" => "Alt+колесо — масштаб к курсору",
         _ => english,
     }
 }

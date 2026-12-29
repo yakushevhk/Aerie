@@ -228,6 +228,51 @@ impl Aerie {
         self.set_preview_zoom(zoom, window, cx, true);
     }
 
+    pub(crate) fn zoom_preview_at_position(
+        &mut self,
+        factor: f32,
+        cursor: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(asset) = self.selected().cloned() else {
+            return;
+        };
+        if !asset.is_image() {
+            return;
+        }
+        let Some(bounds) = *self.preview_image_bounds.borrow() else {
+            self.adjust_preview_zoom(factor, window, cx);
+            return;
+        };
+        let viewport = window.viewport_size();
+        let (fit_scale, preview_width, preview_height) =
+            preview_image_metrics(&asset, viewport.width.as_f32(), viewport.height.as_f32());
+        let source_width = asset.width.unwrap_or(1).max(1) as f32;
+        let source_height = asset.height.unwrap_or(1).max(1) as f32;
+        let old_scale = (fit_scale * self.preview_zoom).max(0.0001);
+        let old_center_x = (preview_width - source_width * old_scale).max(0.0) / 2.0;
+        let old_center_y = (preview_height - source_height * old_scale).max(0.0) / 2.0;
+        let cursor_x = cursor.x.as_f32() - bounds.origin.x.as_f32();
+        let cursor_y = cursor.y.as_f32() - bounds.origin.y.as_f32();
+        let source_x = (cursor_x - self.preview_pan_x - old_center_x) / old_scale;
+        let source_y = (cursor_y - self.preview_pan_y - old_center_y) / old_scale;
+        let new_zoom = (self.preview_zoom * factor).clamp(0.05, 32.0);
+        self.preview_zoom = new_zoom;
+        if new_zoom <= 1.0 {
+            self.preview_pan_x = 0.0;
+            self.preview_pan_y = 0.0;
+        } else {
+            let new_scale = (fit_scale * new_zoom).max(0.0001);
+            let new_center_x = (preview_width - source_width * new_scale).max(0.0) / 2.0;
+            let new_center_y = (preview_height - source_height * new_scale).max(0.0) / 2.0;
+            self.preview_pan_x = cursor_x - source_x * new_scale - new_center_x;
+            self.preview_pan_y = cursor_y - source_y * new_scale - new_center_y;
+        }
+        self.clamp_preview_pan(viewport.width.as_f32(), viewport.height.as_f32());
+        cx.notify();
+    }
+
     pub(crate) fn set_preview_zoom_percent(
         &mut self,
         percent: f32,
@@ -789,6 +834,7 @@ impl Aerie {
             }
             let drag_mode = self.preview_drag_mode;
             let preview_source = self.preview_source_path(&asset, cx);
+            let preview_bounds_cell = self.preview_image_bounds.clone();
             div()
                 .id("preview-image-surface")
                 .relative()
@@ -798,6 +844,21 @@ impl Aerie {
                 .overflow_hidden()
                 .bg(rgb(0x17181c))
                 .shadow_lg()
+                .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| {
+                    if !event.modifiers.alt {
+                        return;
+                    }
+                    let lines = match event.delta {
+                        gpui::ScrollDelta::Pixels(point) => point.y.as_f32() / 32.0,
+                        gpui::ScrollDelta::Lines(point) => point.y,
+                    };
+                    if lines == 0.0 {
+                        return;
+                    }
+                    let factor = if lines > 0.0 { 1.12 } else { 0.893 };
+                    this.zoom_preview_at_position(factor, event.position, window, cx);
+                    cx.stop_propagation();
+                }))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -861,6 +922,16 @@ impl Aerie {
                                 .object_fit(ObjectFit::Contain),
                         )
                         .children(annotations),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            *preview_bounds_cell.borrow_mut() = Some(bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 )
                 .into_any_element()
         } else if let Some(text) = self.text_preview_content(&asset) {
@@ -1610,6 +1681,12 @@ impl Aerie {
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.set_preview_zoom(1.0, window, cx, false)
                                             })),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0xaab4c4))
+                                            .child(tr("Alt+wheel focus zoom")),
                                     )
                                     .child(
                                         Button::new("preview-toggle-grayscale")

@@ -1125,6 +1125,168 @@ impl Aerie {
         })
     }
 
+    pub(crate) fn current_saved_filter(&self, name: String, id: Option<String>) -> SavedFilter {
+        SavedFilter {
+            id: id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+            name,
+            kind_filter: Some(self.kind_filter),
+            minimum_rating: Some(self.minimum_rating),
+            exact_rating: self.exact_rating,
+            selected_color: self.selected_color.clone(),
+            color_accuracy: Some(self.color_accuracy),
+            shape_filter: Some(self.shape_filter),
+            shape_filter_exclude: Some(self.shape_filter_exclude),
+            annotation_filter: Some(self.annotation_filter),
+            annotation_filter_exclude: Some(self.annotation_filter_exclude),
+            font_filter: Some(self.font_filter),
+            advanced_filter_exclude: Some(self.advanced_filter_exclude),
+            duration_filter: Some(self.duration_filter.clone()),
+            size_filter: Some(self.size_filter.clone()),
+            bpm_filter: Some(self.bpm_filter.clone()),
+            camera_filter: Some(self.camera_filter.clone()),
+            selected_cameras: Some(self.selected_cameras.clone()),
+            note_filter: Some(self.note_filter.clone()),
+            url_filter: Some(self.url_filter.clone()),
+            width_filter: Some(self.width_filter.clone()),
+            height_filter: Some(self.height_filter.clone()),
+            imported_date_filter: Some(self.imported_date_filter.clone()),
+            modified_date_filter: Some(self.modified_date_filter.clone()),
+            query: Some(self.query.clone()),
+            search_all: Some(self.search_all),
+        }
+    }
+
+    pub(crate) fn save_current_saved_filter(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self
+            .saved_filter_name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            self.saved_filter_status = "Enter a filter name".into();
+            cx.notify();
+            return;
+        }
+        if name.chars().count() > 80 {
+            self.saved_filter_status = "Filter name must be 80 characters or fewer".into();
+            cx.notify();
+            return;
+        }
+        let existing_id = self
+            .saved_filters
+            .iter()
+            .find(|filter| filter.name.eq_ignore_ascii_case(&name))
+            .map(|filter| filter.id.clone());
+        if let Some(id) = existing_id {
+            let filter = self.current_saved_filter(name.clone(), Some(id));
+            if let Some(existing) = self
+                .saved_filters
+                .iter_mut()
+                .find(|candidate| candidate.id == filter.id)
+            {
+                *existing = filter;
+            }
+        } else {
+            if self.saved_filters.len() >= 50 {
+                self.saved_filter_status = "Saved filter limit reached (50)".into();
+                cx.notify();
+                return;
+            }
+            let filter = self.current_saved_filter(name.clone(), None);
+            self.saved_filters.push(filter);
+        }
+        self.saved_filter_name_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.saved_filter_status = format!("Saved filter · {name}");
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub(crate) fn apply_saved_filter(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(filter) = self
+            .saved_filters
+            .iter()
+            .find(|candidate| candidate.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.kind_filter = filter.kind_filter.unwrap_or(KindFilter::All);
+        self.minimum_rating = filter.minimum_rating.unwrap_or(0);
+        self.exact_rating = filter.exact_rating;
+        self.selected_color = filter.selected_color.clone();
+        self.color_accuracy = filter.color_accuracy.unwrap_or(20.0).clamp(5.0, 40.0);
+        self.shape_filter = filter.shape_filter.unwrap_or(ShapeFilter::Any);
+        self.shape_filter_exclude = filter.shape_filter_exclude.unwrap_or(false);
+        self.annotation_filter = filter.annotation_filter.unwrap_or(AnnotationFilter::Any);
+        self.annotation_filter_exclude = filter.annotation_filter_exclude.unwrap_or(false);
+        self.font_filter = filter.font_filter.unwrap_or(FontFilter::Any);
+        self.advanced_filter_exclude = filter.advanced_filter_exclude.unwrap_or(false);
+        self.duration_filter = filter.duration_filter.unwrap_or_default();
+        self.size_filter = filter.size_filter.unwrap_or_default();
+        self.bpm_filter = filter.bpm_filter.unwrap_or_default();
+        self.camera_filter = filter.camera_filter.unwrap_or_default();
+        self.selected_cameras = filter.selected_cameras.unwrap_or_default();
+        self.note_filter = filter.note_filter.unwrap_or_default();
+        self.url_filter = filter.url_filter.unwrap_or_default();
+        self.width_filter = filter.width_filter.unwrap_or_default();
+        self.height_filter = filter.height_filter.unwrap_or_default();
+        self.imported_date_filter = filter.imported_date_filter.unwrap_or_default();
+        self.modified_date_filter = filter.modified_date_filter.unwrap_or_default();
+        self.query = filter.query.unwrap_or_default();
+        self.search_all = filter.search_all.unwrap_or(false);
+        for (input, value) in [
+            (&self.search_input, self.query.clone()),
+            (
+                &self.color_filter_input,
+                self.selected_color.clone().unwrap_or_default(),
+            ),
+            (&self.duration_filter_input, self.duration_filter.clone()),
+            (&self.size_filter_input, self.size_filter.clone()),
+            (&self.bpm_filter_input, self.bpm_filter.clone()),
+            (&self.camera_filter_input, self.camera_filter.clone()),
+            (&self.note_filter_input, self.note_filter.clone()),
+            (&self.url_filter_input, self.url_filter.clone()),
+            (&self.width_filter_input, self.width_filter.clone()),
+            (&self.height_filter_input, self.height_filter.clone()),
+            (
+                &self.imported_date_filter_input,
+                self.imported_date_filter.clone(),
+            ),
+            (
+                &self.modified_date_filter_input,
+                self.modified_date_filter.clone(),
+            ),
+        ] {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.filter_panel_open = false;
+        self.saved_filter_status = format!("Applied saved filter · {}", filter.name);
+        self.status = format!("Applied saved filter · {}", filter.name);
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub(crate) fn delete_saved_filter(&mut self, id: &str, cx: &mut Context<Self>) {
+        let before = self.saved_filters.len();
+        self.saved_filters.retain(|filter| filter.id != id);
+        if self.saved_filters.len() != before {
+            self.saved_filter_status = "Saved filter removed".into();
+            self.save_preferences();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn selected(&self) -> Option<&Asset> {
         let asset = self
             .selected_asset
@@ -1464,6 +1626,8 @@ impl Aerie {
                             .unwrap_or_default()
                             .into_iter()
                             .collect();
+                        self.saved_filters = preferences.saved_filters.clone().unwrap_or_default();
+                        self.recent_tags = preferences.recent_tags.clone().unwrap_or_default();
                         let operation_history = load_operation_history(&library.root);
                         self.quick_history = load_quick_history(&library.root);
                         self.operation_undo = operation_history.undo;

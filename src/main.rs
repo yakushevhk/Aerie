@@ -32,7 +32,7 @@ use preview_geometry::{
     PreviewDrag, PreviewDragAction, PreviewDragMode, preview_drag_rect, preview_image_metrics,
     preview_scaled_image_origin,
 };
-use settings::Preferences;
+use settings::{Preferences, SavedFilter};
 use shortcuts::{
     SHORTCUT_SPECS, ShortcutSpec, actions::*, register_key_bindings, shortcut_overrides,
     shortcut_overrides_path,
@@ -461,6 +461,10 @@ struct Aerie {
     height_filter: String,
     imported_date_filter: String,
     modified_date_filter: String,
+    saved_filters: Vec<SavedFilter>,
+    recent_tags: Vec<String>,
+    saved_filter_name_input: Entity<InputState>,
+    saved_filter_status: String,
     pending_preferences_sync: Option<Preferences>,
     preview_open: bool,
     asset_context_menu: Option<(String, f32, f32)>,
@@ -475,6 +479,7 @@ struct Aerie {
     preview_pan_y: f32,
     preview_pan_drag: Option<(f32, f32, f32, f32)>,
     preview_zoom_presets_open: bool,
+    preview_image_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_grayscale: bool,
     preview_grayscale_images: Rc<RefCell<HashMap<String, PathBuf>>>,
     preview_grayscale_pending: Rc<RefCell<HashSet<String>>>,
@@ -896,6 +901,8 @@ impl Aerie {
         let modified_date_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("Modified · 7d or 2024-01-01..2024-12-31"))
         });
+        let saved_filter_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter name")));
 
         let search_events = cx.subscribe(&search_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1358,6 +1365,9 @@ impl Aerie {
             height_filter: preferences.height_filter.clone().unwrap_or_default(),
             imported_date_filter: preferences.imported_date_filter.clone().unwrap_or_default(),
             modified_date_filter: preferences.modified_date_filter.clone().unwrap_or_default(),
+            saved_filters: preferences.saved_filters.clone().unwrap_or_default(),
+            recent_tags: preferences.recent_tags.clone().unwrap_or_default(),
+            saved_filter_status: String::new(),
             pending_preferences_sync: None,
             preview_open: false,
             asset_context_menu: None,
@@ -1372,6 +1382,7 @@ impl Aerie {
             preview_pan_y: 0.0,
             preview_pan_drag: None,
             preview_zoom_presets_open: false,
+            preview_image_bounds: Rc::new(RefCell::new(None)),
             preview_grayscale: preferences.preview_grayscale.unwrap_or(false),
             preview_grayscale_images: Rc::new(RefCell::new(HashMap::new())),
             preview_grayscale_pending: Rc::new(RefCell::new(HashSet::new())),
@@ -1470,6 +1481,7 @@ impl Aerie {
             height_filter_input,
             imported_date_filter_input,
             modified_date_filter_input,
+            saved_filter_name_input,
             editing_comment: None,
             duplicate_scan_similar: false,
             duplicate_scan_scope: DuplicateScanScope::All,
@@ -1572,6 +1584,8 @@ impl Aerie {
                     folded.sort();
                     folded
                 }),
+                saved_filters: Some(self.saved_filters.clone()),
+                recent_tags: Some(self.recent_tags.clone()),
             };
             if let Ok(json) = serde_json::to_vec_pretty(&preferences) {
                 let _ = std::fs::write(library.root.join("preferences.json"), json);

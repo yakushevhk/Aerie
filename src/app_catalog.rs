@@ -146,6 +146,32 @@ impl Aerie {
         cx.notify();
     }
 
+    pub(crate) fn move_selected_folder_into_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let SidebarSelection::Folder(folder) = self.selection.clone() else {
+            return;
+        };
+        let parent = self.new_folder_input.read(cx).value().trim().to_string();
+        self.push_catalog_history(&["folder_entries", "quick_access"]);
+        if let Some(library) = self.library.as_mut() {
+            match library.move_folder_under(&folder, &parent) {
+                Ok(new_name) => {
+                    self.selection = SidebarSelection::Folder(new_name.clone());
+                    self.status = format!("Folder moved · {folder} → {new_name}");
+                    self.new_folder_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reload_assets(cx);
+                    self.save_preferences();
+                }
+                Err(error) => self.status = format!("Folder move failed: {error:#}"),
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn merge_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let SidebarSelection::Folder(source) = self.selection.clone() else {
             return;
