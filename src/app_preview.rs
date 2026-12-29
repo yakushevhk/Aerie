@@ -95,10 +95,13 @@ impl Aerie {
         let source = asset.managed_path.clone();
         let asset_id = asset.id.clone();
         let extension = asset.extension.clone();
-        let task =
-            cx.background_spawn(
-                async move { extract_animated_frames(&source, &directory, &extension) },
-            );
+        let root_for_budget = root.clone();
+        let budget_bytes = self.cache_budget_mb.saturating_mul(1024 * 1024);
+        let task = cx.background_spawn(async move {
+            let result = extract_animated_frames(&source, &directory, &extension);
+            let _ = aerie::library::enforce_cache_budget(&root_for_budget, budget_bytes);
+            result
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |app, cx| {
@@ -160,12 +163,15 @@ impl Aerie {
             return asset.managed_path.clone();
         }
         let source = asset.managed_path.clone();
+        let root_for_budget = root.clone();
+        let budget_bytes = self.cache_budget_mb.saturating_mul(1024 * 1024);
         let task = cx.background_spawn(async move {
             if let Some(parent) = output.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             let image = image::open(&source)?;
             image.grayscale().save(&output)?;
+            let _ = aerie::library::enforce_cache_budget(&root_for_budget, budget_bytes);
             Ok::<PathBuf, anyhow::Error>(output)
         });
         cx.spawn(async move |this, cx| {
@@ -486,6 +492,24 @@ impl Aerie {
         let source = rendered.first()?;
         std::fs::rename(source, &target).ok()?;
         let _ = std::fs::remove_dir_all(&temporary);
+        let root = self
+            .library
+            .as_ref()
+            .map(|library| library.root.clone())
+            .or_else(|| {
+                asset
+                    .thumbnail_path
+                    .as_ref()
+                    .and_then(|path| path.parent())
+                    .and_then(|path| path.parent())
+                    .map(PathBuf::from)
+            });
+        if let Some(root) = root {
+            let _ = aerie::library::enforce_cache_budget(
+                &root,
+                self.cache_budget_mb.saturating_mul(1024 * 1024),
+            );
+        }
         Some(target)
     }
 

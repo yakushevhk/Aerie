@@ -638,6 +638,76 @@ fn plugin_session_token(security: &Arc<RwLock<ApiSecurityConfig>>, label: &str) 
     Some(token)
 }
 
+fn authorize_folder_update(
+    entries: &[crate::model::FolderEntry],
+    target_name: &str,
+    body: &Value,
+    scope: ApiScope,
+    session: &str,
+) -> anyhow::Result<()> {
+    let password_requested = body.get("password").is_some();
+    let remove_requested = body
+        .get("removePassword")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let tips_requested = body.get("passwordTips").is_some();
+    let security_change = password_requested || remove_requested || tips_requested;
+    let metadata_change = [
+        "newName",
+        "rename",
+        "tags",
+        "coverId",
+        "orderBy",
+        "sortIncrease",
+    ]
+    .iter()
+    .any(|key| body.get(*key).is_some());
+    let lock_root = crate::folder_security::resolve_lock_root(entries, target_name);
+    if security_change {
+        if scope < ApiScope::Admin {
+            anyhow::bail!("folder password changes require a master admin token");
+        }
+        if password_requested && remove_requested {
+            anyhow::bail!("password and removePassword cannot be combined");
+        }
+        if let Some(password) = body.get("password") {
+            if password.as_str().is_none_or(|value| value.is_empty()) {
+                anyhow::bail!(
+                    "empty password cannot clear a folder lock; use removePassword with currentPassword"
+                );
+            }
+        }
+        if let Some(lock_root) = lock_root.as_deref() {
+            let current_password = body
+                .get("currentPassword")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if current_password.is_empty() {
+                anyhow::bail!(
+                    "currentPassword is required to change or remove an existing folder lock"
+                );
+            }
+            let expected = entries
+                .iter()
+                .find(|entry| entry.name == lock_root)
+                .and_then(|entry| entry.password.as_deref())
+                .ok_or_else(|| anyhow::anyhow!("folder lock is unavailable"))?;
+            if !crate::folder_security::verify_password(expected, current_password) {
+                anyhow::bail!("current password is incorrect");
+            }
+        } else if remove_requested {
+            anyhow::bail!("folder is not locked");
+        }
+    }
+    if metadata_change
+        && let Some(lock_root) = lock_root.as_deref()
+        && !session_has_unlocked(session, lock_root)
+    {
+        anyhow::bail!("locked folder must be unlocked before it can be modified");
+    }
+    Ok(())
+}
+
 fn security_error(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     json_response(
         StatusCode(status),
@@ -665,6 +735,8 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
         "/api/item/setCustomThumbnail",
         "/api/v2/library/switch",
         "/api/library/switch",
+        "/api/folder/unlock",
+        "/api/v2/folder/unlock",
     ];
     if admin_posts.contains(&path) {
         return ApiScope::Admin;
@@ -679,6 +751,10 @@ fn required_scope(method: &Method, path: &str) -> ApiScope {
         "/api/smartFolder/get",
         "/api/v2/smartFolder/getItems",
         "/api/smartFolder/getItems",
+        "/api/v2/smartFolder/getRules",
+        "/api/smartFolder/getRules",
+        "/api/v2/library/icon",
+        "/api/library/icon",
         "/api/v2/item/editState",
         "/api/v2/aiSearch/searchByText",
         "/api/search/text",
@@ -1011,6 +1087,7 @@ async function send(){const out=document.getElementById('output');out.textConten
         }
     }
 
+    let caller_scope = granted_scope.unwrap_or(ApiScope::Read);
     if method == Method::Post && path == "/mcp" {
         if mcp_tool_required_scope(&body_json)
             .is_some_and(|required| granted_scope.unwrap_or(ApiScope::Read) < required)
@@ -1184,7 +1261,10 @@ async function send(){const out=document.getElementById('output');out.textConten
                 }))
             })
         }
-        (Method::Get, "/api/v2/library/icon") | (Method::Get, "/api/library/icon") => {
+        (Method::Get, "/api/v2/library/icon")
+        | (Method::Post, "/api/v2/library/icon")
+        | (Method::Get, "/api/library/icon")
+        | (Method::Post, "/api/library/icon") => {
             let library_path = string_arg(&query, &body_json, "libraryPath");
             let path = if library_path.is_empty() {
                 root.join("icon.png")
@@ -1851,13 +1931,14 @@ async function send(){const out=document.getElementById('output');out.textConten
                 old_name = string_arg(&query, &body_json, "oldName");
             }
             let folder_id = string_arg(&query, &body_json, "id");
+            let entries_before = library.folder_entries()?;
             if old_name.is_empty() && !folder_id.is_empty() {
-                old_name = library
-                    .folder_entries()?
-                    .into_iter()
+                old_name = entries_before
+                    .iter()
                     .find(|entry| entry.id == folder_id || entry.name == folder_id)
                     .ok_or_else(|| anyhow::anyhow!("folder not found"))?
-                    .name;
+                    .name
+                    .clone();
             }
             let new_name = string_arg(&query, &body_json, "newName");
             let new_name = if new_name.is_empty() {
@@ -1865,6 +1946,19 @@ async function send(){const out=document.getElementById('output');out.textConten
             } else {
                 new_name
             };
+            // Authorize every protected-credential and locked-folder edit before
+            // mutating rename/tags/cover/password fields.
+            authorize_folder_update(
+                &entries_before,
+                &old_name,
+                &body_json,
+                caller_scope,
+                &caller_session,
+            )?;
+            let remove_password = body_json
+                .get("removePassword")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !new_name.is_empty() && new_name != old_name {
                 library.rename_folder(&old_name, &new_name)?;
             }
@@ -1897,6 +1991,7 @@ async function send(){const out=document.getElementById('output');out.textConten
                 library.save_folder_entry(&entry)?;
             }
             if body_json.get("password").is_some()
+                || remove_password
                 || body_json.get("passwordTips").is_some()
                 || body_json.get("coverId").is_some()
                 || body_json.get("orderBy").is_some()
@@ -1922,18 +2017,25 @@ async function send(){const out=document.getElementById('output');out.textConten
                         order_by: None,
                         sort_increase: None,
                     });
-                if let Some(password) = body_json.get("password") {
-                    entry.password = match password.as_str().filter(|password| !password.is_empty())
-                    {
-                        Some(password) => Some(crate::folder_security::hash_password(password)?),
-                        None => None,
-                    };
-                }
-                if let Some(tips) = body_json.get("passwordTips") {
-                    entry.password_tips = tips
-                        .as_str()
-                        .filter(|tips| !tips.is_empty())
-                        .map(str::to_string);
+                if remove_password {
+                    entry.password = None;
+                    entry.password_tips = None;
+                } else {
+                    if let Some(password) = body_json.get("password") {
+                        entry.password =
+                            match password.as_str().filter(|password| !password.is_empty()) {
+                                Some(password) => {
+                                    Some(crate::folder_security::hash_password(password)?)
+                                }
+                                None => None,
+                            };
+                    }
+                    if let Some(tips) = body_json.get("passwordTips") {
+                        entry.password_tips = tips
+                            .as_str()
+                            .filter(|tips| !tips.is_empty())
+                            .map(str::to_string);
+                    }
                 }
                 if let Some(cover) = body_json.get("coverId") {
                     entry.cover_id = cover
@@ -2262,7 +2364,9 @@ async function send(){const out=document.getElementById('output');out.textConten
             paginate(matching, &query, &body_json)
         }),
         (Method::Get, "/api/v2/smartFolder/getRules")
-        | (Method::Get, "/api/smartFolder/getRules") => Ok(json!({
+        | (Method::Post, "/api/v2/smartFolder/getRules")
+        | (Method::Get, "/api/smartFolder/getRules")
+        | (Method::Post, "/api/smartFolder/getRules") => Ok(json!({
             "fields": ["name","extension","kind","mime","rating","tag","folder","notes","url","width","height","size","duration","color","shape","type","createTime","mtime","btime","timestamp","fontActivated","trashed","duplicate","createdWithinDays","modified_within_days"],
             "operators": ["equals","not_equals","contains","not_contains","starts_with","ends_with","regex","gt","gte","lt","lte","between","empty","not_empty","on","before","after","within","intersection","union","identity","similar","accuracy","grayscale"]
         })),
@@ -3796,7 +3900,12 @@ const eagle = {
     info: async () => request('/api/v2/library/info'),
     history: async () => request('/api/v2/library/history'),
     switch: async libraryPath => request('/api/v2/library/switch', { method: 'POST', body: { libraryPath } }),
-    icon: async libraryPath => request('/api/v2/library/icon', { method: 'POST', body: { libraryPath } }),
+    async icon(libraryPath) {
+      const url = aerieApiUrl(`/api/v2/library/icon?libraryPath=${encodeURIComponent(libraryPath || '')}`);
+      const response = await fetch(url, { headers: { authorization: `Bearer ${aerieReadToken}` } });
+      if (!response.ok) throw new Error(response.statusText || `Aerie returned ${response.status}`);
+      return response.blob();
+    },
   },
   os: {
     tmpdir: () => '/tmp', homedir: () => '/', hostname: () => 'aerie',
@@ -3860,7 +3969,7 @@ const eagle = {
   },
   smartFolder: {
     async get() { const payload = await request('/api/v2/smartFolder/get?limit=1000'); return payload.data || []; },
-    async getRules(id) { return request('/api/v2/smartFolder/getRules', { method: 'POST', body: { id } }); },
+    async getRules(id) { return request(`/api/v2/smartFolder/getRules?id=${encodeURIComponent(id || '')}`); },
     async getItems(id) { const payload = await request('/api/v2/smartFolder/getItems', { method: 'POST', body: { id } }); return convertItems(payload.data || []); },
     async create(params = {}) { return request('/api/v2/smartFolder/create', { method: 'POST', body: params }); },
     async update(id, params = {}) { return request('/api/v2/smartFolder/update', { method: 'POST', body: { id, ...params } }); },
@@ -4403,5 +4512,260 @@ mod tests {
         if let Ok(mut store) = folder_unlock_store().lock() {
             store.remove(&session);
         }
+    }
+
+    #[test]
+    fn folder_password_changes_require_admin_current_password_and_explicit_remove() {
+        use crate::model::FolderEntry;
+        let hash = crate::folder_security::hash_password("synthetic-current").unwrap();
+        let entries = vec![
+            FolderEntry {
+                id: "protected-id".into(),
+                name: "Protected".into(),
+                parent: None,
+                tags: Vec::new(),
+                password: Some(hash.clone()),
+                password_tips: Some("hint".into()),
+                cover_id: None,
+                order_by: None,
+                sort_increase: None,
+            },
+            FolderEntry {
+                id: "inner-id".into(),
+                name: "Protected/Inner".into(),
+                parent: Some("Protected".into()),
+                tags: Vec::new(),
+                password: None,
+                password_tips: None,
+                cover_id: None,
+                order_by: None,
+                sort_increase: None,
+            },
+            FolderEntry {
+                id: "open-id".into(),
+                name: "Open".into(),
+                parent: None,
+                tags: Vec::new(),
+                password: None,
+                password_tips: None,
+                cover_id: None,
+                order_by: None,
+                sort_increase: None,
+            },
+        ];
+        let session = format!("unit-session-{}", uuid::Uuid::new_v4());
+        // Extension/Mutate token cannot clear, change, set, or unlock a locked folder.
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"password": ""}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"removePassword": true, "currentPassword": "synthetic-current"}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"password": "new-pass", "currentPassword": "synthetic-current"}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Open",
+                &json!({"password": "new-pass"}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/folder/unlock"),
+            ApiScope::Admin
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/library/icon"),
+            ApiScope::Read
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/v2/smartFolder/getRules"),
+            ApiScope::Read
+        );
+        assert_eq!(
+            required_scope(&Method::Post, "/api/folder/unlock"),
+            ApiScope::Admin
+        );
+        // Admin/Master still needs explicit current password and cannot use empty password as clear.
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"password": ""}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"removePassword": true}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"removePassword": true, "currentPassword": "wrong"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"password": "new-pass", "currentPassword": "wrong"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        assert!(authorize_folder_update(&entries, "Protected", &json!({"removePassword": true, "password": "new-pass", "currentPassword": "synthetic-current"}), ApiScope::Admin, &session).is_err());
+        // Correct admin + current password allows explicit remove/change.
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"removePassword": true, "currentPassword": "synthetic-current"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_ok()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected",
+                &json!({"password": "new-pass", "currentPassword": "synthetic-current"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_ok()
+        );
+        // Admin can protect an unprotected folder; changing a nested child requires ancestor secret.
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Open",
+                &json!({"password": "new-pass"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_ok()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected/Inner",
+                &json!({"removePassword": true, "currentPassword": "wrong"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        // Locked metadata changes require Admin/session unlock and are denied to extension/Mutate.
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected/Inner",
+                &json!({"newName": "Protected/Renamed"}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected/Inner",
+                &json!({"tags": ["x"]}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected/Inner",
+                &json!({"newName": "Protected/Renamed"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_err()
+        );
+        mark_folder_unlocked(&session, "Protected");
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Protected/Inner",
+                &json!({"newName": "Protected/Renamed"}),
+                ApiScope::Admin,
+                &session
+            )
+            .is_ok()
+        );
+        assert!(
+            authorize_folder_update(
+                &entries,
+                "Open",
+                &json!({"newName": "Open2"}),
+                ApiScope::Mutate,
+                &session
+            )
+            .is_ok()
+        );
+        if let Ok(mut store) = folder_unlock_store().lock() {
+            store.remove(&session);
+        }
+    }
+
+    #[test]
+    fn plugin_host_contract_uses_get_for_rules_and_blob_fetch_for_icon() {
+        let js = plugin_host_javascript();
+        assert!(js.contains(
+            "request(`/api/v2/smartFolder/getRules?id=${encodeURIComponent(id || '')}`)"
+        ));
+        assert!(!js.contains("request('/api/v2/smartFolder/getRules', { method: 'POST'"));
+        assert!(js.contains("async icon(libraryPath)"));
+        assert!(
+            js.contains(
+                "/api/v2/library/icon?libraryPath=${encodeURIComponent(libraryPath || '')}"
+            )
+        );
+        assert!(js.contains("return response.blob();"));
+        assert!(!js.contains("request('/api/v2/library/icon', { method: 'POST'"));
     }
 }

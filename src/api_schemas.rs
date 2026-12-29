@@ -618,6 +618,8 @@ pub(crate) fn validate_payload_schema(path: &str, body: &Value) -> Result<(), St
                 "rename",
                 "tags",
                 "password",
+                "currentPassword",
+                "removePassword",
                 "passwordTips",
                 "coverId",
                 "orderBy",
@@ -637,6 +639,8 @@ pub(crate) fn validate_payload_schema(path: &str, body: &Value) -> Result<(), St
                 valid_string(key, 512, false)?;
             }
             valid_string("password", 1024, false)?;
+            valid_string("currentPassword", 1024, false)?;
+            valid_bool("removePassword")?;
             valid_string("orderBy", 64, false)?;
             valid_bool("sortIncrease")?;
             valid_string_array("tags", 512, 256)

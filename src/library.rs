@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::CString;
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom, Write};
-use std::net::ToSocketAddrs as _;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
@@ -899,6 +899,39 @@ fn validated_custom_thumbnail_image(source: &Path) -> Result<image::DynamicImage
         bail!("custom thumbnail dimensions are too large");
     }
     image::open(source).context("custom thumbnail source could not be decoded")
+}
+
+fn encode_png_thumbnail_bytes(path: &Path) -> Result<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    if image::guess_format(&bytes).ok() == Some(image::ImageFormat::Png) {
+        return Ok(bytes);
+    }
+    let image = image::open(path)
+        .with_context(|| format!("could not decode thumbnail {}", path.display()))?;
+    let mut encoded = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut encoded),
+            image::ImageFormat::Png,
+        )
+        .context("could not encode thumbnail as PNG")?;
+    Ok(encoded)
+}
+
+fn normalize_imported_thumbnail_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    if image::guess_format(bytes).ok() == Some(image::ImageFormat::Png) {
+        return Ok(bytes.to_vec());
+    }
+    let image =
+        image::load_from_memory(bytes).context("imported thumbnail is not a valid image")?;
+    let mut encoded = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut encoded),
+            image::ImageFormat::Png,
+        )
+        .context("could not normalize imported thumbnail to PNG")?;
+    Ok(encoded)
 }
 
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -1905,6 +1938,7 @@ pub fn enforce_cache_budget(root: &Path, budget_bytes: u64) -> u64 {
         root.join("cache"),
         root.join("thumbnails").join("video-stream-v3"),
         root.join("thumbnails").join("office-pdf"),
+        root.join("thumbnails").join("pdf-pages"),
     ];
     let mut files = Vec::new();
     for cache_root in &cache_roots {
@@ -1960,9 +1994,9 @@ fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost")
 }
 
-fn is_publicly_routable_ip(ip: std::net::IpAddr) -> bool {
+fn is_publicly_routable_ip(ip: IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(ip) => {
+        IpAddr::V4(ip) => {
             let octets = ip.octets();
             !(ip.is_private()
                 || ip.is_loopback()
@@ -1970,83 +2004,225 @@ fn is_publicly_routable_ip(ip: std::net::IpAddr) -> bool {
                 || ip.is_broadcast()
                 || ip.is_multicast()
                 || ip.is_unspecified()
-                || octets[0] == 100 && (64..=127).contains(&octets[1])
-                || octets == [192, 0, 2, 1]
-                || octets[0] == 192 && octets[1] == 0 && octets[2] == 2
-                || octets[0] == 198 && octets[1] == 51 && octets[2] == 100
-                || octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+                || octets[0] == 0
+                || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+                || (octets[0] == 192 && octets[1] == 0 && (octets[2] == 0 || octets[2] == 2))
+                || (octets[0] == 192 && octets[1] == 88 && octets[2] == 99)
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+                || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+                || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+                || octets[0] >= 240)
         }
-        std::net::IpAddr::V6(ip) => {
+        IpAddr::V6(ip) => {
             if let Some(mapped) = ip.to_ipv4_mapped() {
-                return is_publicly_routable_ip(std::net::IpAddr::V4(mapped));
+                return is_publicly_routable_ip(IpAddr::V4(mapped));
             }
             let segments = ip.segments();
             !(ip.is_loopback()
                 || ip.is_unspecified()
                 || ip.is_multicast()
                 || segments[0] & 0xfe00 == 0xfc00
-                || segments[0] & 0xffc0 == 0xfe80)
+                || segments[0] & 0xffc0 == 0xfe80
+                || segments[0] & 0xffc0 == 0xfec0
+                || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+                || (segments[0] == 0x0100
+                    && segments[1] == 0
+                    && segments[2] == 0
+                    && segments[3] == 0)
+                || (segments[0] == 0x0064 && segments[1] == 0xff9b)
+                || segments[0] & 0xfff0 == 0xfff0)
         }
     }
 }
 
-fn validate_import_url(raw: &str) -> Result<url::Url> {
+fn local_url_import_fixture_enabled() -> bool {
+    std::env::var("AERIE_ALLOW_LOCAL_URL_IMPORT")
+        .ok()
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+}
+
+#[derive(Clone, Debug)]
+struct ValidatedImportUrl {
+    url: url::Url,
+    host: String,
+    port: u16,
+    addresses: Vec<SocketAddr>,
+}
+
+#[derive(Debug)]
+struct PinnedImportResolver {
+    host: String,
+    port: u16,
+    addresses: Vec<SocketAddr>,
+}
+
+impl ureq::unversioned::resolver::Resolver for PinnedImportResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        _config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> std::result::Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let uri_host = uri
+            .host()
+            .unwrap_or_default()
+            .trim_matches(|c| c == '[' || c == ']')
+            .to_ascii_lowercase();
+        let scheme_port = uri.port_u16().or_else(|| match uri.scheme_str() {
+            Some("https") => Some(443),
+            Some("http") => Some(80),
+            _ => None,
+        });
+        if uri_host != self.host || scheme_port != Some(self.port) {
+            return Err(ureq::Error::HostNotFound);
+        }
+        let mut resolved = <Self as ureq::unversioned::resolver::Resolver>::empty(self);
+        for address in &self.addresses {
+            let _ = resolved.try_push(*address);
+        }
+        if resolved.is_empty() {
+            Err(ureq::Error::HostNotFound)
+        } else {
+            Ok(resolved)
+        }
+    }
+}
+
+fn resolve_import_url_with(raw: &str, allow_loopback_fixture: bool) -> Result<ValidatedImportUrl> {
     let parsed = url::Url::parse(raw).context("invalid import URL")?;
     if parsed.username() != "" || parsed.password().is_some() {
         bail!("import URLs must not contain credentials");
     }
+    if parsed.fragment().is_some() {
+        bail!("import URLs must not contain fragments");
+    }
     let host = parsed
         .host_str()
         .ok_or_else(|| anyhow::anyhow!("import URL has no host"))?;
-    let allow_loopback_fixture = std::env::var("AERIE_ALLOW_LOCAL_URL_IMPORT")
-        .ok()
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
-    let loopback = is_loopback_host(host)
-        || host
-            .parse::<std::net::IpAddr>()
-            .ok()
-            .is_some_and(|ip| ip.is_loopback());
-    if parsed.scheme() == "http" {
-        if !(loopback && allow_loopback_fixture) {
+    let normalized_host = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if normalized_host.is_empty() {
+        bail!("import URL has no host");
+    }
+    let literal_ip = normalized_host.parse::<IpAddr>().ok();
+    let loopback_host =
+        is_loopback_host(&normalized_host) || literal_ip.is_some_and(|ip| ip.is_loopback());
+    let scheme = parsed.scheme();
+    if scheme == "http" {
+        if !(loopback_host && allow_loopback_fixture) {
             bail!("plain HTTP imports are limited to explicitly enabled local fixtures");
         }
-    } else if parsed.scheme() != "https" {
+    } else if scheme != "https" {
         bail!("only HTTPS import URLs are allowed by default");
     }
-    if loopback {
-        if allow_loopback_fixture {
-            return Ok(parsed);
-        }
+    if loopback_host && !allow_loopback_fixture {
         bail!("loopback URL imports require AERIE_ALLOW_LOCAL_URL_IMPORT");
     }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        if !is_publicly_routable_ip(ip) {
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| anyhow::anyhow!("import URL has no valid port"))?;
+    let addresses = if let Some(ip) = literal_ip {
+        if loopback_host && allow_loopback_fixture {
+            if !ip.is_loopback() {
+                bail!("loopback fixture URL must resolve only to loopback addresses");
+            }
+        } else if !is_publicly_routable_ip(ip) {
             bail!("import URL host is not a public network address");
         }
-        return Ok(parsed);
-    }
-    let port = parsed.port_or_known_default().unwrap_or(443);
-    let addresses = (host, port)
-        .to_socket_addrs()
-        .context("import URL host could not be resolved")?
-        .collect::<Vec<_>>();
-    if addresses.is_empty() {
-        bail!("import URL host did not resolve");
-    }
-    if addresses
-        .iter()
-        .any(|address| !is_publicly_routable_ip(address.ip()))
-    {
-        bail!("import URL resolves to a private or non-public network address");
-    }
-    Ok(parsed)
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        let resolved = (normalized_host.as_str(), port)
+            .to_socket_addrs()
+            .context("import URL host could not be resolved")?
+            .collect::<Vec<_>>();
+        if resolved.is_empty() {
+            bail!("import URL host did not resolve");
+        }
+        if loopback_host && allow_loopback_fixture {
+            if resolved.iter().any(|address| !address.ip().is_loopback()) {
+                bail!("loopback fixture URL must resolve only to loopback addresses");
+            }
+        } else if resolved
+            .iter()
+            .any(|address| !is_publicly_routable_ip(address.ip()))
+        {
+            bail!("import URL resolves to a private or non-public network address");
+        }
+        resolved
+    };
+    Ok(ValidatedImportUrl {
+        url: parsed,
+        host: normalized_host,
+        port,
+        addresses,
+    })
 }
 
-fn validate_import_redirect(current: &url::Url, location: &str) -> Result<url::Url> {
+#[cfg(test)]
+fn validate_import_url(raw: &str) -> Result<url::Url> {
+    resolve_import_url_with(raw, local_url_import_fixture_enabled()).map(|validated| validated.url)
+}
+
+fn resolve_import_redirect_with(
+    current: &ValidatedImportUrl,
+    location: &str,
+    allow_loopback_fixture: bool,
+) -> Result<ValidatedImportUrl> {
     let redirected = current
+        .url
         .join(location)
         .context("redirect location is invalid")?;
-    validate_import_url(redirected.as_str())
+    resolve_import_url_with(redirected.as_str(), allow_loopback_fixture)
+}
+
+fn escape_html_attribute(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn safe_webpage_capture_html(url: &url::Url, html: &str) -> String {
+    let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; connect-src 'none'; frame-src 'none';\">";
+    let base = format!("<base href=\"{}\">", escape_html_attribute(url.as_str()));
+    let injection = format!("{csp}{base}");
+    let refresh = regex::Regex::new(r#"(?is)<meta\b[^>]*http-equiv\s*=\s*['"]?refresh['"]?[^>]*>"#)
+        .expect("valid meta refresh regex");
+    let sanitized = refresh.replace_all(html, "");
+    let lowercase = sanitized.to_lowercase();
+    if let Some(start) = lowercase.find("<head") {
+        if let Some(offset) = lowercase[start..].find('>') {
+            let mut output = sanitized.into_owned();
+            output.insert_str(start + offset + 1, &injection);
+            return output;
+        }
+    }
+    format!("<!doctype html><html><head>{injection}</head><body>{sanitized}</body></html>")
+}
+
+fn webpage_capture_chrome_args(file_url: &str, screenshot: &Path) -> Vec<String> {
+    vec![
+        "--headless=new".into(),
+        "--disable-gpu".into(),
+        "--disable-plugins".into(),
+        "--blink-settings=scriptEnabled=false".into(),
+        "--disable-background-networking".into(),
+        "--disable-component-update".into(),
+        "--disable-domain-reliability".into(),
+        "--disable-extensions".into(),
+        "--disable-remote-fonts".into(),
+        "--disable-sync".into(),
+        "--no-first-run".into(),
+        "--host-resolver-rules=MAP * ~NOTFOUND".into(),
+        "--hide-scrollbars".into(),
+        "--window-size=1440,1000".into(),
+        "--virtual-time-budget=6000".into(),
+        format!("--screenshot={}", screenshot.display()),
+        file_url.into(),
+    ]
 }
 
 fn absolute_restore_key(path: &Path) -> PathBuf {
@@ -3421,18 +3597,10 @@ impl Library {
             }
             if let Some(thumbnail) = &asset.thumbnail_path {
                 if thumbnail.is_file() {
+                    let thumbnail_bytes = encode_png_thumbnail_bytes(thumbnail)?;
                     zip.start_file(format!("{prefix}/_thumbnail.png"), options)?;
-                    let mut thumbnail_file = fs::File::open(thumbnail)?;
-                    copy_stream_with_cancellation(
-                        &mut thumbnail_file,
-                        &mut zip,
-                        &|| {
-                            control
-                                .as_ref()
-                                .is_some_and(|control| control.is_cancelled())
-                        },
-                        &bytes_written,
-                    )?;
+                    zip.write_all(&thumbnail_bytes)?;
+                    bytes_written(thumbnail_bytes.len() as u64);
                 }
             }
             if count_progress && let Some(control) = control.as_ref() {
@@ -3775,21 +3943,33 @@ impl Library {
                 asset.palette_ratios = imported.iter().map(|(_, ratio)| *ratio).collect();
             }
         }
-        let eagle_thumbnail = info_dir.join("_thumbnail.png");
-        if eagle_thumbnail.is_file() {
-            let thumbnail_path = self
-                .root
-                .join("thumbnails")
-                .join(format!("{}.png", asset.id));
-            fs::copy(&eagle_thumbnail, &thumbnail_path)?;
-            if asset.palette.is_empty() {
-                if let Ok(image) = image::open(&thumbnail_path) {
-                    let details = palette_details_from_image(&image);
-                    asset.palette = details.0;
-                    asset.palette_ratios = details.1;
+        let eagle_thumbnail = [
+            "_thumbnail.png",
+            "_thumbnail.jpg",
+            "_thumbnail.jpeg",
+            "_thumbnail.webp",
+        ]
+        .into_iter()
+        .map(|name| info_dir.join(name))
+        .find(|path| path.is_file());
+        if let Some(eagle_thumbnail) = eagle_thumbnail {
+            if let Ok(bytes) = fs::read(&eagle_thumbnail)
+                && let Ok(png_bytes) = normalize_imported_thumbnail_png(&bytes)
+            {
+                let thumbnail_path = self
+                    .root
+                    .join("thumbnails")
+                    .join(format!("{}.png", asset.id));
+                fs::write(&thumbnail_path, png_bytes)?;
+                if asset.palette.is_empty() {
+                    if let Ok(image) = image::open(&thumbnail_path) {
+                        let details = palette_details_from_image(&image);
+                        asset.palette = details.0;
+                        asset.palette_ratios = details.1;
+                    }
                 }
+                asset.thumbnail_path = Some(thumbnail_path);
             }
-            asset.thumbnail_path = Some(thumbnail_path);
         }
         self.update_asset(&asset)?;
         if let Some(objects_directory) = asset.managed_path.parent() {
@@ -4352,6 +4532,76 @@ impl Library {
             }
         }
         Ok(())
+    }
+
+    pub fn move_folder_under(&mut self, source: &str, new_parent: &str) -> Result<String> {
+        let source = source.trim().trim_matches('/');
+        let new_parent = new_parent.trim().trim_matches('/');
+        if source.is_empty() {
+            bail!("missing folder name");
+        }
+        if new_parent == source || new_parent.starts_with(&format!("{source}/")) {
+            bail!("cannot move a folder into itself");
+        }
+        let leaf = source.rsplit('/').next().unwrap_or(source);
+        let destination = if new_parent.is_empty() {
+            leaf.to_string()
+        } else {
+            format!("{new_parent}/{leaf}")
+        };
+        if destination == source {
+            return Ok(destination);
+        }
+        let existing = self.folder_entries()?;
+        if existing.iter().any(|entry| entry.name == destination)
+            || self
+                .assets()?
+                .iter()
+                .any(|asset| asset.folders.iter().any(|folder| folder == &destination))
+        {
+            bail!("destination folder already exists: {destination}");
+        }
+        let source_prefix = format!("{source}/");
+        let destination_prefix = format!("{destination}/");
+        for entry in existing
+            .iter()
+            .filter(|entry| entry.name == source || entry.name.starts_with(&source_prefix))
+        {
+            let updated_name = if entry.name == source {
+                destination.clone()
+            } else {
+                format!(
+                    "{destination_prefix}{}",
+                    entry.name.strip_prefix(&source_prefix).unwrap_or_default()
+                )
+            };
+            let updated_parent = updated_name
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string());
+            self.conn.execute(
+                "UPDATE folder_entries SET name=?2,parent=?3 WHERE name=?1",
+                params![entry.name, updated_name, updated_parent],
+            )?;
+        }
+        let mut assets = self.assets()?;
+        for asset in &mut assets {
+            let mut changed = false;
+            for folder in &mut asset.folders {
+                if folder == source {
+                    *folder = destination.clone();
+                    changed = true;
+                } else if let Some(rest) = folder.strip_prefix(&source_prefix) {
+                    *folder = format!("{destination_prefix}{rest}");
+                    changed = true;
+                }
+            }
+            if changed {
+                asset.folders.sort();
+                asset.folders.dedup();
+                self.update_asset(asset)?;
+            }
+        }
+        Ok(destination)
     }
 
     pub fn delete_folder(&mut self, name: &str) -> Result<()> {
@@ -5814,17 +6064,36 @@ impl Library {
     }
 
     pub fn import_url(&mut self, url: &str) -> Result<ImportReport> {
-        let mut current = validate_import_url(url)?;
+        let allow_loopback_fixture = local_url_import_fixture_enabled();
+        self.import_url_with_fixture(url, allow_loopback_fixture)
+    }
+
+    fn import_url_with_fixture(
+        &mut self,
+        url: &str,
+        allow_loopback_fixture: bool,
+    ) -> Result<ImportReport> {
+        const MAX_HTML_BYTES: u64 = 8 * 1024 * 1024;
+        let mut current = resolve_import_url_with(url, allow_loopback_fixture)?;
         let config = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .timeout_global(Some(std::time::Duration::from_secs(20)))
             .timeout_recv_body(Some(std::time::Duration::from_secs(15)))
             .build();
-        let agent = ureq::Agent::new_with_config(config);
         let mut response = None;
         for redirect_index in 0..=3 {
-            let candidate = agent.get(current.as_str()).call()?;
+            let resolver = PinnedImportResolver {
+                host: current.host.clone(),
+                port: current.port,
+                addresses: current.addresses.clone(),
+            };
+            let agent = ureq::Agent::with_parts(
+                config.clone(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                resolver,
+            );
+            let candidate = agent.get(current.url.as_str()).call()?;
             let status = candidate.status().as_u16();
             if (300..400).contains(&status) {
                 if redirect_index == 3 {
@@ -5835,13 +6104,13 @@ impl Library {
                     .get("location")
                     .and_then(|value| value.to_str().ok())
                     .ok_or_else(|| anyhow::anyhow!("redirect did not include a location"))?;
-                current = validate_import_redirect(&current, location)?;
+                current = resolve_import_redirect_with(&current, location, allow_loopback_fixture)?;
                 continue;
             }
-            response = Some(candidate);
+            response = Some((candidate, current));
             break;
         }
-        let mut response =
+        let (mut response, current) =
             response.ok_or_else(|| anyhow::anyhow!("import URL did not produce a response"))?;
         const MAX_URL_BYTES: u64 = 128 * 1024 * 1024;
         if response
@@ -5864,15 +6133,27 @@ impl Library {
             .trim()
             .to_string();
         if content_type.starts_with("text/html") {
+            let mut html_bytes = Vec::new();
+            response
+                .body_mut()
+                .with_config()
+                .limit(MAX_HTML_BYTES + 1)
+                .reader()
+                .read_to_end(&mut html_bytes)?;
+            if html_bytes.len() as u64 > MAX_HTML_BYTES {
+                bail!("webpage HTML is larger than 8 MiB");
+            }
             drop(response);
+            let html = String::from_utf8_lossy(&html_bytes);
             return self
-                .import_webpage_capture(current.as_str())
-                .with_context(|| format!("capture webpage {current}"));
+                .import_webpage_capture(&current.url, &html)
+                .with_context(|| format!("capture webpage {}", current.url));
         }
         let extension = mime_guess::get_mime_extensions_str(&content_type)
             .and_then(|values| values.first().map(|value| value.to_string()))
             .or_else(|| {
                 current
+                    .url
                     .path()
                     .rsplit('.')
                     .next()
@@ -5911,7 +6192,7 @@ impl Library {
         let mut report = self.import_paths(&[temp.clone()])?;
         let _ = fs::remove_file(temp);
         for asset in &mut report.assets {
-            asset.url = current.to_string();
+            asset.url = current.url.to_string();
             self.update_asset(asset)?;
         }
         Ok(report)
@@ -5935,45 +6216,48 @@ impl Library {
         result
     }
 
-    fn import_webpage_capture(&mut self, url: &str) -> Result<ImportReport> {
+    fn import_webpage_capture(&mut self, url: &url::Url, html: &str) -> Result<ImportReport> {
+        let html_path = std::env::temp_dir().join(format!("aerie-page-{}.html", Uuid::new_v4()));
         let screenshot = std::env::temp_dir().join(format!("aerie-page-{}.png", Uuid::new_v4()));
+        let safe_html = safe_webpage_capture_html(url, html);
+        fs::write(&html_path, safe_html.as_bytes())?;
+        let file_url = url::Url::from_file_path(&html_path)
+            .map_err(|_| anyhow::anyhow!("could not build local webpage capture URL"))?;
         let status = std::process::Command::new("google-chrome")
-            .args([
-                "--headless=new",
-                "--disable-gpu",
-                "--disable-plugins",
-                "--blink-settings=scriptEnabled=false",
-                "--hide-scrollbars",
-                "--window-size=1440,1000",
-                "--virtual-time-budget=6000",
-                &format!("--screenshot={}", screenshot.display()),
-                url,
-            ])
+            .args(webpage_capture_chrome_args(
+                file_url.as_str(),
+                &screenshot,
+            ))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .context("headless browser capture requires google-chrome/chromium on PATH; see Library tools -> Dependencies")?;
+        let _ = fs::remove_file(&html_path);
         if !status.success() || !screenshot.exists() {
+            let _ = fs::remove_file(&screenshot);
             bail!(
                 "headless browser capture failed (install/configure google-chrome/chromium with sandbox support)"
             );
         }
         let host = url
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .split('/')
-            .next()
+            .host_str()
             .unwrap_or("webpage")
+            .trim_matches(|c| c == '[' || c == ']')
             .chars()
             .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == ':' {
                     c
                 } else {
                     '-'
                 }
             })
             .collect::<String>();
+        let host = if host.is_empty() {
+            "webpage".to_string()
+        } else {
+            host
+        };
         let mut asset = self.import_file(&screenshot)?;
         let _ = fs::remove_file(screenshot);
         asset.name = format!("{host}.png");
@@ -6881,6 +7165,10 @@ impl Library {
             self.root
                 .join("thumbnails")
                 .join("video-stream-v3")
+                .join(&asset.id),
+            self.root
+                .join("thumbnails")
+                .join("pdf-pages")
                 .join(&asset.id),
         ] {
             if fs::symlink_metadata(&cache_entry).is_ok() {
@@ -12275,6 +12563,58 @@ mod tests {
     }
 
     #[test]
+    fn moves_folder_under_parent_with_nested_paths_and_rejects_cycles_or_conflicts() {
+        let root = std::env::temp_dir().join(format!("aerie-move-folder-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        library.create_folder("Design", None).unwrap();
+        library.create_folder("Design/Icons", None).unwrap();
+        library.create_folder("Archive", None).unwrap();
+        let source = root.join("synthetic-move.png");
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            8,
+            8,
+            image::Rgb([12, 80, 210]),
+        ))
+        .save(&source)
+        .unwrap();
+        let report = library.import_paths(&[source]).unwrap();
+        assert_eq!(report.imported, 1);
+        let mut asset = report.assets[0].clone();
+        asset.folders = vec!["Design/Icons".into()];
+        library.update_asset(&asset).unwrap();
+        assert!(library.move_folder_under("Design", "Design/Icons").is_err());
+        assert!(library.move_folder_under("Design", "Design").is_err());
+        let moved = library.move_folder_under("Design", "Archive").unwrap();
+        assert_eq!(moved, "Archive/Design");
+        let entries = library.folder_entries().unwrap();
+        assert!(entries.iter().any(|entry| entry.name == "Archive/Design"));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.name == "Archive/Design/Icons")
+        );
+        assert!(entries.iter().any(|entry| entry.name == "Archive"));
+        let reloaded = library.assets().unwrap();
+        assert!(
+            reloaded[0]
+                .folders
+                .contains(&"Archive/Design/Icons".to_string())
+        );
+        assert_eq!(
+            library
+                .move_folder_under("Archive/Design", "Archive")
+                .unwrap(),
+            "Archive/Design"
+        );
+        assert!(
+            library
+                .move_folder_under("Archive/Design", "Archive/Design/Icons")
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn migrates_legacy_folder_entries_for_folder_metadata() {
         let root =
             std::env::temp_dir().join(format!("aerie-folder-migration-test-{}", Uuid::new_v4()));
@@ -13677,16 +14017,27 @@ mod tests {
     fn cache_budget_evicts_generated_files_without_touching_objects() {
         let root = std::env::temp_dir().join(format!("aerie-cache-budget-{}", Uuid::new_v4()));
         fs::create_dir_all(root.join("cache/gif-frames/item")).unwrap();
+        fs::create_dir_all(root.join("thumbnails/pdf-pages/item")).unwrap();
         fs::create_dir_all(root.join("objects")).unwrap();
         fs::write(
             root.join("cache/gif-frames/item/frame.png"),
             vec![0_u8; 128],
         )
         .unwrap();
+        fs::write(
+            root.join("thumbnails/pdf-pages/item/page-0001.png"),
+            vec![2_u8; 128],
+        )
+        .unwrap();
         fs::write(root.join("objects/original.png"), vec![1_u8; 128]).unwrap();
         let reclaimed = enforce_cache_budget(&root, 64);
-        assert!(reclaimed >= 128);
+        assert!(reclaimed >= 256);
         assert!(!root.join("cache/gif-frames/item/frame.png").exists());
+        assert!(
+            !root
+                .join("thumbnails/pdf-pages/item/page-0001.png")
+                .exists()
+        );
         assert!(root.join("objects/original.png").exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -13697,7 +14048,18 @@ mod tests {
             "https://127.0.0.1/private.png",
             "https://192.168.1.10/private.png",
             "https://10.0.0.4/private.png",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/private.png",
+            "https://100.64.0.1/private.png",
+            "https://198.18.0.1/private.png",
+            "https://240.0.0.1/private.png",
+            "https://[::1]/private.png",
+            "https://[fe80::1]/private.png",
+            "https://[fc00::1]/private.png",
+            "https://[2001:db8::1]/private.png",
+            "https://[::ffff:127.0.0.1]/private.png",
             "https://user:pass@example.com/image.png",
+            "https://example.com/image.png#fragment",
             "http://example.com/image.png",
             "file:///tmp/image.png",
         ] {
@@ -13706,6 +14068,120 @@ mod tests {
                 "unexpectedly allowed {raw}"
             );
         }
+        // Public literal remains accepted without DNS; fail-closed paths above
+        // cover private/documentation/CGNAT/metadata/IPv6 special ranges.
+        assert!(resolve_import_url_with("https://93.184.216.34/image.png", false).is_ok());
+        // Explicit local fixture permission only permits loopback, never private LAN.
+        assert!(resolve_import_url_with("http://127.0.0.1:9/fixture.png", true).is_ok());
+        assert!(resolve_import_url_with("http://10.0.0.4/fixture.png", true).is_err());
+        assert!(resolve_import_url_with("http://169.254.169.254/latest", true).is_err());
+        let loopback = resolve_import_url_with("http://127.0.0.1:9/fixture.png", true).unwrap();
+        assert!(
+            resolve_import_redirect_with(&loopback, "http://169.254.169.254/latest", true).is_err()
+        );
+        assert!(
+            resolve_import_redirect_with(&loopback, "https://10.0.0.4/private.png", true).is_err()
+        );
+        assert!(
+            resolve_import_redirect_with(&loopback, "http://127.0.0.1:9/next.png", false).is_err()
+        );
+        assert!(
+            resolve_import_redirect_with(&loopback, "http://127.0.0.1:9/next.png", true).is_ok()
+        );
+    }
+
+    #[test]
+    fn import_url_fixture_uses_pinned_loopback_and_rejects_redirect_to_metadata() {
+        use std::io::Write as _;
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            6,
+            6,
+            image::Rgb([20, 180, 90]),
+        ))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = png.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+            stream.flush().unwrap();
+        });
+        let root = std::env::temp_dir().join(format!("aerie-url-fixture-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        let fixture_url = format!("http://{address}/synthetic.png");
+        assert!(
+            library
+                .import_url_with_fixture(&fixture_url, false)
+                .is_err()
+        );
+        let report = library.import_url_with_fixture(&fixture_url, true).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.assets[0].url, fixture_url);
+        server.join().unwrap();
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            let response = "HTTP/1.1 302 Found\r\nLocation: https://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        });
+        let root = std::env::temp_dir().join(format!("aerie-url-redirect-{}", Uuid::new_v4()));
+        let mut library = Library::open(root.clone()).unwrap();
+        let error = library
+            .import_url_with_fixture(&format!("http://{address}/redirect"), true)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("public network address"),
+            "unexpected error: {error:#}"
+        );
+        server.join().unwrap();
+        drop(library);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn webpage_capture_html_has_fail_closed_csp_and_local_chrome_args() {
+        let url = url::Url::parse("https://93.184.216.34/article").unwrap();
+        let html = "<html><head><meta http-equiv=\"refresh\" content=\"0;url=http://127.0.0.1/\"><title>x</title></head><body>ok</body></html>";
+        let safe = safe_webpage_capture_html(&url, html);
+        assert!(safe.contains("Content-Security-Policy"));
+        assert!(safe.contains("default-src 'none'"));
+        assert!(safe.contains("connect-src 'none'"));
+        assert!(safe.contains("frame-src 'none'"));
+        assert!(safe.contains("<base href=\"https://93.184.216.34/article\">"));
+        assert!(!safe.to_lowercase().contains("http-equiv=\"refresh\""));
+        let screenshot = std::path::Path::new("/tmp/synthetic-screenshot.png");
+        let args = webpage_capture_chrome_args("file:///tmp/synthetic-page.html", screenshot);
+        assert!(
+            args.iter()
+                .any(|arg| arg == "--host-resolver-rules=MAP * ~NOTFOUND")
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg == "file:///tmp/synthetic-page.html")
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg == "--disable-background-networking")
+        );
+        assert!(args.iter().any(|arg| arg.starts_with("--screenshot=")));
     }
 
     #[test]
@@ -15522,7 +15998,18 @@ Geometry: {
             .join("thumbnails")
             .join("office-pdf")
             .join(format!("{}.pdf", asset.id));
-        for path in [&grayscale_cache, &gif_frame, &video_frame, &office_pdf] {
+        let pdf_page = root
+            .join("thumbnails")
+            .join("pdf-pages")
+            .join(&asset.id)
+            .join("page-0001.png");
+        for path in [
+            &grayscale_cache,
+            &gif_frame,
+            &video_frame,
+            &office_pdf,
+            &pdf_page,
+        ] {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"cache").unwrap();
         }
@@ -15564,6 +16051,8 @@ Geometry: {
                 .exists()
         );
         assert!(!office_pdf.exists());
+        assert!(!pdf_page.exists());
+        assert!(!root.join("thumbnails/pdf-pages").join(&asset.id).exists());
         for table in [
             "assets",
             "asset_search",
@@ -15946,5 +16435,105 @@ Geometry: {
         drop(library);
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn eaglepack_thumbnails_are_always_valid_png_and_import_normalizes_mislabeled_jpeg() {
+        let source_root =
+            std::env::temp_dir().join(format!("aerie-thumb-pack-src-{}", Uuid::new_v4()));
+        let target_root =
+            std::env::temp_dir().join(format!("aerie-thumb-pack-dst-{}", Uuid::new_v4()));
+        let seed_dir =
+            std::env::temp_dir().join(format!("aerie-thumb-pack-seed-{}", Uuid::new_v4()));
+        fs::create_dir_all(&seed_dir).unwrap();
+        let seed = seed_dir.join("thumb-source.png");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([30, 140, 210]))
+            .save(&seed)
+            .unwrap();
+        let mut source = Library::open(source_root.clone()).unwrap();
+        let asset = source.import_paths(&[seed.clone()]).unwrap().assets[0].clone();
+        // The generated thumbnail is JPEG; export must convert it to a real PNG
+        // under the Eagle `_thumbnail.png` name.
+        assert!(
+            asset
+                .thumbnail_path
+                .as_ref()
+                .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jpg"))
+        );
+        let pack = seed_dir.join("thumbs.eaglepack");
+        source.export_eaglepack(&[asset.clone()], &pack).unwrap();
+        let archive_file = fs::File::open(&pack).unwrap();
+        let mut archive = zip::ZipArchive::new(archive_file).unwrap();
+        let mut exported_thumb = Vec::new();
+        std::io::Read::read_to_end(
+            &mut archive
+                .by_name(&format!("{}.info/_thumbnail.png", asset.id))
+                .unwrap(),
+            &mut exported_thumb,
+        )
+        .unwrap();
+        assert_eq!(
+            image::guess_format(&exported_thumb).unwrap(),
+            image::ImageFormat::Png
+        );
+        assert!(image::load_from_memory(&exported_thumb).is_ok());
+
+        // Also normalize a foreign/mislabeled pack that stores JPEG bytes under
+        // the `_thumbnail.png` name.
+        let mislabeled = seed_dir.join("mislabeled.eaglepack");
+        let output = fs::File::create(&mislabeled).unwrap();
+        let mut writer = zip::ZipWriter::new(output);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("pack.json", options).unwrap();
+        writer
+            .write_all(
+                serde_json::to_string(&json!({
+                    "images": [{ "id": "MISLABELED", "name": "mislabeled", "ext": "png" }],
+                    "folders": []
+                }))
+                .unwrap()
+                .as_bytes(),
+            )
+            .unwrap();
+        writer
+            .start_file("MISLABELED.info/metadata.json", options)
+            .unwrap();
+        writer
+            .write_all(
+                br#"{"id":"MISLABELED","name":"mislabeled","ext":"png","tags":[],"folders":[]}"#,
+            )
+            .unwrap();
+        writer
+            .start_file("MISLABELED.info/mislabeled.png", options)
+            .unwrap();
+        writer.write_all(&fs::read(&seed).unwrap()).unwrap();
+        writer
+            .start_file("MISLABELED.info/_thumbnail.png", options)
+            .unwrap();
+        let jpeg_path = seed_dir.join("thumb.jpg");
+        image::RgbImage::from_pixel(16, 16, image::Rgb([200, 60, 30]))
+            .save(&jpeg_path)
+            .unwrap();
+        writer.write_all(&fs::read(&jpeg_path).unwrap()).unwrap();
+        writer.finish().unwrap();
+
+        let mut target = Library::open(target_root.clone()).unwrap();
+        let report = target.import_eaglepack(&mislabeled).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.errors);
+        let imported = &report.assets[0];
+        let thumbnail_path = imported.thumbnail_path.clone().unwrap();
+        assert_eq!(
+            thumbnail_path.extension().and_then(|ext| ext.to_str()),
+            Some("png")
+        );
+        let bytes = fs::read(&thumbnail_path).unwrap();
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Png
+        );
+        assert!(image::open(&thumbnail_path).is_ok());
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(target_root);
+        let _ = fs::remove_dir_all(seed_dir);
     }
 }
