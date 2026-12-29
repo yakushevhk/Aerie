@@ -1,94 +1,122 @@
 # Aerie
 
-Aerie is an open-source visual asset and reference manager built with Rust and GPUI. It is designed as a clean-room, local-first analog of Eagle: a fast desktop library for images, videos, audio, fonts, documents, bookmarks and design references.
+Aerie is a local-first visual asset and reference manager for Linux, written in Rust with GPUI. It keeps images, videos, audio, fonts, documents, bookmarks, design files, and 3D models in a self-contained `.aerielib` directory and is designed as a clean-room, Eagle-inspired alternative rather than an Eagle component or clone.
 
-The project is independent and is not affiliated with Eagle. Compatibility notes are based on inspection of publicly distributed artifacts and interoperability formats; Aerie does not reuse Eagle's proprietary code or assets.
+> **Status:** early public development snapshot. Linux is the tested platform. Aerie implements a substantial subset of Eagle-style library workflows, but it is **not full Eagle parity**; see [Limits and roadmap](#limits-and-roadmap) and [docs/parity.md](docs/parity.md) for measured coverage and remaining gaps. Aerie is independent and not affiliated with Eagle.
 
-## Current features
+![Aerie main window with synthetic library](docs/screenshots/main-light.png)
 
-- Native Rust/GPUI desktop interface
-- Local `.aerielib` library with SQLite metadata and indexed FTS5 trigram search
-- Import files and recursive folders preserving source subfolders and prompting on duplicates, without moving the originals through streaming copies with disk-space preflight, live per-file/archive extraction progress, mid-file cancellation/resume and visible per-file error details, plus an opt-in per-library auto-import watch folder; Eaglepack/Eagle-library re-imports reuse original item IDs instead of duplicating assets
-- Raster thumbnails, dimensions and automatic color palettes
-- Video thumbnails and dimensions through FFmpeg/FFprobe
-- Indexed FTS5 trigram search with boolean/negated/quoted/field queries (name, notes, tags, folders, extension, URL, comments, media metadata) plus neural cross-modal `ai:` search in the desktop search field
-- Filter by kind (including bookmarks), rating, color, shape, duration, file size, dimensions, dates, annotation state, BPM, camera, folder, tag, trash and duplicates
-- Sidebar counts, smart built-ins, inspector, quick preview and zoomable card size
-- Rating, tags, folders, notes, tag/folder copy-paste-clear workflows, trash/restore and confirmed permanent deletion with staged cleanup
-- Multi-select with Ctrl/Super-click, Shift ranges and batch metadata operations
-- Grid, waterfall, justified and row-virtualized grid/list layouts with global/per-folder/smart-folder ordering and direction, multi-select drag-based manual ordering, folder-scoped pinning and persistent view preferences
-- Eagle-inspired keyboard shortcuts for navigation, layouts, panels, filters, zoom and organization, plus quick preview, Ctrl+J quick-search palette, clipboard import and drag-and-drop import
-- Persistent Auto, Light, LightGray, Gray, Dark, Blue and Purple desktop colorways covering native controls and the custom library interface
-- Persistent thumbnail backgrounds (none/white/gray/black/checkerboard) with alpha-preserving PNG thumbnails for transparent images
-- Replace selected asset files through a confirmation workflow with staged rollback, metadata refresh and crash reconciliation
-- Batch export with separate computer/Eaglepack/raw-or-spreadsheet-safe CSV workflows plus JPEG/PNG/WebP proportional-dimension export guarded against implicit upscaling/overwrite, image-to-WebP conversion, rotate/flip, vertical/horizontal multi-image combining, interactive freeform/center-crop editing with persistent undo/redo and removable tag/folder badges
-- Visual smart-folder editor with nested condition groups, TRUE/FALSE inversion, parent selection, any/all matching, regex/date/between/set rules and Eagle nested-condition import
-- Folder/tag catalogs, nested folder display, folder auto-tags, batch rename and exact/perceptual duplicate resolution with all/current-list/selected scan scopes
-- Playback-timestamped audio comments plus inspector add/edit/delete UI, attribution/license metadata preservation through import, export and extension batch save, Eagle rectangular/video annotation metadata compatibility with interactive quick-preview rectangle drawing, moving and resizing, custom thumbnails, thumbnail refresh, responsive embedded text/code quick preview, broad Russian/English localization across primary navigation, toolbars, context menus and library controls, responsive narrow-viewport chrome and viewport-clamped scrolling context menus, webpage screenshot capture and browser capture extension
-- Verified SQLite online backup and explicit destructive restore with portable root-relative managed references, nested-destination rejection, disk preflight, cancellation hooks, per-file hash manifests and tamper failure, `.aerielib` merge import, standalone CSV metadata export (including attribution/license/camera fields) and hardened streaming atomic Eaglepack/Eagle-library export/import roundtrip plus background cancellable/retryable multi-artifact bundle export
-- Local CLIP neural text/image embedding search endpoints with cached vectors, plus compact fallback visual similarity
-- Audio waveform/BPM metadata plus embedded pure-Rust playback controls, and font preview/activation; multi-page PDF and LibreOffice-rendered Office quick previews plus PDF/RAW/design previews, embedded archive previews for Sketch/XD/iWork/mindmap-style formats, text fallbacks for legacy Office plus shaded material-aware thumbnails across supported 3D formats
-- External SRT/WebVTT subtitles for videos: explicit per-item loading, synchronized quick-preview overlay, removal and Eaglepack/Eagle-library roundtrip preservation
-- Library switching, local library history and per-library preferences
-- Eagle `.library` import for originals with original item IDs/thumbnails, tags, folder hierarchy/covers/order metadata, visible sidebar folder covers, nested smart folders, annotations, ratings, URLs, EXIF/audio metadata and trash state
-- Opt-in local HTTP API on port 41595 (fallback 41695/41795) with installation-bound read/mutate tokens, exact Host/Origin checks, extension pairing, rate/body limits, an Eagle-inspired v2 surface, a streamable-HTTP MCP endpoint at `/mcp` with scoped import/update/replace-file tools, and an isolated local web plugin host
-- CLI importer: `cargo run --bin aerie-import -- <paths...>`
+## Highlights
 
-## Desktop architecture
+- **Local library**: SQLite metadata, FTS5 trigram search, managed objects, thumbnails, sidecars, atomic writes, portable root-relative references, and a plain open directory format.
+- **Import**: files, recursive folders, clipboard images/files, drag-and-drop, opt-in auto-import watch folders, streams, Eagle `.library` / `.eaglepack` import/export, `.aerielib` merge, URL import with SSRF protections, and duplicate preflight (reuse or keep both).
+- **Browse and organize**: Waterfall, Grid, Justified, and virtualized List layouts; nested folders; tags and tag groups; ratings; notes; comments/rectangular annotations; smart folders with nested rule builders; manual ordering, pinning, folder covers, and quick access.
+- **Search and filters**: boolean/quoted/field search plus structured filters for type, rating, color palette, shape/dimensions, size, dates, camera/EXIF fields, annotations, and content; saved filter snapshots; local `ai:` CLIP search when its model is available and an explicit deterministic offline mock fallback.
+- **Preview and editing**: image quick preview with zoom/pan and Alt+wheel cursor-anchored focus zoom, crop/rotate/flip/undo-redo, grayscale preview, animated GIF/WebP playback, audio/video playback controls when host audio/decoders are available, PDF/Office/design/3D thumbnails and multi-page previews where renderers exist, subtitles, and optional plugin preview pages.
+- **Backup and portability**: verified online SQLite backups with per-file SHA-256 manifests, explicit destructive restore with staging/recovery markers, portable backup/restore across roots, bounded generated-cache budgets, CSV/Files/Eaglepack/Eagle-library/bundle exports, atomic no-overwrite publishing, and cancellable export jobs.
+- **Integrations**: opt-in loopback local HTTP API with installation-bound read/mutate/admin tokens, scoped MCP JSON-RPC tools, isolated read-only web plugin host, sandboxed Node thumbnail hooks via bubblewrap, and a minimal Chromium capture extension with pairing-code authentication.
+- **Desktop polish**: persistent Light/LightGray/Gray/Dark/Blue/Purple/Auto themes, responsive desktop/compact layouts and overlay inspector, keyboard shortcut editor, English/Russian interface strings, focus traps/Escape handling in dialogs, and a visible status/error surface.
 
-The GPUI shell is split by responsibility instead of concentrated in one application file: `app_import`, `app_navigation`, `app_catalog`, `app_library_state`, `app_library_tools`, `app_asset_operations`, `app_playback`, `app_preview`, `app_layout`, `app_context_menus`, `app_overlays` and `app_keyboard_actions` contain the domain-specific `Aerie` implementations; shortcuts, themes, settings, localization, dependency inventory, smart-rule definitions, query parsing, preview geometry, formatting and operation-history snapshots live in smaller modules. `main.rs` keeps application state construction, top-level render composition and process startup. Library/domain logic remains in `library.rs`, `model.rs`, `api.rs`, `plugins.rs`, `security.rs` and `neural.rs`.
+More screenshots using synthetic data are in [docs/screenshots](docs/screenshots):
 
+| Light desktop | Dark desktop |
+|---|---|
+| ![Light desktop](docs/screenshots/main-light.png) | ![Dark desktop](docs/screenshots/main-dark.png) |
 
-## Run
+| Compact dark | Saved filters | Preview focus zoom |
+|---|---|---|
+| ![Compact dark](docs/screenshots/compact-dark.png) | ![Saved filters](docs/screenshots/saved-filters.png) | ![Preview focus zoom](docs/screenshots/preview-zoom.png) |
 
-Linux system dependencies for GPUI include fontconfig, wayland/x11 development packages, FFmpeg for video thumbnails and optional renderer utilities such as ImageMagick plus Poppler (`pdftoppm`) for design/RAW/PDF previews. LibreOffice is optional and enables real multi-page layout rendering for Office documents. Node.js plus bubblewrap are optional and enable sandboxed Eagle-style JavaScript thumbnail hooks supplied by preview plugins.
+[Synthetic recent-tag suggestions screenshot](docs/screenshots/recent-tags.png). All sample screenshots were captured from the compiled app with a generated synthetic fixture; no private or protected media is included.
+
+## Install and run
+
+### Requirements
+
+Aerie is currently built and tested on Linux. The pinned toolchain is Rust **1.101.0** (`rust-toolchain.toml`). Required build dependencies are the normal Rust/GPUI Linux stack:
 
 ```bash
-cargo run
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential pkg-config cmake clang \
+  libfontconfig1-dev libfreetype6-dev libxkbcommon-dev \
+  libxkbcommon-x11-dev libwayland-dev wayland-protocols \
+  libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev \
+  libxcb-xinerama0-dev libxi-dev libxcursor-dev libxrandr-dev \
+  libxinerama-dev libxrender-dev libxext-dev libxfixes-dev \
+  libasound2-dev libssl-dev libdbus-1-dev
 ```
 
-Run the importer:
+Optional runtime dependencies improve format coverage and plugin hooks:
+
+- **FFmpeg / FFprobe**: video/audio dimensions, thumbnails, waveforms, streaming frame playback
+- **ImageMagick**: additional design/RAW/document image delegates
+- **Poppler (`pdftoppm`)**: PDF page previews and thumbnails
+- **LibreOffice**: multi-page Office layout previews
+- **Node.js + bubblewrap**: explicitly enabled sandboxed plugin thumbnail hooks
+
+Missing optional tools degrade only the affected capability. Use **Library tools → Dependencies…** for live detection and exact install commands.
+
+### Build and launch from source
 
 ```bash
-cargo run --bin aerie-import -- ~/Pictures ~/Downloads/reference-board
-cargo run --bin aerie-import -- "~/Eagle libraries/Main.library"
+cargo run --locked --release --bin aerie
 ```
 
-The default library is stored at:
+For a development build:
+
+```bash
+cargo run --locked --bin aerie
+```
+
+The default library is created at:
 
 ```text
 ~/.local/share/aerie/default.aerielib
 ```
 
-Use **Library tools → Auto-import: Off/On** to opt in to the per-library watch folder. Files dropped into `~/.local/share/aerie/auto-import/<library>` are imported asynchronously after they finish copying and then removed from that watch folder. Use “Auto-import folder…” to open the folder for the active library.
+Use **Library tools → Open library…** to open or create another library directory. Backup, restore, auto-import, dependencies, theme/language, local API, and cache controls live in **Library tools / ⋯ toolbar overflow**.
 
-## Neural AI search
+### CLI importer and benchmark
 
-Type an `ai:` query in the desktop search field, for example `ai: rainbow stripes video test pattern`, or click the toolbar AI button after entering a query. Results are ranked by local CLIP image/text similarity. The end-to-end search also remains available through `/api/v2/aiSearch/searchByText`, `searchByItemId` and `searchByBase64`.
+```bash
+# Import files, folders, .library, or .aerielib directories into the default library
+cargo run --locked --bin aerie-import -- ~/Pictures ~/Downloads/references
 
-Aerie does not download the CLIP models automatically. If the cache is absent, choose **Library tools → Enable AI model download…** in the desktop app. The consent text identifies the payload before download: OpenAI CLIP ViT-B/32 text and vision ONNX models, approximately 580 MB, MIT license, fetched from the Qdrant FastEmbed Hugging Face repositories into `~/.local/share/aerie/models`. Embedding inference and indexing then run locally; image vectors are cached inside the active library. `/api/sync/full` precomputes pending neural embeddings.
-
-Without consent, or if the download/model initialization fails, Aerie remains offline and uses a deterministic mock embedding model. Mock search is intentionally degraded and is labelled as `deterministic-offline-mock-v1` in AI-search status rather than being presented as CLIP. Existing complete caches can be used without a new download.
-
-## Custom shortcuts
-
-Use the sidebar “Keyboard shortcuts…” editor to browse actions, edit GPUI keystroke syntax, save live shortcuts, or reset defaults. Overrides persist in `~/.local/share/aerie/shortcuts.json` as a JSON object keyed by action name. Example:
-
-```json
-{
-  "QuickSearchOpen": "ctrl-k",
-  "TogglePreview": "ctrl-space",
-  "UndoImageEdit": "ctrl-u"
-}
+# Synthetic repeatable import/query benchmark (no personal data)
+cargo run --locked --bin aerie-bench -- 1000
 ```
 
-Available action names are `NextAsset`, `PreviousAsset`, `TogglePreview`, `ToggleSlideshow`, `ClosePreview`, `TrashSelection`, `SelectAllAssets`, `FocusSearch`, `QuickSearchOpen`, `PasteImport`, `DuplicateAsset`, `ToggleFilterPanel`, `ResetFilterPanel`, `CopyTagsShortcut`, `PasteTagsShortcut`, `LayoutGridMode`, `LayoutJustifiedMode`, `LayoutWaterfallMode`, `LayoutListMode`, `ViewAllMode`, `ViewUnfiledMode`, `ViewUntaggedMode`, `ViewRecentMode`, `ViewRandomMode`, `ViewTrashMode`, `ZoomInShortcut`, `ZoomOutShortcut`, `ZoomActualSize`, `OpenSelectedAsset`, `ToggleSidebarPanel`, `ToggleInspectorPanel`, `ToggleAllPanels`, `UndoImageEdit` and `RedoImageEdit`. Invalid entries fall back to the default binding.
+## Verification
 
-## Local API and security
+Run the same checks used by the Linux CI workflow:
 
-The API listener is loopback-only, but loopback is not treated as authorization. It is disabled by default for a new installation; enable it explicitly from **Library tools → Local API: Off**. Minimal health and isolated static plugin shells remain available while disabled. When enabled, Aerie uses `~/.local/share/aerie/security.json` (mode `0600`) with separate installation-bound read and mutate tokens plus origin-associated extension tokens. Tokens are accepted only in `Authorization: Bearer` or `X-Aerie-Token` headers, never in query strings. Exact `Host`, allowed browser `Origin`, JSON content type, JSON object shape, body-size limits, strict schemas for high-risk sensitive routes, read/mutate scope checks, per-minute rate limits and a bounded active-request queue are enforced. Browser-plugin origins are capped to read scope. Sensitive local-file import, file replacement, custom thumbnail updates and filesystem reveal routes require the master admin token rather than a browser-extension token; MCP tools enforce the same per-tool scope (`aerie_import_paths`/`aerie_replace_file` require admin, `aerie_update_asset` mutate). API custom-thumbnail updates only accept non-symlink image files inside the library root and re-encode them as validated PNG thumbnails.
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets
+cargo test --locked
+cargo build --locked --release --bin aerie
+```
 
-Folder passwords are stored as salted PBKDF2-HMAC-SHA256 verifiers (legacy Base64 values are migrated once on open), are never serialized by folder APIs, and locked-folder assets are filtered from item/query/file/thumbnail/search/plugin endpoints, aggregate counts/tags/folders and every mutating item route (comments, duplicate, transforms, rename, replacement, thumbnails) until the calling token unlocks the nearest locked ancestor for a 30-minute session. Nested folders resolve the nearest locked ancestor in both desktop and API unlock flows. This is access control, not file encryption; locked files remain readable on disk.
+Current local validation (see the evidence report for exact counts/logs): formatting passes, locked workspace tests pass (`cargo test --locked`), the debug/release `aerie` binary builds, and Clippy exits successfully with warnings visible. Clippy is not currently a zero-warning gate. Optional format/plugin tests skip cleanly when system delegates or sandbox tools are absent. `.github/workflows/ci.yml` runs format, Clippy, locked tests, and the browser-extension Node smoke test on Ubuntu for pushes and pull requests.
+
+A small synthetic browser-extension smoke test is runnable with:
+
+```bash
+node --check browser-extension/popup.js
+node --check browser-extension/background.js
+node browser-extension/popup_smoke_test.js
+```
+
+## Local API and browser extension
+
+The local API is **disabled by default** for a new installation. Enable it from **Library tools → Local API: Off**, then use **Copy API pairing code** for the browser extension.
+
+- Listener: loopback only on ports `41595`, `41695`, or `41795`.
+- Security state: `~/.local/share/aerie/security.json` (mode `0600`) with separate installation-bound read, mutate/admin, extension, and plugin tokens plus a pairing code.
+- Tokens are accepted in `Authorization: Bearer` or `X-Aerie-Token` headers only, never query strings.
+- Requests require exact `Host` and allowed `Origin` checks, JSON content types, bounded bodies/rates/concurrency, strict schemas for high-risk routes, and read/mutate/admin scope separation. API custom-thumbnail updates require non-symlink image files inside the library and re-encode them as PNG.
 
 Read example:
 
@@ -98,54 +126,68 @@ curl -H "Authorization: Bearer $TOKEN" \
   'http://127.0.0.1:41595/api/v2/item/get?limit=20'
 ```
 
-Implemented route groups include app/library info/history/switch, item get/query/count/add/update/replaceFile/file/thumbnail/comments/trash/batch operations, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI-search status/similarity and import-from-path/URL/base64. HTTPS URL imports reject credentials, non-HTTPS public URLs, private/internal IP literals and private DNS resolutions; loopback test fixtures require `AERIE_ALLOW_LOCAL_URL_IMPORT=1`. Redirects are bounded and revalidated. The exact API is still evolving toward broader compatibility. Implemented POST routes, including MCP JSON-RPC tool arguments, have bounded top-level payload schemas that reject unsupported fields and wrong types; nested Eagle smart-rule dialects are normalized at the boundary.
+Implemented route families include app/library info/history/switch, item get/query/count/file/thumbnail/comments/trash/add/update/replace/transform/crop/duplicate/convert/edit-history, folder/tag/tag-group CRUD and aggregation, smart-folder CRUD/items/rules, AI search, MCP JSON-RPC at `/mcp`, and import-from-path/base64/URL. The surface is an Eagle-inspired compatibility subset with Aerie's own asset schema; it is not a complete clone of every Eagle route or field. HTTPS URL imports reject credentials, non-HTTPS public URLs, and private/internal/special network addresses; redirects are bounded and revalidated. `AERIE_ALLOW_LOCAL_URL_IMPORT=1` is a loopback-only opt-in for local test fixtures.
+
+The Chromium extension lives in [browser-extension](browser-extension/README.md). Load it unpacked, pair it with the desktop code, and use its popup/context menu for images, links, pages, visible-area/full-page screenshots, page image scanning with filters, batch progress/cancel/retry, and drop-zone URLs. The manifest intentionally uses `activeTab` plus local-loopback host permissions instead of broad site access.
 
 ## Plugins
 
-Aerie can serve explicitly enabled Eagle-style web plugins from `~/.local/share/aerie/plugins`. Use the sidebar “Plugins…” button or open `http://localhost:41595/plugins/` while the app is running. The index links each plugin to a separate `<plugin>.localhost` subdomain origin while API access uses `127.0.0.1`; responses include a restrictive CSP, nosniff and no-referrer headers. HTML pages automatically receive `/plugin-host.js`, which implements a practical read-oriented subset of the browser-side `eagle` object using a per-plugin read-only session token rather than the installation master token: plugin lifecycle callbacks, library info/history, item query/get/file helpers, folder/tag reads, notifications, clipboard helpers and CLIP/mock AI text search. Plugin session tokens are stored in `security.json`, are origin-bound when the browser supplies `Origin`, and can be revoked independently by removing that plugin's token entry and restarting Aerie.
+Aerie serves explicitly enabled Eagle-style web plugins from `~/.local/share/aerie/plugins` at `http://localhost:41595/plugins/` while the app is running. Each plugin gets its own `<plugin>.localhost` origin, restrictive CSP/nosniff/no-referrer headers, and a read-oriented `eagle` JavaScript compatibility layer using a per-plugin read-only token. Plugin pages are not OS sandboxes.
 
-Plugin execution is opt-in and policy-controlled in `~/.local/share/aerie/plugin-security.json` (mode `0600`). Policy keys are plugin installation directory names; legacy manifest-ID keys are migrated so one plugin cannot inherit another directory's approval. A plugin must be enabled explicitly; thumbnail hooks additionally require both the policy flag and a manifest capability declaration (`thumbnail-hook` or `thumbnailHook`). Manifest paths are canonicalized and symlinks escaping the plugin directory are rejected. On Linux, Node.js thumbnail hooks execute through bubblewrap by default: all namespaces are unshared (including networking), the host filesystem is not broadly mounted, only the runtime system directories needed to execute Node.js are read-only, home/run/proc/sys are hidden or empty, the plugin and single input file are read-only, output goes to an isolated staging directory, per-file and total staged output are size-limited, CPU/open-file/core-file resource limits are applied before exec, stdout/stderr are bounded and concurrently drained, deadlines clean up the child process group, output must decode as a bounded-dimension image and is normalized when its bytes do not match the destination image format, and only then is a validated regular output file copied back. If bubblewrap is unavailable the hook is refused. `AERIE_ALLOW_UNSANDBOXED_PLUGIN_HOOKS=1` is an explicit unsafe compatibility opt-in and should never be used for untrusted plugins. Browser plugin pages rely on browser/CSP plus per-plugin origin isolation; they are not operating-system sandboxes.
+Execution and thumbnail hooks are opt-in through `~/.local/share/aerie/plugin-security.json` (mode `0600`), keyed by plugin installation directory. Manifest paths are canonicalized; symlink/path escapes are rejected. Node thumbnail hooks require both policy opt-in and a manifest capability declaration and run through bubblewrap by default with networking/namespaces unavailable, narrow read-only runtime/plugin/input mounts, output limits, deadlines, and validated image output. If bubblewrap is unavailable the hook is refused; `AERIE_ALLOW_UNSANDBOXED_PLUGIN_HOOKS=1` is an explicit unsafe compatibility override.
 
-Independent example plugins live in `examples/plugins/library-summary` (window/AI search) and `examples/plugins/text-preview` (viewer/inspector plus file access):
+Example plugins are in `examples/plugins/library-summary` and `examples/plugins/text-preview`. Copy them into the plugin directory and enable the intended directory keys/capabilities in `plugin-security.json`. Browser pages are not Electron: general Node filesystem APIs, native modules, embedded in-app preview rendering, and the full Eagle window/context-menu API are not implemented.
 
-```bash
-mkdir -p ~/.local/share/aerie/plugins
-cp -r examples/plugins/library-summary ~/.local/share/aerie/plugins/
-cp -r examples/plugins/text-preview ~/.local/share/aerie/plugins/
-```
-
-After copying examples, enable exactly the intended plugin directory keys and capabilities in `plugin-security.json`. The host is a compatibility layer, not Electron: general Node.js filesystem APIs inside browser pages, native modules, embedded in-app preview/inspector rendering and the full Eagle window/context-menu API are not implemented.
-
-## Library format
-
-Aerie uses an open directory format:
+## Library format, backup, and cache
 
 ```text
 default.aerielib/
-  library.db       SQLite index
+  library.db       SQLite index (authoritative)
   objects/         managed asset copies
-  thumbnails/      generated thumbnails
+  thumbnails/      generated/custom thumbnails and render caches
   metadata/        per-asset JSON sidecars
+  history/         image-edit snapshots
+  cache/           generated preview caches
+  preferences.json per-library UI preferences (and saved filters/recent tags)
+  smartfolders.json
 ```
 
-Managed object, thumbnail and image-edit history references in SQLite and JSON sidecars are portable root-relative paths inside `objects/`, `thumbnails/` and `history/`; opening a library validates and rebases them to the current root. Legacy absolute paths are migrated only when they are contained managed references or recognizable objects/thumbnails/history paths, while traversal, symlinks and outside-root managed paths fail closed. `originalPath` remains external source metadata and is intentionally not forced into the library. The JSON sidecars are redundant exports of database metadata intended for sync, inspection and future interoperability. SQLite is the authoritative index.
+Managed references in SQLite and sidecars are root-relative inside `objects/`, `thumbnails/`, and `history/`; opening a library validates containment and migrates recognized legacy paths fail-closed. Details are in [docs/format.md](docs/format.md).
 
-## Backup, restore and cache limits
+Use **Library tools → Backup library…** for a timestamped verified backup; **Restore backup…** requires a second explicit destructive confirm and validates manifest bytes/hashes plus SQLite integrity before replacement. Generated preview caches (video streams, animation frames, grayscale previews, Office/PDF conversion and PDF pages) are bounded by **Cache budget** (256 MiB / 1 GiB / 4 GiB) and least-recently-modified eviction never touches managed originals, thumbnails, metadata, or the database.
 
-Use **Library tools → Backup library…** to create a timestamped backup. Backup copying rejects the library itself or nested destinations before creating anything, stages into an incomplete directory, excludes live WAL/cache state, preflights available disk space, supports cooperative cancellation through the library API and toolbar cancel control, uses SQLite online backup rather than plain database copying, verifies `PRAGMA integrity_check`, verifies database-referenced object hashes, writes a v2 per-file size/SHA-256 manifest and atomically renames the result. **Restore backup…** requires a second explicit click labelled as destructive; restore validates the v2 manifest bytes and database integrity, stages the replacement, uses recovery markers for interruption reconciliation and replaces the active library directory only after validation. Portable references are rebased on open, so a backup restored to a separate root does not read, edit or delete the source library; regression coverage includes cross-root undo history and source-sentinel preservation.
+## Security notes
 
-Generated preview caches (video streams, animation frames, grayscale images and Office/PDF conversion cache) have an explicit disk budget. **Library tools → Cache budget** cycles 256 MiB, 1 GiB and 4 GiB; least-recently-modified generated cache files are evicted without touching managed originals, thumbnails, metadata or the SQLite database.
+- Folder passwords use salted PBKDF2-HMAC-SHA256 verifiers with one-way migration from legacy values. Existing lock changes/removal require admin scope plus the current password; empty passwords cannot clear locks; unlock sessions are scoped per API token for 30 minutes. **Folder locks are access control, not encryption**; files remain readable on disk. Locked assets, counts, tags, colors, thumbnails, and tag-group references are filtered from desktop and API views as covered by tests.
+- URL imports pin validated addresses and revalidate redirects; webpage capture sanitizes HTML with a fail-closed CSP, removes meta refresh, disables scripts/networking, and blocks host resolution in headless Chrome.
+- Archive/Eaglepack imports preflight entry count/size/compression ratio, unsafe paths, duplicates, symlinks, and unsupported modes; extraction is staged and cleaned up.
+- Preferences, smart folders, histories, and shortcut overrides use atomic JSON writes; malformed state is quarantined as `*.corrupt-<timestamp>` beside the original instead of silently overwritten.
 
-## Roadmap
+Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
-The active parity matrix lives in [docs/parity.md](docs/parity.md), with research context in [docs/reverse-engineering.md](docs/reverse-engineering.md) and capture instructions in [browser-extension/README.md](browser-extension/README.md). Major remaining areas are deeper application-specific Eagle state compatibility, in-process native audio/video demux/decode, full physically based 3D materials/animation, interactive plugin/API mutation approval and deeper sandbox resource confinement, true drawer-style overlay inspector behavior, compact filter-chip popups, comprehensive localization/accessibility, real 1k/10k/50k input-to-paint benchmarks and reducer-level tests around the extracted GPUI modules. This is not yet full Eagle parity.
+## Limits and roadmap
 
-## Platforms, dependencies and quality gate
+Aerie is intentionally honest about what is verified:
 
-Linux is the tested development platform. macOS and Windows are not claimed as supported until they are built and tested. Required build dependencies are the normal Rust/GPUI Linux toolchain and system font/Windowing libraries. Optional runtime dependencies improve format coverage: FFmpeg/FFprobe for video/audio metadata and streaming frames, ImageMagick for additional image/design delegates, Poppler for PDF pages, LibreOffice for Office layout rendering, Node.js plus bubblewrap for explicitly enabled sandboxed plugin thumbnail hooks, and fontconfig for font activation. Missing optional tools degrade only the affected previews; desktop fallback messages identify the missing capability and exact install command, and **Library tools → Dependencies…** shows live recovery guidance. They are not network services.
+- **Not full Eagle parity**: no Action macros, AI Action workflow, video bookmarks/embed, compare/multi-window, cloud sync backend, full floating tag popup/plugin center/installer, or complete Eagle application-state roundtrip.
+- **Linux only** is built/tested here; macOS/Windows require their own build and validation.
+- Real Chromium extension runtime/UI E2E, host clipboard/XDND, audio output devices, legacy Office delegates (`catdoc`/`xls2csv`/`catppt`), AT-SPI accessibility tree, public-network URL downloads/real Chrome public-page capture, and hosted 10k/50k UI input-to-paint benchmarks remain unverified/blocked in this environment.
+- AI search defaults to a labelled deterministic offline mock unless the optional CLIP model cache is present or the user explicitly consents to download it; model quality/coverage is not Eagle AI parity.
+- Full localization coverage is partial (English/Russian primary UI); some status strings and advanced labels remain English.
+- Large-library rendering still evaluates filters in memory per render; search is FTS-candidate narrowed and catalogs use SQL JSON queries, but SQL-paginated UI rendering is future work.
 
-`rust-toolchain.toml` pins Rust 1.101.0 with rustfmt and Clippy. `.github/workflows/ci.yml` is a real runnable Linux workflow for `cargo fmt --check`, `cargo clippy --locked --all-targets` and `cargo test --locked`, with failure propagation through the log pipeline and the test log uploaded as an artifact. Clippy currently runs with warnings visible rather than `-D warnings`; do not interpret the workflow as a zero-warning gate or as a hosted green result until GitHub has actually run it.
+See [docs/parity.md](docs/parity.md) for the capability matrix and [docs/reverse-engineering.md](docs/reverse-engineering.md) for clean-room interoperability notes.
+
+## Project documentation
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, tests, and contribution rules
+- [SECURITY.md](SECURITY.md) — vulnerability reporting and security model
+- [CHANGELOG.md](CHANGELOG.md) — notable changes
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — dependency and runtime tool notices
+- [docs/format.md](docs/format.md) — library format
+- [docs/parity.md](docs/parity.md) — capability matrix and verified gaps
+- [browser-extension/README.md](browser-extension/README.md) — capture extension setup
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Aerie is independent and not affiliated with Eagle.
